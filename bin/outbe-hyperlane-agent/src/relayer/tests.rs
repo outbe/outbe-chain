@@ -384,6 +384,19 @@ async fn a_message_goes_from_the_leaf_to_a_final_delivery() {
         block: 11,
     };
     store.commit_batch(5, &[(1, next)], &[], 11).unwrap();
+    // The destination chain does not run: the row waits, and this is no
+    // failed attempt.
+    let only_origin = Chains::default();
+    only_origin.insert(chains.get(5).unwrap());
+    let no_destination = Relayer {
+        chains: only_origin,
+        ..relayer(V)
+    };
+    no_destination.tick(&mut take_in, 2_000).await.unwrap();
+    let rows = store.relay_rows(5).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(!rows[0].1.dropped && rows[0].1.attempts == 0);
+
     let foreign = Chains::default();
     for (domain, mailbox) in [(5, MAILBOX), (97, MAILBOX_97)] {
         foreign.insert(Arc::new(Chain::new(
