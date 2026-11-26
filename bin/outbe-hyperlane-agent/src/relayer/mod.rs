@@ -267,11 +267,13 @@ impl Relayer {
         active: &[Address],
     ) -> Result<Outcome> {
         let message = Message::decode(&row.message)?;
+        // As upstream, a message to a chain that does not run is no failed
+        // attempt: the row waits for the chain.
+        // ponytail: such a row is in the queue count of the take-in; give it its
+        // own state if such messages delay the take-in of the history.
         let Some(dest) = self.chains.get(message.destination) else {
-            return Ok(Outcome::Retry {
-                fast: false,
-                reason: format!("destination domain {} does not run", message.destination),
-            });
+            debug!(domain = self.origin.domain, index, %id, destination = message.destination, "destination chain does not run");
+            return Ok(Outcome::Wait);
         };
         // After an error the next look reads from the next endpoint.
         let rotate = |error| {
