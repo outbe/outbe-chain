@@ -197,7 +197,7 @@ fn fund_is_the_only_payable_selector() {
     });
     assert_eq!(
         *topics(&p).last().unwrap(),
-        ICrosschainBridge::Funded::SIGNATURE_HASH
+        ICrosschainBridge::RemoteCallFeeAdded::SIGNATURE_HASH
     );
 }
 
@@ -331,16 +331,17 @@ fn a_remote_call_pays_for_its_gas_limit() {
             (U256::from(750_000), hook_metadata(750_000)),
         ]
     );
-    let limits: Vec<U256> = p
+    // The Hyperlane message id comes first, then the destination.
+    let sent: Vec<(B256, U256)> = p
         .get_events(CROSSCHAIN_BRIDGE_ADDRESS)
         .iter()
         .map(|log| {
-            ICrosschainBridge::RemoteCallDispatched::decode_log_data(log)
-                .unwrap()
-                .gasLimit
+            let sent = ICrosschainBridge::RemoteCallSent::decode_log_data(log).unwrap();
+            (sent.sendId, sent.gasLimit)
         })
         .collect();
-    assert_eq!(limits, [U256::from(200_000), U256::from(750_000)]);
+    let id = B256::repeat_byte(0xaa);
+    assert_eq!(sent, [(id, U256::from(200_000)), (id, U256::from(750_000))]);
 }
 
 #[test]

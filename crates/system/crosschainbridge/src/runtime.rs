@@ -39,7 +39,10 @@ impl<'a> CrosschainBridgeContract<'a> {
         let storage = self.storage.clone();
         storage.with_checkpoint(|| {
             let ret = self.storage.call(to, value, data)?;
-            self.emit(ICrosschainBridge::LocalCallExecuted { target: to, value })?;
+            self.emit(ICrosschainBridge::LocalCallApplied {
+                target: to,
+                valueMinor: value,
+            })?;
             Ok(ret)
         })
     }
@@ -73,7 +76,10 @@ impl<'a> CrosschainBridgeContract<'a> {
         if amount.is_zero() {
             return Err(CrosschainBridgeError::ZeroFund.into());
         }
-        self.emit(ICrosschainBridge::Funded { from, amount })
+        self.emit(ICrosschainBridge::RemoteCallFeeAdded {
+            from,
+            amountMinor: amount,
+        })
     }
 
     /// Interchain Account of the owner on `domain`, as the ICA router derives it.
@@ -125,10 +131,10 @@ impl<'a> CrosschainBridgeContract<'a> {
             .map_err(|_| {
                 CrosschainBridgeError::UndecodableReturn("InterchainAccountRouter callRemote")
             })?;
-        self.emit(ICrosschainBridge::RemoteCallDispatched {
-            domain,
-            messageId: message_id,
-            fee,
+        self.emit(ICrosschainBridge::RemoteCallSent {
+            sendId: message_id,
+            dstChainId: domain,
+            feeMinor: fee,
             gasLimit: gas_limit,
         })?;
         Ok(message_id)
