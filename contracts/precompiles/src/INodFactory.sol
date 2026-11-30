@@ -81,8 +81,9 @@ interface INodFactory {
 
     /// @notice Offer the spends of `worldwideDay` and issue their Nod in this transaction.
     /// The Nod gets its entry price, its call price and its Gratis load: 32% of the
-    /// nominal of the offer. Reverts with no Nod when a currency has no 24-hour VWAP at
-    /// the offer hour, or when the load is below one minor unit.
+    /// nominal of the offer, within the rest of the Metadosis limit of its emission day.
+    /// Reverts with no Nod when a currency has no 24-hour VWAP at the offer hour, when the
+    /// load is below one minor unit, or when the loads of the day take the whole limit.
     /// @param cipherText The offer payload, encrypted to the network offer key.
     /// @param chainId The registered L2 that signed `zkMerkleRoot`.
     /// @param version The exact L2 circuit version of `zkProof`.
