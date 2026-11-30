@@ -257,3 +257,40 @@ fn gas_that_runs_out_inside_a_message_keeps_the_messages_sent_before_it() {
         );
     });
 }
+
+fn drop_all(s: &StorageHandle<'_>, chains: &[u32], budget: u32) -> Vec<(u32, u32)> {
+    let mut dropped = Vec::new();
+    outbox(s)
+        .drop_messages(s, chains, budget, |chain_id, label| {
+            dropped.push((chain_id, label.emission_day));
+            Ok(())
+        })
+        .unwrap();
+    dropped
+}
+
+#[test]
+fn a_drop_takes_the_first_messages_within_its_budget() {
+    let mut storage = provider();
+    StorageHandle::enter(&mut storage, |s| {
+        for day in 1..=3 {
+            outbox(&s).push(message(97, day)).unwrap();
+        }
+        outbox(&s).push(message(98, 4)).unwrap();
+        assert_eq!(drop_all(&s, &[97, 98], 2), vec![(97, 1), (97, 2)]);
+        assert_eq!(drop_all(&s, &[97, 98], 64), vec![(97, 3), (98, 4)]);
+        assert_eq!(outbox(&s).len(97).unwrap(), 0);
+        assert_eq!(outbox(&s).len(98).unwrap(), 0);
+    });
+}
+
+#[test]
+fn a_drop_with_too_little_gas_stops_without_an_error() {
+    let mut storage = provider();
+    storage.set_gas_limit(crate::transport::outbox::SEND_GAS_RESERVE - 1);
+    StorageHandle::enter(&mut storage, |s| {
+        outbox(&s).push(message(97, 1)).unwrap();
+        assert!(drop_all(&s, &[97], 64).is_empty());
+        assert_eq!(outbox(&s).len(97).unwrap(), 1);
+    });
+}

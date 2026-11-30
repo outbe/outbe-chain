@@ -39,13 +39,8 @@ pub(crate) fn flush(storage: &StorageHandle<'_>) -> Result<()> {
     let now = storage.timestamp()?.saturating_to::<u64>();
     let chains = crate::targets::series_target_chains(storage)?;
     let outbox = IntexFactoryContract::new(storage.clone()).outbox();
-    outbox.flush(storage, &chains, now, SWEEP_WRITES_PER_BLOCK, |outcome| {
-        for log in logs(outcome) {
-            storage.emit_event(INTEX_FACTORY_ADDRESS, log)?;
-        }
-        Ok(())
-    })?;
     outbox.drop_messages(
+        storage,
         &crate::targets::off_target_chains(storage)?,
         SWEEP_WRITES_PER_BLOCK,
         |chain_id, label| {
@@ -58,7 +53,13 @@ pub(crate) fn flush(storage: &StorageHandle<'_>) -> Result<()> {
                 },
             )
         },
-    )
+    )?;
+    outbox.flush(storage, &chains, now, SWEEP_WRITES_PER_BLOCK, |outcome| {
+        for log in logs(outcome) {
+            storage.emit_event(INTEX_FACTORY_ADDRESS, log)?;
+        }
+        Ok(())
+    })
 }
 
 /// The series ids that a call notice carries: `abi.encode(emissionDay, calledAt, seriesIds)`

@@ -45,10 +45,8 @@ pub(crate) fn flush(storage: &StorageHandle<'_>) -> Result<()> {
     let now = storage.timestamp()?.saturating_to::<u64>();
     let chains = outbe_intexfactory::targets::series_target_chains(storage)?;
     let outbox = DesisContract::new(storage.clone()).outbox();
-    outbox.flush(storage, &chains, now, SWEEP_WRITES_PER_BLOCK, |outcome| {
-        emit(storage, outcome)
-    })?;
     outbox.drop_messages(
+        storage,
         &outbe_intexfactory::targets::off_target_chains(storage)?,
         SWEEP_WRITES_PER_BLOCK,
         |chain_id, label| {
@@ -62,7 +60,10 @@ pub(crate) fn flush(storage: &StorageHandle<'_>) -> Result<()> {
                 .encode_log_data(),
             )
         },
-    )
+    )?;
+    outbox.flush(storage, &chains, now, SWEEP_WRITES_PER_BLOCK, |outcome| {
+        emit(storage, outcome)
+    })
 }
 
 fn emit(storage: &StorageHandle<'_>, outcome: Outcome) -> Result<()> {

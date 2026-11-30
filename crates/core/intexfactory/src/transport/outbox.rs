@@ -205,22 +205,38 @@ impl Outbox<'_> {
     }
 
     /// Drops the messages of `chains`, first ones first, at most `budget` in all, and reports each.
+    /// Each drop is one unit, and the call ends before the gas reserve of a send.
     pub fn drop_messages(
         &self,
+        storage: &StorageHandle<'_>,
         chains: &[u32],
         mut budget: u32,
         mut on_drop: impl FnMut(u32, Label) -> Result<()>,
     ) -> Result<()> {
         for &chain_id in chains {
             while budget > 0 {
-                let index = self.head.read(&chain_id)?;
-                if index >= self.tail.read(&chain_id)? {
-                    break;
+                if storage
+                    .metered_gas_remaining()?
+                    .is_some_and(|left| left < SEND_GAS_RESERVE)
+                {
+                    return Ok(());
                 }
-                let label = Label::unpack(self.label.read(&entry_key(chain_id, index))?);
-                self.pop(chain_id, index)?;
-                on_drop(chain_id, label)?;
-                budget -= 1;
+                let dropped = storage.with_checkpoint(|| {
+                    let index = self.head.read(&chain_id)?;
+                    if index >= self.tail.read(&chain_id)? {
+                        return Ok(false);
+                    }
+                    let label = Label::unpack(self.label.read(&entry_key(chain_id, index))?);
+                    self.pop(chain_id, index)?;
+                    on_drop(chain_id, label)?;
+                    Ok(true)
+                });
+                match dropped {
+                    Ok(true) => budget -= 1,
+                    Ok(false) => break,
+                    Err(error) if error.pass_failure() == PassFailure::Stop => return Ok(()),
+                    Err(error) => return Err(error),
+                }
             }
         }
         Ok(())
