@@ -135,7 +135,8 @@ interface IIntexFactory {
     /// @notice The chains in Auctions that `emissionDay` started on; empty before its start.
     function targetsOf(uint32 emissionDay) external view returns (uint32[] memory);
 
-    /// @notice Sends the due messages of the outbox to the target chains. Anyone may call it.
+    /// @notice Sends the due messages of the outbox to the target chains and drops those of a
+    ///         chain in Off. Anyone may call it.
     function flush() external;
 
     /// @notice The first message of the outbox of `chainId`: its type and day, the messages
@@ -203,6 +204,9 @@ interface IIntexFactory {
         bytes14 indexed seriesId, uint32 indexed dstChainId, uint32 failures, bytes errorData
     );
     event IntexSeriesSyncSendFailed(uint32 indexed dstChainId, uint32 failures, bytes errorData);
+
+    /// @notice A message to `dstChainId` was dropped unsent: the chain is Off.
+    event IntexSeriesMessageDropped(uint32 indexed dstChainId, uint8 msgType, uint32 emissionDay);
 
     /// @notice `amountMinor` native COEN (18 decimals) of `emissionDay`'s auction proceeds from
     ///         `srcChainId` was burned.

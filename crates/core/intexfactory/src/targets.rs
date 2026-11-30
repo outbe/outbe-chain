@@ -105,6 +105,18 @@ pub fn set_target_chain(
     )
 }
 
+/// The chains in Off that the registry keeps.
+pub fn off_target_chains(storage: &StorageHandle<'_>) -> Result<Vec<u32>> {
+    Ok(IntexFactoryContract::new(storage.clone())
+        .target_chains
+        .read_all()?
+        .into_iter()
+        .map(unpack_target)
+        .filter(|(_, mode)| *mode == TargetMode::Off)
+        .map(|(chain_id, _)| chain_id)
+        .collect())
+}
+
 /// The chains that get the series and their call notices.
 pub fn series_target_chains(storage: &StorageHandle<'_>) -> Result<Vec<u32>> {
     Ok(target_chains(storage)?

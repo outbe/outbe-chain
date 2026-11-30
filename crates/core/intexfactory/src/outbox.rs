@@ -38,16 +38,25 @@ pub(crate) fn push_to(
 pub(crate) fn flush(storage: &StorageHandle<'_>) -> Result<()> {
     let now = storage.timestamp()?.saturating_to::<u64>();
     let chains = crate::targets::series_target_chains(storage)?;
-    IntexFactoryContract::new(storage.clone()).outbox().flush(
-        storage,
-        &chains,
-        now,
+    let outbox = IntexFactoryContract::new(storage.clone()).outbox();
+    outbox.flush(storage, &chains, now, SWEEP_WRITES_PER_BLOCK, |outcome| {
+        for log in logs(outcome) {
+            storage.emit_event(INTEX_FACTORY_ADDRESS, log)?;
+        }
+        Ok(())
+    })?;
+    outbox.drop_messages(
+        &crate::targets::off_target_chains(storage)?,
         SWEEP_WRITES_PER_BLOCK,
-        |outcome| {
-            for log in logs(outcome) {
-                storage.emit_event(INTEX_FACTORY_ADDRESS, log)?;
-            }
-            Ok(())
+        |chain_id, label| {
+            crate::runtime::emit_event(
+                storage,
+                IIntexFactory::IntexSeriesMessageDropped {
+                    dstChainId: chain_id,
+                    msgType: label.msg_type,
+                    emissionDay: label.emission_day,
+                },
+            )
         },
     )
 }

@@ -204,6 +204,28 @@ impl Outbox<'_> {
         })
     }
 
+    /// Drops the messages of `chains`, first ones first, at most `budget` in all, and reports each.
+    pub fn drop_messages(
+        &self,
+        chains: &[u32],
+        mut budget: u32,
+        mut on_drop: impl FnMut(u32, Label) -> Result<()>,
+    ) -> Result<()> {
+        for &chain_id in chains {
+            while budget > 0 {
+                let index = self.head.read(&chain_id)?;
+                if index >= self.tail.read(&chain_id)? {
+                    break;
+                }
+                let label = Label::unpack(self.label.read(&entry_key(chain_id, index))?);
+                self.pop(chain_id, index)?;
+                on_drop(chain_id, label)?;
+                budget -= 1;
+            }
+        }
+        Ok(())
+    }
+
     /// Sends the due messages of each chain in order, at most `budget` sends in all. A chain stops
     /// at its first failed send, which waits [`RETRY_SECONDS`]. Each message is sent, removed and
     /// reported as one unit: gas that runs out inside it rolls back only that message and ends the

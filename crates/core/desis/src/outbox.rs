@@ -44,12 +44,24 @@ pub(crate) fn push_to(
 pub(crate) fn flush(storage: &StorageHandle<'_>) -> Result<()> {
     let now = storage.timestamp()?.saturating_to::<u64>();
     let chains = outbe_intexfactory::targets::series_target_chains(storage)?;
-    DesisContract::new(storage.clone()).outbox().flush(
-        storage,
-        &chains,
-        now,
+    let outbox = DesisContract::new(storage.clone()).outbox();
+    outbox.flush(storage, &chains, now, SWEEP_WRITES_PER_BLOCK, |outcome| {
+        emit(storage, outcome)
+    })?;
+    outbox.drop_messages(
+        &outbe_intexfactory::targets::off_target_chains(storage)?,
         SWEEP_WRITES_PER_BLOCK,
-        |outcome| emit(storage, outcome),
+        |chain_id, label| {
+            storage.emit_event(
+                DESIS_ADDRESS,
+                IDesis::IntexAuctionMessageDropped {
+                    dstChainId: chain_id,
+                    msgType: label.msg_type,
+                    emissionDay: label.emission_day,
+                }
+                .encode_log_data(),
+            )
+        },
     )
 }
 
