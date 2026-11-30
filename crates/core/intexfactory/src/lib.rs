@@ -17,6 +17,7 @@ pub(crate) mod runtime;
 pub mod schema;
 pub(crate) mod sol_ext;
 pub(crate) mod state;
+pub mod sync;
 pub mod targets;
 pub mod transport;
 

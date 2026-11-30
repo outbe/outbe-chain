@@ -192,6 +192,9 @@ interface IIntexFactory {
     );
     event IntexSeriesCallNoticeSent(bytes32 indexed sendId, bytes14 indexed seriesId, uint32 indexed dstChainId);
 
+    /// @notice A sync message with `seriesCount` live series left for `dstChainId`.
+    event IntexSeriesSyncSent(bytes32 indexed sendId, uint32 indexed dstChainId, uint32 seriesCount);
+
     /// @notice A try to send the message failed; `failures` counts the failed tries in a row.
     event IntexSeriesSendFailed(
         uint32 indexed emissionDay, uint32 indexed dstChainId, uint32 pageIndex, uint32 failures, bytes errorData
@@ -199,6 +202,7 @@ interface IIntexFactory {
     event IntexSeriesCallNoticeSendFailed(
         bytes14 indexed seriesId, uint32 indexed dstChainId, uint32 failures, bytes errorData
     );
+    event IntexSeriesSyncSendFailed(uint32 indexed dstChainId, uint32 failures, bytes errorData);
 
     /// @notice `amountMinor` native COEN (18 decimals) of `emissionDay`'s auction proceeds from
     ///         `srcChainId` was burned.

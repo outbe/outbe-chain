@@ -64,7 +64,8 @@ pub fn target_mode(storage: &StorageHandle<'_>, chain_id: u32) -> Result<Option<
 }
 
 /// Sets the mode of `chain_id`: in place for a chain the registry has, appended for a new one.
-/// The registry keeps an Off chain, so its outboxes stay reachable.
+/// The registry keeps an Off chain, so its outboxes stay reachable. A chain that leaves Off
+/// gets the live series by sync.
 pub fn set_target_chain(
     storage: &StorageHandle<'_>,
     chain_id: u32,
@@ -75,14 +76,25 @@ pub fn set_target_chain(
     }
     let list = IntexFactoryContract::new(storage.clone()).target_chains;
     let words = list.read_all()?;
-    match (0u32..)
+    let entry = (0u32..)
         .zip(&words)
         .find(|(_, word)| unpack_target(**word).0 == chain_id)
-        .map(|(index, _)| index)
-    {
-        Some(index) => list.set(index, pack_target(chain_id, mode))?,
-        None if words.len() < MAX_TARGET_CHAINS => list.push(pack_target(chain_id, mode))?,
+        .map(|(index, word)| (index, unpack_target(*word).1));
+    let previous = match entry {
+        Some((index, previous)) => {
+            list.set(index, pack_target(chain_id, mode))?;
+            previous
+        }
+        None if words.len() < MAX_TARGET_CHAINS => {
+            list.push(pack_target(chain_id, mode))?;
+            TargetMode::Off
+        }
         None => return Err(IntexFactoryError::TooManyTargetChains.into()),
+    };
+    if mode == TargetMode::Off {
+        crate::sync::stop(storage, chain_id)?;
+    } else if previous == TargetMode::Off {
+        crate::sync::start(storage, chain_id)?;
     }
     crate::runtime::emit_event(
         storage,

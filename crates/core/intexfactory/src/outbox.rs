@@ -1,7 +1,9 @@
 //! The outbox of IntexFactory and its `flush()`, which the begin-block step calls after the Cycle.
 
 use crate::transport::outbox::{Label, Message, Outcome};
-use crate::transport::wire::{MSG_INTEX_SERIES, MSG_INTEX_SERIES_CALL_NOTICE};
+use crate::transport::wire::{
+    MSG_INTEX_SERIES, MSG_INTEX_SERIES_CALL_NOTICE, MSG_INTEX_SERIES_SYNC,
+};
 use alloy_primitives::{Bytes, FixedBytes, LogData, B256};
 use alloy_sol_types::{SolCall, SolEvent, SolValue};
 use outbe_primitives::block::BlockRuntimeContext;
@@ -100,6 +102,12 @@ fn sent_logs(label: Label, chain_id: u32, send_id: B256, payload: &Bytes) -> Vec
                 .encode_log_data()
             })
             .collect(),
+        MSG_INTEX_SERIES_SYNC => vec![IIntexFactory::IntexSeriesSyncSent {
+            sendId: send_id,
+            dstChainId: chain_id,
+            seriesCount: label.fields[0],
+        }
+        .encode_log_data()],
         _ => Vec::new(),
     }
 }
@@ -132,6 +140,12 @@ fn failed_logs(
                 .encode_log_data()
             })
             .collect(),
+        MSG_INTEX_SERIES_SYNC => vec![IIntexFactory::IntexSeriesSyncSendFailed {
+            dstChainId: chain_id,
+            failures,
+            errorData: error_data,
+        }
+        .encode_log_data()],
         _ => Vec::new(),
     }
 }

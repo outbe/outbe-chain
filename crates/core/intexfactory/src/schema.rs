@@ -53,7 +53,7 @@ pub struct IntexFactoryContract {
     #[attribute(order = 1)]
     pub mine_seq: outbe_primitives::storage::dsl::Map<B256, u32>,
 
-    /// The target chains that are not Off, each `chain_id | mode << 32`. The genesis seeds it.
+    /// The target chains, each `chain_id | mode << 32`; an Off chain stays. The genesis seeds it.
     #[attribute(order = 2)]
     pub target_chains: outbe_primitives::storage::dsl::List<u64>,
     /// The chains in Auctions that a day started on.
@@ -85,6 +85,10 @@ pub struct IntexFactoryContract {
     #[attribute(order = 34)]
     pub outbox_payload:
         outbe_primitives::storage::dsl::Map<u64, outbe_primitives::storage::dsl::Bytes>,
+
+    /// Chain -> the `series_ids` entries below this index it still gets by sync.
+    #[attribute(order = 40)]
+    pub sync_cursor: outbe_primitives::storage::dsl::Map<u32, u32>,
 }
 
 impl<'storage> IntexFactoryContract<'storage> {
