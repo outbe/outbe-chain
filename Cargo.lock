@@ -8486,6 +8486,7 @@ dependencies = [
  "hex",
  "outbe-agentreward",
  "outbe-core-common",
+ "outbe-emission",
  "outbe-gratis",
  "outbe-gratisfactory",
  "outbe-l2registry",

@@ -566,6 +566,11 @@
   },
   {
     "type": "error",
+    "name": "MetadosisLimitReached",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "MissingGroupForCall",
     "inputs": [
       {

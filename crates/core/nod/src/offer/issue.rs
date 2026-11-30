@@ -3,7 +3,7 @@
 #![deny(clippy::float_arithmetic)]
 
 use alloy_primitives::{Address, U256};
-use outbe_core_common::nod_encryption::{EncryptedNodV1, NodTermsV1};
+use outbe_core_common::nod_encryption::{EncryptedNodGroupLoadV1, EncryptedNodV1, NodTermsV1};
 use outbe_core_common::series_id::SeriesId;
 use outbe_tee::resident::StateKeyHandle;
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,10 @@ pub struct IssueNodAtOfferRequestV1 {
     pub emission_day: u32,
     /// 24-hour VWAP of the reference currency at the offer hour.
     pub entry_price_minor: U256,
+    /// The Metadosis limit of the emission day: the loads of its Nods never sum above it.
+    pub metadosis_limit_minor: U256,
+    /// The load sum of the Nods of the offer's Worldwide Day so far, none before its first Nod.
+    pub day_load: Option<EncryptedNodGroupLoadV1>,
 }
 
 /// Outcome of one offer.
@@ -33,6 +37,8 @@ pub enum NodAtOfferStatusV1 {
     Issued,
     /// The load rounds down to zero minor units.
     LoadBelowOneMinorUnit,
+    /// The loads of the day already take its whole Metadosis limit.
+    MetadosisLimitReached,
     Rejected {
         reason: String,
     },
@@ -68,6 +74,23 @@ pub fn nod_load_of(nominal: U256) -> U256 {
     let rate = U256::from(LOAD_RATE_PCT);
     let hundred = U256::from(100u64);
     (nominal / hundred) * rate + (nominal % hundred) * rate / hundred
+}
+
+/// The load sum of the Nods of the offer's Worldwide Day, read only from that day's own record.
+fn day_load_sum(
+    nod_state_key: &StateKeyHandle,
+    request: &IssueNodAtOfferRequestV1,
+) -> OfferResult<U256> {
+    let Some(record) = &request.day_load else {
+        return Ok(U256::ZERO);
+    };
+    if record.chain_id != request.chain_id
+        || record.scope != crate::offers::worldwide_day_load_scope(request.offer.worldwide_day)
+    {
+        return Err(ProcessError::DayLoadMismatch.into());
+    }
+    crate::nod_encryption::read_nod_group_load(nod_state_key, record)
+        .map_err(|err| ProcessError::DayLoadUnreadable(err).into())
 }
 
 /// Decrypt `request.offer`, price it and encrypt its Nod. A failed offer is not an error.
@@ -128,6 +151,15 @@ fn issue(
             NodAtOfferStatusV1::LoadBelowOneMinorUnit,
         ));
     }
+    let rest = request
+        .metadosis_limit_minor
+        .saturating_sub(day_load_sum(nod_state_key, request)?);
+    if rest.is_zero() {
+        return Ok(NodAtOfferResultV1::refused(
+            NodAtOfferStatusV1::MetadosisLimitReached,
+        ));
+    }
+    let load = load.min(rest);
     let series_id = SeriesId::for_pair(
         request.emission_day,
         offer.issuance_currency,

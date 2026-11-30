@@ -261,6 +261,7 @@ fn seed_offer_world(storage: &StorageHandle<'_>, wwd: WorldwideDay) {
             outbe_worldwideday::open_worldwide_day_for_date(&context, wwd)
         })
         .unwrap();
+    create_day_record(&context, wwd);
     let mut oracle = outbe_oracle::schema::OracleContract::new(storage.clone());
     outbe_oracle::genesis::init_from_genesis(
         &mut oracle,
@@ -274,6 +275,18 @@ fn seed_offer_world(storage: &StorageHandle<'_>, wwd: WorldwideDay) {
         U256::ONE,
     )
     .unwrap();
+}
+
+/// The record of the emission day of the open `wwd`, with its limits.
+fn create_day_record(
+    context: &outbe_primitives::block::BlockRuntimeContext<'_>,
+    wwd: WorldwideDay,
+) {
+    let emission_day = outbe_worldwideday::get_worldwide_day(context.storage.clone(), wwd)
+        .unwrap()
+        .unwrap()
+        .emission_day;
+    outbe_emission::api::create_emission_day(context, emission_day, wwd).unwrap();
 }
 
 fn offer_world(network_key: &[u8]) -> HashMapStorageProvider {
@@ -518,8 +531,14 @@ fn issue_past_proof(
     }
     let now = storage.now_secs()?;
     let (sub_series_id, entry) = crate::offer::offer_terms(storage, &wwd, input, now, &pricing)?;
-    let request =
-        crate::offer::offer_request(input, (wwd.emission_day, entry), &pricing, zk_context());
+    let cap = crate::offer::day_load_cap(storage, &wwd, input.worldwide_day)?;
+    let request = crate::offer::offer_request(
+        input,
+        (wwd.emission_day, entry),
+        cap,
+        &pricing,
+        zk_context(),
+    );
     let (nod, result) = crate::offer::issued_nod(nod_api::issue_at_offer(storage, request)?)?;
     let claims = crate::offer::offer_claims(&result)?;
     crate::offer::record_offer(
@@ -605,6 +624,7 @@ fn priced_world() -> HashMapStorageProvider {
                 outbe_worldwideday::open_worldwide_day_for_date(&context, TARGET_WWD)
             })
             .unwrap();
+        create_day_record(&context, TARGET_WWD);
         outbe_oracle::genesis::init_from_genesis(
             &mut outbe_oracle::schema::OracleContract::new(storage.clone()),
             &outbe_oracle::genesis::OracleGenesisConfig::default_config(),

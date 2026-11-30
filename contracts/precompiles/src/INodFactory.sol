@@ -24,6 +24,7 @@ interface INodFactory {
     error EnclaveRejected(string reason);
     error OfferEnclaveFailed(string reason);
     error NodLoadBelowOneMinorUnit();
+    error MetadosisLimitReached();
     error ZkProofRequired();
     error UnknownCircuitVersion(uint32 chainId, string version);
     error UnsupportedZkCircuit();

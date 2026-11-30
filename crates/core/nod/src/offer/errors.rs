@@ -75,6 +75,12 @@ pub enum ProcessError {
     /// Encrypting the Nod failed.
     #[error("Nod encryption failed: {0}")]
     NodEncryptionFailed(#[source] crate::nod_encryption::NodEncryptionError),
+    /// The day load sum belongs to another chain or Worldwide Day.
+    #[error("day load sum belongs to another day")]
+    DayLoadMismatch,
+    /// The day load sum cannot be read.
+    #[error("day load sum unreadable: {0}")]
+    DayLoadUnreadable(#[source] crate::nod_encryption::NodEncryptionError),
     /// Binding hash derivation failed.
     #[error("failed to derive binding_hash: {0}")]
     DeriveBindingHashFailed(#[source] outbe_zk::Error),

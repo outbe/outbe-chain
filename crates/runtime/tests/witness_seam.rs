@@ -274,6 +274,8 @@ fn offer_request(chain_id: u64) -> IssueNodAtOfferRequestV1 {
         },
         emission_day: 20_250_116,
         entry_price_minor: U256::from(1_000_000u64),
+        metadosis_limit_minor: U256::MAX,
+        day_load: None,
     }
 }
 

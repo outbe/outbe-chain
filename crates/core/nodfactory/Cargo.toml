@@ -18,6 +18,7 @@ outbe-tee.workspace = true
 outbe-agentreward.workspace = true
 outbe-l2registry.workspace = true
 outbe-worldwideday.workspace = true
+outbe-emission.workspace = true
 outbe-zk.workspace = true
 outbe-zk-backend.workspace = true
 alloy-primitives.workspace = true
