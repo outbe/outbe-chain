@@ -24,6 +24,7 @@ mod system_tx;
 mod tee;
 mod tee_canary_probe;
 mod tee_supervisor;
+pub mod vote;
 mod wiring;
 
 #[cfg(test)]

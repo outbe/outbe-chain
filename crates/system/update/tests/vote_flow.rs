@@ -18,9 +18,11 @@ use outbe_update::payload::encode_schedule_update_json;
 use outbe_update::precompile::{dispatch, IUpdate};
 use outbe_update::schema::Update;
 use outbe_update::state::ScheduledUpdateStatus;
+use outbe_update::vote_target::UpdateVoteTarget;
 use outbe_update::{encode_protocol_version, ProtocolVersion};
 use outbe_validatorset::contract::ValidatorSet;
 use outbe_vote::constants::VOTING_WINDOW_BLOCKS;
+use outbe_vote::handlers::{VoteTargetHandlers, VoteTargetRegistry};
 use outbe_vote::lifecycle::VoteLifecycle;
 use outbe_vote::schema::ProposalStatus;
 use outbe_vote::schema::Vote;
@@ -34,6 +36,10 @@ const VOTER_C: Address = address!("0x4444444444444444444444444444444444444444");
 
 const V1_2: ProtocolVersion = encode_protocol_version(1, 2);
 const V1_3: ProtocolVersion = encode_protocol_version(1, 3);
+
+static UPDATE_VOTE_TARGET: UpdateVoteTarget = UpdateVoteTarget;
+static VOTE_TARGETS: VoteTargetHandlers = &[&UPDATE_VOTE_TARGET];
+static VOTE_REGISTRY: VoteTargetRegistry = VoteTargetRegistry::new(VOTE_TARGETS);
 
 fn min_activation(current: u64) -> u64 {
     current.saturating_add(outbe_update::constants::MIN_ACTIVATION_BUFFER)
@@ -140,7 +146,7 @@ fn schedule_update(
 
 fn run_vote_begin_block(storage: StorageHandle, block_number: u64) {
     let ctx = block_ctx(storage, block_number);
-    VoteLifecycle::begin_block_with_handlers(&ctx, outbe_vote::handlers::registry())
+    VoteLifecycle::begin_block_with_handlers(&ctx, &VOTE_REGISTRY)
         .expect("vote begin block should succeed");
 }
 
@@ -155,7 +161,8 @@ fn run_pre_execution_hooks(storage: StorageHandle, block_number: u64) {
         .set_block_timestamp(U256::from(block_number))
         .expect("set block timestamp");
     let ctx = block_ctx(storage, block_number);
-    <outbe_vote::lifecycle::VoteModule as ProtocolModule>::begin_block(&ctx).unwrap();
+    VoteLifecycle::begin_block_with_handlers(&ctx, &VOTE_REGISTRY).unwrap();
+    outbe_update::apply_due_contract_upgrades(&ctx.storage, ctx.block.block_number).unwrap();
     <outbe_update::lifecycle::UpdateModule as ProtocolModule>::begin_block(&ctx).unwrap();
     outbe_slashindicator::liveness::enforce_enclave_upgrade_deadline(&ctx).unwrap();
 }
@@ -191,14 +198,8 @@ fn create_update_proposal_from(
     current: u64,
 ) -> U256 {
     let payload = encode_schedule_update_json(version, activation, "");
-    vote.create_proposal(
-        proposer,
-        UPDATE_ADDRESS,
-        &payload,
-        current,
-        outbe_vote::handlers::registry(),
-    )
-    .unwrap()
+    vote.create_proposal(proposer, UPDATE_ADDRESS, &payload, current, &VOTE_REGISTRY)
+        .unwrap()
 }
 
 #[test]
@@ -577,7 +578,7 @@ fn executor_runs_vote_before_update() {
             UPDATE_ADDRESS,
             &encode_schedule_update_json(V1_3, proposal_activation, ""),
             created,
-            outbe_vote::handlers::registry(),
+            &VOTE_REGISTRY,
         )
         .unwrap();
     for (voter, off) in [(VOTER_A, 1), (VOTER_B, 2), (VOTER_C, 3)] {

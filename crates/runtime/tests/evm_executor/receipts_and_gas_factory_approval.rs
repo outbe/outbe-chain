@@ -49,7 +49,7 @@ fn prepare_approved_proposal() -> ApprovedProposalFixture {
                         created_height: CREATION_BLOCK,
                         attached_value: STABLECOIN_CREATE_BOND,
                     },
-                    outbe_vote::handlers::registry(),
+                    outbe_runtime::vote::registry(),
                 )
                 .unwrap();
             assert_eq!(proposal_id, U256::from(1u64));

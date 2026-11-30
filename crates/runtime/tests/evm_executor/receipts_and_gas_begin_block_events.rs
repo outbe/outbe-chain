@@ -29,7 +29,7 @@ fn l2_registration_conflict_is_atomic_with_the_outer_hook_batch() {
                 L2_REGISTRY_ADDRESS,
                 PAYLOAD,
                 CREATED,
-                outbe_vote::handlers::registry(),
+                outbe_runtime::vote::registry(),
             )
             .unwrap(),
             id
@@ -57,7 +57,7 @@ fn l2_registration_conflict_is_atomic_with_the_outer_hook_batch() {
     };
 
     super::run_atomic_storage_hooks(&mut state, context.clone(), |ctx| {
-        outbe_vote::VoteModule::begin_block(ctx)?;
+        outbe_runtime::vote::VoteModule::begin_block(ctx)?;
         let vote = Vote::new(ctx.storage.clone());
         assert_eq!(
             vote.proposals.get(id)?.unwrap().proposal_status()?,
@@ -75,7 +75,7 @@ fn l2_registration_conflict_is_atomic_with_the_outer_hook_batch() {
             ProposalStatus::Pending
         );
         assert_eq!(vote.list_pending_proposal_ids()?, vec![id]);
-        outbe_vote::VoteModule::begin_block(ctx)?;
+        outbe_runtime::vote::VoteModule::begin_block(ctx)?;
         assert_eq!(
             vote.proposals.get(id)?.unwrap().proposal_status()?,
             ProposalStatus::Error
@@ -91,7 +91,7 @@ fn l2_registration_conflict_is_atomic_with_the_outer_hook_batch() {
         // Re-running the Vote lifecycle must not emit a second ProposalErrored receipt.
         outbe_vote::lifecycle::VoteLifecycle::begin_block_with_handlers(
             ctx,
-            outbe_vote::handlers::registry(),
+            outbe_runtime::vote::registry(),
         )?;
         Ok(())
     })
@@ -319,7 +319,7 @@ fn real_factory_execution_error_has_no_factory_receipt_log() {
                         created_height: CREATION_BLOCK,
                         attached_value: STABLECOIN_CREATE_BOND,
                     },
-                    outbe_vote::handlers::registry(),
+                    outbe_runtime::vote::registry(),
                 )
                 .unwrap();
             let mut corrupted = vote.proposals.get(proposal_id).unwrap().unwrap();
@@ -345,7 +345,7 @@ fn real_factory_execution_error_has_no_factory_receipt_log() {
     };
     let (_, receipt_logs) =
         super::run_atomic_storage_hooks(&mut state, block_context.clone(), |hook_ctx| {
-            outbe_vote::VoteModule::begin_block(hook_ctx)
+            outbe_runtime::vote::VoteModule::begin_block(hook_ctx)
         })
         .expect("typed target Error must not fail the outer hook batch");
     assert!(receipt_logs.iter().all(|log| {

@@ -76,7 +76,7 @@ fn vote_dispatch(
         data,
         caller,
         value,
-        outbe_vote::handlers::registry(),
+        crate::vote::registry(),
     )
 }
 

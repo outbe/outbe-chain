@@ -110,7 +110,7 @@ pub const CONSENSUS_ORDER: &[ProtocolStep] = &[
 ];
 
 pub const BEGIN_BLOCK_ORDER: &[ProtocolStep] = &[
-    begin_step::<outbe_vote::VoteModule>().with_validators(),
+    begin_step::<crate::vote::VoteModule>().with_validators(),
     begin_step::<outbe_update::UpdateModule>(),
     begin_step::<outbe_slashindicator::EnclaveUpgradeDeadline>(),
     begin_step::<outbe_rewards::RewardsModule>(),

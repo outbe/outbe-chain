@@ -21,7 +21,7 @@ fn real_factory_vote_approval_creates_token_refunds_once_and_preserves_surplus()
         let (expected_id, expected_token) = factory.predict_token_address(issuer, "EXUSD").unwrap();
         proposal_id = vote
             .create_proposal_with_value(
-                crate::ProposalSubmission {
+                outbe_vote::ProposalSubmission {
                     proposer: issuer,
                     target_module: STABLECOIN_FACTORY_ADDRESS,
                     payload: raw,
@@ -112,7 +112,7 @@ fn expiry_releases_identity_and_pending_cap_and_burns_once() {
         let mut vote = Vote::new(storage.clone());
         proposal_id = vote
             .create_proposal_with_value(
-                crate::ProposalSubmission {
+                outbe_vote::ProposalSubmission {
                     proposer: issuer,
                     target_module: STABLECOIN_FACTORY_ADDRESS,
                     payload: raw,
@@ -190,7 +190,7 @@ fn expiry_releases_identity_and_pending_cap_and_burns_once() {
         let mut vote = Vote::new(storage.clone());
         let retry_id = vote
             .create_proposal_with_value(
-                crate::ProposalSubmission {
+                outbe_vote::ProposalSubmission {
                     proposer: issuer,
                     target_module: STABLECOIN_FACTORY_ADDRESS,
                     payload: raw,
@@ -235,7 +235,7 @@ fn execution_error_refunds_bond_once_and_retains_reservation() {
         let mut vote = Vote::new(storage.clone());
         let proposal_id = vote
             .create_proposal_with_value(
-                crate::ProposalSubmission {
+                outbe_vote::ProposalSubmission {
                     proposer: issuer,
                     target_module: STABLECOIN_FACTORY_ADDRESS,
                     payload: raw,
@@ -345,7 +345,7 @@ fn real_factory_vote_rejects_global_ticker_collision_before_allocation() {
     let mut vote = Vote::new(storage.clone());
     let first = vote
         .create_proposal_with_value(
-            crate::ProposalSubmission {
+            outbe_vote::ProposalSubmission {
                 proposer: issuer_a,
                 target_module: STABLECOIN_FACTORY_ADDRESS,
                 payload: core::str::from_utf8(&raw_a).unwrap(),
@@ -357,7 +357,7 @@ fn real_factory_vote_rejects_global_ticker_collision_before_allocation() {
         .unwrap();
     assert!(vote
         .create_proposal_with_value(
-            crate::ProposalSubmission {
+            outbe_vote::ProposalSubmission {
                 proposer: issuer_b,
                 target_module: STABLECOIN_FACTORY_ADDRESS,
                 payload: core::str::from_utf8(&raw_b).unwrap(),
@@ -568,7 +568,7 @@ fn fatal_creation_rolls_back_the_containing_block() {
         let mut vote = Vote::new(storage.clone());
         let proposal_id = vote
             .create_proposal_with_value(
-                crate::ProposalSubmission {
+                outbe_vote::ProposalSubmission {
                     proposer: issuer,
                     target_module: STABLECOIN_FACTORY_ADDRESS,
                     payload: raw_text,

@@ -334,7 +334,7 @@ fn seed_factory_boundary(
             created_height: CREATION_BLOCK,
             attached_value: STABLECOIN_CREATE_BOND,
         },
-        outbe_vote::handlers::registry(),
+        outbe_runtime::vote::registry(),
     )?;
     match boundary {
         Boundary::Approved | Boundary::Error => {

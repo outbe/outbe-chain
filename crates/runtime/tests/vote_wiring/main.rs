@@ -16,11 +16,11 @@ use outbe_system_common::stablecoin::{
 use outbe_system_common::stablecoin_fork::STABLECOIN_CREATE_BOND;
 use outbe_validatorset::contract::ValidatorSet;
 
-use crate::abi::IVote;
-use crate::constants::VOTING_WINDOW_BLOCKS;
-use crate::handlers::{registry, TargetAdmission, TargetExecutionOutcome, VoteTargetContext};
-use crate::lifecycle::VoteModule;
-use crate::schema::{BondState, ProposalStatus, Vote};
+use outbe_runtime::vote::{registry, VoteModule};
+use outbe_vote::constants::VOTING_WINDOW_BLOCKS;
+use outbe_vote::handlers::{TargetAdmission, TargetExecutionOutcome, VoteTargetContext};
+use outbe_vote::precompile::IVote;
+use outbe_vote::schema::{BondState, ProposalStatus, Vote};
 
 mod factory;
 mod vaultrouter;
@@ -349,7 +349,7 @@ fn factory_public_admission_atomically_records_reservation_and_bond() {
         let mut vote = Vote::new(storage.clone());
         let proposal_id = vote
             .create_proposal_with_value(
-                crate::ProposalSubmission {
+                outbe_vote::ProposalSubmission {
                     proposer: issuer,
                     target_module: STABLECOIN_FACTORY_ADDRESS,
                     payload: raw,
@@ -380,7 +380,7 @@ fn factory_public_admission_atomically_records_reservation_and_bond() {
     let mut vote = Vote::new(mismatch_storage.clone());
     assert!(vote
         .create_proposal_with_value(
-            crate::ProposalSubmission {
+            outbe_vote::ProposalSubmission {
                 proposer: Address::repeat_byte(0x22),
                 target_module: STABLECOIN_FACTORY_ADDRESS,
                 payload: raw,
