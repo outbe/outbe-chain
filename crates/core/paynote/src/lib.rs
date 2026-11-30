@@ -59,13 +59,20 @@
 //! A wallet that hides both addresses follows these rules:
 //! - The recipient publishes a [`client::ReceiverBundle`], never an address.
 //! - The sender deposits for themselves, then pays with `IPayNote.transfer`.
-//! - A one-time key with no balance sends `transfer`, `resolveTransfer`,
-//!   `mergePayNotes` and `withdraw`. The zero-fee path sponsors these calls for
-//!   an account that delegates to ZeroFee.
+//! - The holder never sends `transfer`, `resolveTransfer`, `mergePayNotes` or
+//!   `withdraw` from their own account. They hand the proof to any funded
+//!   address, which sends it. The pool ignores the caller of these calls. The
+//!   proof fixes the outcome and the recipient of a withdrawal, so the relayer
+//!   can change neither.
 //! - The recipient resolves the locked note first and spends the ordinary note
 //!   later. The sender cannot compute the nullifier of that note.
 //! - The recipient withdraws to a fresh address. Deposit and withdrawal amounts
 //!   are public, so equal amounts close in time link the two ends.
+//!
+//! TODO: the pool does not pay the relayer. Bind a relayer and a fee in the
+//! proof and pay the fee from the note. `withdraw` can carry both in the unused
+//! slots of [`context::withdraw_context`]. `transfer`, `resolveTransfer` and
+//! `mergePayNotes` need new circuit versions.
 //!
 //! The hash/tree formulas mirror the frozen noir circuit's `paynote.nr`. The
 //! runtime operates over persistent EVM storage.
