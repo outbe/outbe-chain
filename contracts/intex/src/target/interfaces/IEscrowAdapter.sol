@@ -80,7 +80,7 @@ interface IEscrowAdapter {
         /// @notice Amount of payment-token bonded.
         uint128 amount;
         /// @notice Timestamp when the bond was locked (UNIX seconds). Anchors the
-        ///         escrow-local `unlockAbandonedIntexAuctionBidBond` safety window.
+        ///         escrow-local `unlockIntexAuctionBidBondAfterTimeout` safety window.
         uint32 lockedAt;
         /// @notice Asset version the bond was taken under.
         uint8 assetVersion;
@@ -113,7 +113,7 @@ interface IEscrowAdapter {
     );
 
     /// @notice Emitted when the escrow gives asset back: the asset of a bid that lost, or the change of a winner.
-    /// @param reason 0 a return or a redeem, 1 the safety path after 30 days.
+    /// @param reason 0 a return or a redeem, 1 the escrow timeout after 4 days.
     event IntexAuctionAssetReturned(
         uint32 indexed emissionDay, address indexed bidder, address asset, uint256 amountMinor, uint8 reason
     );
@@ -125,7 +125,7 @@ interface IEscrowAdapter {
 
     /// @notice Emitted when the escrow gives the whole bond back.
     /// @param reason 0 a reveal or a cancel, 1 an unlock 24 hours after the reveal end with no reveal,
-    ///        2 the safety path after 30 days.
+    ///        2 the escrow timeout after 4 days.
     event IntexAuctionBidBondUnlocked(
         uint32 indexed emissionDay, address indexed bidder, address asset, uint256 amountMinor, uint8 reason
     );
@@ -137,14 +137,11 @@ interface IEscrowAdapter {
     ///         the lock.
     event IntexAuctionWinNoteCreateFailed(uint32 indexed emissionDay, address indexed bidder, bytes errorData);
 
-    /// @notice Emitted when an admin sets the auction, The Compact and the asset. Only the new values.
-    event EscrowDependenciesSet(address intexAuction, address compact, address asset, uint8 assetDecimals);
+    /// @notice Emitted when the owner sets The Compact and the asset, `initialize` included.
+    event IntexAuctionAssetSet(address compact, address asset, uint8 assetDecimals);
 
-    /// @notice Emitted when an admin changes the asset or The Compact. Open locks and bonds keep the old version.
+    /// @notice Emitted when the owner changes the asset or The Compact. Open locks and bonds keep the old version.
     event IntexAuctionAssetVersionRetired(uint8 indexed version, address compact, address asset, uint256 lockId);
-
-    /// @notice Emitted when an admin sets the address that gets the charge of each page.
-    event EscrowProceedsRecipientSet(address recipient);
 
     // --- Errors ---
 
@@ -197,12 +194,8 @@ interface IEscrowAdapter {
     /// @param emissionDay Emission day (yyyymmdd).
     /// @param assetVersion Asset version the day is bound to.
     error DayIntexAuctionAssetRetired(uint32 emissionDay, uint8 assetVersion);
-    /// @notice Finalization produced proceeds but no recipient is configured.
-    error ProceedsRecipientNotSet();
     /// @notice A winner's lock holds no change to refund.
     error NothingToReturn();
-    /// @notice The auction cannot change while bidders still have something to claim through it.
-    error LocksOutstanding();
     /// @notice A refund was claimed before the safety window elapsed.
     /// @param returnableAt Earliest unix-seconds timestamp the refund can be claimed at.
     /// @param nowTs Current block timestamp.
@@ -211,21 +204,21 @@ interface IEscrowAdapter {
     error IntexAuctionBidBondAlreadyLocked();
     /// @notice No live commit bond exists for the series/bidder pair.
     error IntexAuctionBidBondNotFound();
-    /// @notice `unlockAbandonedIntexAuctionBidBond` was called before the escrow-local safety window elapsed.
+    /// @notice `unlockIntexAuctionBidBondAfterTimeout` was called before the escrow-local safety window elapsed.
     /// @param unlockableAt Earliest unix-seconds timestamp the bond can be claimed at.
     /// @param nowTs Current block timestamp.
-    error IntexAuctionBidBondNotYetAbandoned(uint32 unlockableAt, uint32 nowTs);
+    error IntexAuctionBidBondEscrowTimeoutNotOver(uint32 unlockableAt, uint32 nowTs);
+    /// @notice `caller` is not the contract this entry point belongs to.
+    error UnauthorizedCaller(address caller);
 
     // --- Admin ---
 
-    /// @notice Wire contract dependencies.
+    /// @notice Set The Compact and the payment token of the locks to come.
     /// @dev Rotating `_asset` or `_compact` retires the active asset under its version.
-    ///      Locks and bonds taken under it keep withdrawing from it. The auction changes only once
-    ///      `hasOutstandingLocks` is false: its bidders claim through it.
-    /// @param _intexAuction IntexAuction contract address.
+    ///      Locks and bonds taken under it keep withdrawing from it.
     /// @param _compact The Compact contract address.
     /// @param _asset Active payment-token address.
-    function setDependencies(address _intexAuction, address _compact, address _asset) external;
+    function setIntexAuctionAsset(address _compact, address _asset) external;
 
     // --- Auction Integration ---
 
@@ -269,11 +262,9 @@ interface IEscrowAdapter {
     /// @param emissionDay Emission day (yyyymmdd).
     function dayIntexAuctionAsset(uint32 emissionDay) external view returns (IERC20);
 
-    /// @notice Recipient of finalized auction proceeds (the router routing them cross-chain).
-    function proceedsRecipient() external view returns (address);
-
-    /// @notice Set the recipient of finalized auction proceeds.
-    function setProceedsRecipient(address recipient) external;
+    /// @notice IntexAuctionTargetRouter: the only caller of `chargeIntexAuctionAsset` and the
+    ///         recipient of the proceeds it charges.
+    function intexAuctionTargetRouter() external view returns (address);
 
     // --- Bridge Finalization ---
 
@@ -316,26 +307,26 @@ interface IEscrowAdapter {
     /// @return finalized Whether the day is finalized.
     function returnIntexAuctionAsset(uint32 emissionDay, address bidder) external returns (bool closed, bool finalized);
 
-    /// @notice Escrow-local safety valve for a lock stranded past `RETURN_ABANDON_DELAY` (e.g. the
+    /// @notice Escrow-local safety valve for a lock stranded past `ASSET_ESCROW_TIMEOUT` (e.g. the
     ///         auction contract stopped working). It is time-based only and never consults the
     ///         auction. It pays the stored `bidder`, not `msg.sender`, and only money: a winner's
     ///         units stay in its lock.
     /// @param emissionDay Emission day (yyyymmdd).
     /// @param bidder Bidder whose lock is being claimed.
-    function returnAbandonedIntexAuctionAsset(uint32 emissionDay, address bidder) external;
+    function returnIntexAuctionAssetAfterTimeout(uint32 emissionDay, address bidder) external;
 
-    /// @notice `returnAbandonedIntexAuctionAsset` was called before the escrow-local safety window elapsed.
+    /// @notice `returnIntexAuctionAssetAfterTimeout` was called before the escrow-local safety window elapsed.
     /// @param returnableAt Earliest unix-seconds timestamp the refund can be claimed at.
     /// @param nowTs Current block timestamp.
-    error ReturnNotYetAbandoned(uint32 returnableAt, uint32 nowTs);
+    error IntexAuctionAssetEscrowTimeoutNotOver(uint32 returnableAt, uint32 nowTs);
 
     /// @notice Escrow-local safety valve for a commit bond stranded past
-    ///         `BID_BOND_ABANDON_DELAY` (e.g. the auction contract was rotated away while the
+    ///         `BID_BOND_ESCROW_TIMEOUT` (e.g. the auction contract was rotated away while the
     ///         bond was live). It is time-based only and never consults the auction. It pays the
     ///         stored `bidder`, not `msg.sender`. The stage-aware fast path lives on IntexAuction.
     /// @param emissionDay Emission day (yyyymmdd).
     /// @param bidder Bidder whose bond is being claimed.
-    function unlockAbandonedIntexAuctionBidBond(uint32 emissionDay, address bidder) external;
+    function unlockIntexAuctionBidBondAfterTimeout(uint32 emissionDay, address bidder) external;
 
     // --- Views ---
 
@@ -377,10 +368,6 @@ interface IEscrowAdapter {
         external
         view
         returns (bool hasLocks, bool isFinalized, uint128 totalLocked);
-
-    /// @notice True while any WinNote is still open or any asset version still holds money in The Compact:
-    ///         a lock, a change or a commit bond someone can still claim.
-    function hasOutstandingLocks() external view returns (bool outstanding);
 
     /// @notice Version number of the active asset.
     function currentIntexAuctionAssetVersion() external view returns (uint8 version);

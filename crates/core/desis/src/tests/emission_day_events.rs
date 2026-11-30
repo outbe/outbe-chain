@@ -19,14 +19,13 @@ use crate::schema::{AuctionStage, DesisContract};
 
 use super::{
     brief, brief_at, clear, mark_done, open_clearing, relay_bids, unprice_day, ANCHOR, CHAIN_ID,
-    EMISSION_DAY, ENTRY_PRICE, LAST_CLEARING, LAST_START, LOAD_MINOR, NOW, ORIGIN_ROUTER_ADDRESS,
-    SRC_CHAIN,
+    EMISSION_DAY, ENTRY_PRICE, LAST_CLEARING, LAST_START, LOAD_MINOR, NOW, SRC_CHAIN,
 };
 
 fn world(f: impl FnOnce(&StorageHandle)) -> HashMapStorageProvider {
     let mut storage = HashMapStorageProvider::new(CHAIN_ID);
     storage.set_timestamp(U256::from(NOW));
-    storage.stub_sub_call_at(ORIGIN_ROUTER_ADDRESS, super::targets_stub(&[SRC_CHAIN]));
+    super::seed_targets(&mut storage, &[SRC_CHAIN]);
     storage.stub_sub_call_at(
         outbe_intexfactory::constants::INTEX_NFT1155_ADDRESS,
         Bytes::from(vec![0u8; 32]),
@@ -138,8 +137,8 @@ fn completed(storage: &HashMapStorageProvider) -> IDesis::DesisCompleted {
 fn assert_repeat_tick_is_quiet(storage: &mut HashMapStorageProvider) {
     let before = logs(storage).len();
     StorageHandle::enter(storage, |s| {
-        runtime::schedule_tick(&s, NOW).unwrap();
-        runtime::complete_auctions(&BlockRuntimeContext::new(
+        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
+        runtime::complete_intex_auctions(&BlockRuntimeContext::new(
             BlockContext {
                 block_gas_limit: 0,
                 user_gas_used: 0,
@@ -202,7 +201,6 @@ fn an_empty_clear_returns_the_whole_limit() {
         runtime::collect_intex_auction_bids(
             s.clone(),
             runtime::Inbound {
-                caller: ORIGIN_ROUTER_ADDRESS,
                 receive_id: alloy_primitives::B256::ZERO,
                 emission_day: EMISSION_DAY,
                 src_chain_id: SRC_CHAIN,
@@ -238,7 +236,7 @@ fn each_cancel_reason_balances_and_a_repeat_tick_is_quiet() {
             |s| {
                 brief_at(s, EMISSION_DAY, 0, false);
                 unprice_day(s, NOW);
-                runtime::schedule_tick(s, NOW).unwrap();
+                runtime::advance_intex_auctions_at(s, NOW).unwrap();
             },
             U256::ZERO,
         ),
@@ -247,7 +245,7 @@ fn each_cancel_reason_balances_and_a_repeat_tick_is_quiet() {
             |s| {
                 brief_at(s, EMISSION_DAY, 0, true);
                 unprice_day(s, NOW);
-                runtime::schedule_tick(s, NOW).unwrap();
+                runtime::advance_intex_auctions_at(s, NOW).unwrap();
             },
             U256::ZERO,
         ),
@@ -255,7 +253,7 @@ fn each_cancel_reason_balances_and_a_repeat_tick_is_quiet() {
             CANCELED_BELOW_ONE_UNIT,
             |s| {
                 brief_at(s, EMISSION_DAY, LOAD_MINOR - 1, true);
-                runtime::schedule_tick(s, NOW).unwrap();
+                runtime::advance_intex_auctions_at(s, NOW).unwrap();
             },
             U256::from(LOAD_MINOR - 1),
         ),
@@ -263,7 +261,7 @@ fn each_cancel_reason_balances_and_a_repeat_tick_is_quiet() {
             CANCELED_LATE_START,
             |s| {
                 brief(s, true);
-                runtime::schedule_tick(s, LAST_START + 1).unwrap();
+                runtime::advance_intex_auctions_at(s, LAST_START + 1).unwrap();
             },
             U256::from(10 * LOAD_MINOR),
         ),
@@ -282,17 +280,17 @@ fn each_cancel_reason_balances_and_a_repeat_tick_is_quiet() {
 fn an_oversized_brief_cancels_in_order_and_a_second_brief_is_returned() {
     let mut storage = HashMapStorageProvider::new(CHAIN_ID);
     StorageHandle::enter(&mut storage, |s| {
-        crate::api::schedule_auction(s.clone(), EMISSION_DAY).unwrap();
+        crate::tests::schedule_auction(s.clone(), EMISSION_DAY).unwrap();
         let oversized = crate::api::DesisLimit {
             emission_day: EMISSION_DAY,
             desis_limit_minor: U256::MAX,
             has_limit: true,
         };
         assert!(matches!(
-            crate::api::set_desis_limit(s.clone(), oversized).unwrap(),
+            crate::api::start_desis(s.clone(), oversized).unwrap(),
             crate::api::DesisLimitReceipt::ReturnedToPromisLimit { .. }
         ));
-        runtime::schedule_tick(&s, NOW).unwrap();
+        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
         assert_eq!(
             s.contract::<DesisContract>()
                 .read_stage(EMISSION_DAY)
@@ -300,7 +298,7 @@ fn an_oversized_brief_cancels_in_order_and_a_second_brief_is_returned() {
             AuctionStage::Canceled
         );
         assert!(matches!(
-            crate::api::set_desis_limit(s.clone(), oversized).unwrap(),
+            crate::api::start_desis(s.clone(), oversized).unwrap(),
             crate::api::DesisLimitReceipt::ReturnedToPromisLimit {
                 reason: crate::api::DesisLimitRejectionReason::AuctionClosed,
                 ..
@@ -336,8 +334,8 @@ fn an_oversized_brief_cancels_in_order_and_a_second_brief_is_returned() {
 fn a_failed_auction_reports_the_stage_before_the_zero_allocation() {
     let mut storage = world(|s| {
         brief(s, true);
-        runtime::schedule_tick(s, NOW).unwrap();
-        runtime::schedule_tick(s, LAST_CLEARING).unwrap();
+        runtime::advance_intex_auctions_at(s, NOW).unwrap();
+        runtime::advance_intex_auctions_at(s, LAST_CLEARING).unwrap();
         assert_eq!(
             s.contract::<DesisContract>()
                 .read_stage(EMISSION_DAY)
@@ -374,7 +372,7 @@ fn a_failed_auction_reports_the_stage_before_the_zero_allocation() {
 fn a_live_start_announces_the_windows_and_the_folded_profile() {
     let mut storage = world(|s| {
         brief(s, true);
-        runtime::schedule_tick(s, NOW).unwrap();
+        runtime::advance_intex_auctions_at(s, NOW).unwrap();
     });
     let config = StorageHandle::enter(&mut storage, |s| {
         s.contract::<DesisContract>()

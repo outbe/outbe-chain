@@ -4,11 +4,11 @@ use commonware_cryptography::bls12381::primitives::{
     ops::{self, sign_message},
     variant::MinSig,
 };
-use outbe_agentreward::AgentRewardContract;
+use outbe_agentreward::{schema::RewardPool, AgentRewardContract};
 use outbe_l2registry::L2RegistryContract;
 use outbe_primitives::storage::{CycleLifecyclePurpose, MutationPurposeTag};
 use outbe_system_common::time::{date_key_to_utc_timestamp, WorldwideDay};
-use outbe_zk::demo_tribute::COMBINED_LEN as DEMO_COMBINED_LEN;
+use outbe_zk::demo_offer::COMBINED_LEN as DEMO_COMBINED_LEN;
 
 use super::*;
 use crate::offer::{issue_nod, IssueNodInput, OfferError};
@@ -17,6 +17,7 @@ const HOST_CHAIN_ID: u64 = outbe_primitives::chain::DEVNET_CHAIN_ID;
 const L2_CHAIN_ID: u64 = 0xdead;
 const CALLER: Address = Address::repeat_byte(0x77);
 const TARGET_WWD: WorldwideDay = WorldwideDay::new(20_260_802);
+/// The UTC day of the offer, and the emission day of the Nods of `TARGET_WWD`.
 const OFFER_DAY: u32 = 20_260_803;
 const REWARD_WALLET: Address = Address::repeat_byte(0x71);
 const REWARD_SRA: Address = Address::repeat_byte(0x72);
@@ -305,7 +306,7 @@ fn sealed_offer(
     use x25519_dalek::{PublicKey, StaticSecret};
     let payload = serde_json::to_vec(&serde_json::json!({
         "creator": format!("{owner:#x}"),
-        "tribute_draft_id": format!("{:#x}", B256::with_last_byte(0x11)),
+        "offer_draft_id": format!("{:#x}", B256::with_last_byte(0x11)),
         "amount_base": amount_base,
         "amount_micro": amount_micro,
         "su_hashes": su_hashes.iter().map(|hash| format!("{hash:#x}")).collect::<Vec<_>>(),
@@ -316,7 +317,7 @@ fn sealed_offer(
     let offer_key =
         PublicKey::from(&StaticSecret::from(outbe_nod::test_support::OFFER_SECRET)).to_bytes();
     let (cipher, nonce, ephemeral) =
-        outbe_core_common::confidential_tee::encrypt_tribute_offer(&offer_key, &payload).unwrap();
+        outbe_core_common::confidential_tee::encrypt_offer(&offer_key, &payload).unwrap();
     (
         Bytes::from(cipher),
         Bytes::from(nonce.to_vec()),
@@ -359,7 +360,7 @@ fn an_empty_su_hash_list_rejects_before_any_write() {
 #[ignore = "requires the pinned Barretenberg CRS"]
 fn real_zk_offer_issues_its_nod_once_and_rolls_back_failures() {
     let proof = include_bytes!(
-        "../../../../../testing/protocol-benchmarks/fixtures/tribute_demo_tribute_v1.bin"
+        "../../../../../testing/protocol-benchmarks/fixtures/offer_demo_offer_v1.bin"
     );
     assert_real_zk_offer(proof);
 }
@@ -388,17 +389,17 @@ fn assert_real_zk_offer(proof: &[u8]) {
     let nod_id = StorageHandle::enter(&mut provider, |storage| {
         let nod_id = issue_nod(&storage, make_offer()).unwrap();
         let item = nod_api::get_item(&storage, nod_id).unwrap().unwrap();
-        let wwd = outbe_worldwideday::worldwide_day(storage.clone(), TARGET_WWD)
+        let wwd = outbe_worldwideday::get_worldwide_day(storage.clone(), TARGET_WWD)
             .unwrap()
             .unwrap();
         assert_eq!(item.owner, CALLER);
-        assert_eq!(item.series_id.day(), wwd.day);
+        assert_eq!(item.series_id.day(), wwd.emission_day);
         let now = storage.now_secs().unwrap();
         assert_eq!(
             u64::from(item.sub_series_id),
-            (now - now % 3_600 - wwd.offerings_start) / 3_600
+            (now - now % 3_600 - wwd.offering_start) / 3_600
         );
-        let totals = outbe_worldwideday::day_totals(storage.clone(), TARGET_WWD).unwrap();
+        let totals = outbe_worldwideday::worldwide_day_totals(storage.clone(), TARGET_WWD).unwrap();
         assert_eq!(totals.nod_count, 1);
         assert!(NodContract::new(storage.clone())
             .has_used_su_hash(su_hash)
@@ -410,15 +411,14 @@ fn assert_real_zk_offer(proof: &[u8]) {
         let replay = issue_nod(&storage, make_offer()).unwrap_err();
         assert!(matches!(replay, PrecompileError::RevertBytes(_)));
         let rewards = AgentRewardContract::new(storage);
+        let weight = |pool, address| rewards.weight(pool, OFFER_DAY, address).unwrap();
+        assert_eq!(weight(RewardPool::Waa, REWARD_WALLET), U256::from(1));
+        assert_eq!(weight(RewardPool::Sra, REWARD_SRA), U256::from(1));
+        assert_eq!(rewards.waa_address_count.read(&OFFER_DAY).unwrap(), 1);
         assert_eq!(
-            rewards.get_all_waa_counts(OFFER_DAY.into()).unwrap(),
-            vec![(REWARD_WALLET, 1)]
+            rewards.waa_address_count.read(&TARGET_WWD.value()).unwrap(),
+            0
         );
-        assert_eq!(
-            rewards.get_all_sra_counts(OFFER_DAY.into()).unwrap(),
-            vec![(REWARD_SRA, 1)]
-        );
-        assert!(rewards.get_all_waa_counts(TARGET_WWD).unwrap().is_empty());
     });
 
     // A failure at the last write of the offer rolls the whole offer back.
@@ -436,15 +436,13 @@ fn assert_real_zk_offer(proof: &[u8]) {
     );
 
     // An SRA counter overflow after every other write rolls the offer back too.
-    let reward_day = WorldwideDay::new(OFFER_DAY);
-    let count_key = AgentRewardContract::tribute_count_key(reward_day, REWARD_SRA);
-    let index_key = AgentRewardContract::address_index_key(reward_day, 0);
+    let reward_day = OFFER_DAY;
+    let count_key = AgentRewardContract::offer_count_key(reward_day, REWARD_SRA);
     StorageHandle::enter(&mut provider, |storage| {
         let rewards = AgentRewardContract::new(storage);
-        rewards.sra_addresses.write(&index_key, REWARD_SRA).unwrap();
         rewards.sra_address_count.write(&reward_day, 1).unwrap();
         rewards
-            .sra_tribute_counts
+            .sra_offer_counts
             .write(&count_key, u64::MAX)
             .unwrap();
         rewards
@@ -463,7 +461,7 @@ fn assert_real_zk_offer(proof: &[u8]) {
         };
         assert_eq!(
             bytes.as_ref(),
-            outbe_agentreward::precompile::IAgentReward::TributeCounterOverflow {}.abi_encode()
+            outbe_agentreward::precompile::IAgentReward::OfferCounterOverflow {}.abi_encode()
         );
         assert!(nod_api::get_item(&storage, nod_id).unwrap().is_none());
         assert!(!NodContract::new(storage.clone())
@@ -499,8 +497,8 @@ fn offer_of(owner: Address, issuance_currency: u16, amount: (&str, &str)) -> Iss
     }
 }
 
-fn zk_context() -> outbe_nod::offer::protocol::TributeZkContext {
-    outbe_nod::offer::protocol::TributeZkContext {
+fn zk_context() -> outbe_nod::offer::protocol::OfferZkContext {
+    outbe_nod::offer::protocol::OfferZkContext {
         derived_owner: B256::ZERO,
         chain_id: HOST_CHAIN_ID,
         l2_chain_id: L2_CHAIN_ID,
@@ -520,7 +518,8 @@ fn issue_past_proof(
     }
     let now = storage.now_secs()?;
     let (sub_series_id, entry) = crate::offer::offer_terms(storage, &wwd, input, now, &pricing)?;
-    let request = crate::offer::offer_request(input, (wwd.day, entry), &pricing, zk_context());
+    let request =
+        crate::offer::offer_request(input, (wwd.emission_day, entry), &pricing, zk_context());
     let (nod, result) = crate::offer::issued_nod(nod_api::issue_at_offer(storage, request)?)?;
     let claims = crate::offer::offer_claims(&result)?;
     crate::offer::record_offer(
@@ -532,17 +531,17 @@ fn issue_past_proof(
     )
 }
 
-fn offerings_start(storage: &StorageHandle<'_>) -> u64 {
-    outbe_worldwideday::worldwide_day(storage.clone(), TARGET_WWD)
+fn offering_start(storage: &StorageHandle<'_>) -> u64 {
+    outbe_worldwideday::get_worldwide_day(storage.clone(), TARGET_WWD)
         .unwrap()
         .unwrap()
-        .offerings_start
+        .offering_start
 }
 
 /// Moves the block to `minutes` past the start of offer hour `hour`. With `rate`, prices
 /// COEN/840 and COEN/978 at it for the 24 hours before the hour.
 fn at_offer_hour(storage: &StorageHandle<'_>, (hour, minutes): (u64, u64), rate: Option<u64>) {
-    let at = offerings_start(storage) + hour * 3_600 + minutes * 60;
+    let at = offering_start(storage) + hour * 3_600 + minutes * 60;
     storage.set_block_timestamp(U256::from(at)).unwrap();
     if let Some(rate) = rate {
         for iso in [840, 978] {
@@ -566,7 +565,7 @@ fn at_offer_hour(storage: &StorageHandle<'_>, (hour, minutes): (u64, u64), rate:
 }
 
 fn reference_vwap(storage: &StorageHandle<'_>) -> U256 {
-    outbe_oracle::api::tribute_pricing_inputs(storage.clone(), 840, 840)
+    outbe_oracle::api::offer_pricing_inputs(storage.clone(), 840, 840)
         .unwrap()
         .unwrap()
         .reference_vwap_minor
@@ -647,11 +646,11 @@ fn issue_nod_at_the_offer_gives_all_terms() {
         let nod_id =
             issue_past_proof(&storage, &offer_of(CALLER, 840, ("100", "0")), None).unwrap();
         let item = nod_api::get_item(&storage, nod_id).unwrap().unwrap();
-        let wwd = outbe_worldwideday::worldwide_day(storage.clone(), TARGET_WWD)
+        let wwd = outbe_worldwideday::get_worldwide_day(storage.clone(), TARGET_WWD)
             .unwrap()
             .unwrap();
         assert_eq!(item.owner, CALLER);
-        assert_eq!(item.series_id.day(), wwd.day);
+        assert_eq!(item.series_id.day(), wwd.emission_day);
         assert_eq!(item.sub_series_id, 3);
         assert!(!item.is_settled);
         assert_eq!(item.issued_at, storage.now_secs().unwrap());
@@ -661,7 +660,7 @@ fn issue_nod_at_the_offer_gives_all_terms() {
         assert!(!nominal.is_zero());
         assert_eq!(load, outbe_nod::offer::issue::nod_load_of(nominal));
         assert_eq!(
-            outbe_worldwideday::day_totals(storage.clone(), TARGET_WWD)
+            outbe_worldwideday::worldwide_day_totals(storage.clone(), TARGET_WWD)
                 .unwrap()
                 .nod_count,
             1
@@ -851,7 +850,7 @@ fn nod_series_opens_with_its_first_nod() {
     let mut provider = priced_world();
     StorageHandle::enter(&mut provider, |storage| {
         assert_eq!(
-            offerings_start(&storage),
+            offering_start(&storage),
             date_key_to_utc_timestamp(OFFER_DAY - 1).unwrap() + 10 * 3_600,
             "the series of E starts at 10:00 E-1"
         );
@@ -914,10 +913,10 @@ fn nod_keeps_the_price_of_its_offer_hour() {
             nominal_and_load(curved, &storage).0 < nominal_and_load(plain, &storage).0,
             "the S-curve prices the nominal, not the entry"
         );
-        let emission_day = outbe_worldwideday::worldwide_day(storage.clone(), TARGET_WWD)
+        let emission_day = outbe_worldwideday::get_worldwide_day(storage.clone(), TARGET_WWD)
             .unwrap()
             .unwrap()
-            .day;
+            .emission_day;
         assert!(
             outbe_oracle::api::get_utc_day_vwap_for_iso(storage.clone(), emission_day, 840)
                 .unwrap()
@@ -1043,5 +1042,34 @@ fn an_offer_cannot_issue_a_nod_to_another_account() {
     assert_eq!(provider.get_ordered_events(), events);
     StorageHandle::enter(&mut provider, |storage| {
         issue_past_proof(&storage, &offer_of(victim, 840, ("100", "0")), None).unwrap();
+    });
+}
+
+#[test]
+fn offers_on_other_utc_days_weigh_in_the_emission_day_of_their_nods() {
+    let _enclave = outbe_nod::test_support::scope();
+    let mut provider = priced_world();
+    StorageHandle::enter(&mut provider, |storage| {
+        // 23:00 of the day before the emission day and 11:00 of the day after it.
+        for (hour, owner) in [
+            (13, Address::repeat_byte(0x41)),
+            (49, Address::repeat_byte(0x42)),
+        ] {
+            at_offer_hour(&storage, (hour, 0), Some(100));
+            issue_past_proof(&storage, &offer_of(owner, 840, ("100", "0")), None).unwrap();
+        }
+        let rewards = AgentRewardContract::new(storage);
+        for (pool, agent) in [
+            (RewardPool::Waa, REWARD_WALLET),
+            (RewardPool::Sra, REWARD_SRA),
+        ] {
+            assert_eq!(
+                rewards.weight(pool, OFFER_DAY, agent).unwrap(),
+                U256::from(2)
+            );
+            for utc_day in [OFFER_DAY - 1, OFFER_DAY + 1] {
+                assert_eq!(rewards.weight(pool, utc_day, agent).unwrap(), U256::ZERO);
+            }
+        }
     });
 }

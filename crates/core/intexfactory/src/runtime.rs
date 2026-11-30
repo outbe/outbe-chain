@@ -12,11 +12,12 @@ use outbe_system_common::time::EmissionDate;
 use outbe_intex::{IntexContract, IntexState, SeriesRecord};
 use outbe_vaultrouter::settlement::{self, SettlementPayment};
 
-use crate::constants::{INTEX_NFT1155_ADDRESS, MAX_SERIES_PER_MESSAGE, ORIGIN_ROUTER_ADDRESS};
+use crate::constants::{INTEX_NFT1155_ADDRESS, MAX_SERIES_PER_MESSAGE};
 use crate::errors::IntexFactoryError;
 use crate::schema::{IntexFactoryContract, IssuanceParams};
-use crate::sol_ext::{IIntexNFT1155, IOriginRouter, IERC1155};
-use IOriginRouter::IntexSeriesParams;
+use crate::sol_ext::{IIntexNFT1155, IERC1155};
+use crate::transport::outbox::Label;
+use crate::transport::wire::{IntexSeriesPayload as IntexSeriesParams, MSG_INTEX_SERIES};
 
 /// Emit an IntexFactory event from `INTEX_FACTORY_ADDRESS`.
 pub(crate) fn emit_event<E: SolEvent>(storage: &StorageHandle<'_>, event: E) -> Result<()> {
@@ -27,11 +28,11 @@ pub(crate) fn emit_event<E: SolEvent>(storage: &StorageHandle<'_>, event: E) -> 
 /// The auction fixed them at its start, so this reads no profile value.
 /// Return issuance legs for the caller to broadcast through `send_issuance`.
 /// The broadcast creates IntexNFT1155 series on each target chain, including the origin.
-pub fn issue_intex(
+pub fn open_intex_series(
     storage: &StorageHandle<'_>,
     params: IssuanceParams,
 ) -> Result<Vec<IssuanceLeg>> {
-    if params.issued_units == 0 {
+    if params.total_units == 0 {
         return Ok(Vec::new());
     }
 
@@ -47,7 +48,7 @@ pub fn issue_intex(
     let record = outbe_intex::CreateSeriesParams {
         series_id: params.series_id,
         emission_day: params.emission_day,
-        issued_units: params.issued_units,
+        total_units: params.total_units,
         promis_load_minor: params.promis_load_minor,
         entry_price_minor: params.entry_price_minor,
         call_price_minor,
@@ -66,15 +67,15 @@ pub fn issue_intex(
     // Not sent here: only the caller sees the whole day, and a chain's share of it
     // travels in as few messages as the cap allows.
     let legs: Vec<IssuanceLeg> = params
-        .snapshot_chains
+        .target_chains
         .iter()
         .map(|&chain_id| IssuanceLeg {
             chain_id,
-            payload: IOriginRouter::IntexSeriesParams {
+            payload: IntexSeriesParams {
                 seriesId: params.series_id.into(),
                 emissionDay: params.emission_day.into(),
                 issuedAt: issued_at,
-                issuedUnits: params.issued_units,
+                totalUnits: params.total_units,
                 promisLoadMinor: params.promis_load_minor,
                 entryPriceMinor: entry_price_minor_u64,
                 callNoticePeriod: trigger.call_notice_period_seconds,
@@ -100,7 +101,7 @@ pub fn issue_intex(
             callThreshold: u64::from(trigger.call_threshold_seconds),
             callNoticePeriod: u64::from(trigger.call_notice_period_seconds),
             transitMargin: u64::from(trigger.transit_margin_seconds),
-            units: params.issued_units,
+            units: params.total_units,
             unitPromisLoadMinor: U256::from(params.promis_load_minor),
         },
     )?;
@@ -113,7 +114,7 @@ pub fn issue_intex(
 #[derive(Clone)]
 pub struct IssuanceLeg {
     pub chain_id: u32,
-    pub payload: IOriginRouter::IntexSeriesParams,
+    pub payload: IntexSeriesParams,
 }
 
 /// Pack a day's legs into per-chain messages of up to `MAX_SERIES_PER_MESSAGE` series each.
@@ -136,27 +137,35 @@ pub fn pack_issuance_messages(legs: Vec<IssuanceLeg>) -> Vec<(u32, Vec<IntexSeri
     per_chain
 }
 
-/// Send a day's packed issuance messages, each stamped with its position in the chain's run.
-/// Relay-float-funded: value 0. The router quotes and pays the bridge fee from its own float.
+/// Puts a day's packed issuance messages into the outbox, each stamped with its position in the
+/// chain's run.
 pub fn send_issuance(storage: &StorageHandle<'_>, legs: Vec<IssuanceLeg>) -> Result<()> {
     for ((chain_id, emission_day), messages) in
-        chunk_issuance_messages(pack_issuance_messages(legs))
+        page_intex_series_messages(pack_issuance_messages(legs))
     {
         let total_chunks = u16::try_from(messages.len())
-            .map_err(|_| IntexFactoryError::IssuanceChunkCountExceedsU16)?;
+            .map_err(|_| IntexFactoryError::IntexSeriesPageCountExceedsU16)?;
         for (chunk_index, series) in messages.into_iter().enumerate() {
-            storage.call(
-                ORIGIN_ROUTER_ADDRESS,
-                U256::ZERO,
-                IOriginRouter::sendIntexSeriesCall {
-                    dstChainId: chain_id,
-                    emissionDay: emission_day,
-                    pageIndex: chunk_index as u16,
-                    totalPages: total_chunks,
-                    series,
-                }
-                .abi_encode()
-                .into(),
+            let payload = crate::transport::wire::encode_intex_series(
+                emission_day,
+                chunk_index as u16,
+                total_chunks,
+                &series,
+            )?;
+            crate::outbox::push_to(
+                storage,
+                &[chain_id],
+                Label::new(
+                    MSG_INTEX_SERIES,
+                    emission_day,
+                    [
+                        chunk_index as u32,
+                        u32::from(total_chunks),
+                        series.len() as u32,
+                    ],
+                ),
+                crate::transport::gas::intex_series(series.len()),
+                &payload,
             )?;
         }
     }
@@ -170,7 +179,7 @@ pub(crate) type IssuanceRun = ((u32, u32), Vec<Vec<IntexSeriesParams>>);
 /// Group packed messages into the runs the chunk header numbers: one per (chain, day), the pair
 /// the receiver counts chunks against. Callers pass one day's legs (clearing does). This is also
 /// what keeps `pack_issuance_messages` from batching two days into one message.
-pub(crate) fn chunk_issuance_messages(
+pub(crate) fn page_intex_series_messages(
     packed: Vec<(u32, Vec<IntexSeriesParams>)>,
 ) -> Vec<IssuanceRun> {
     let mut runs: Vec<IssuanceRun> = Vec::new();
@@ -193,31 +202,6 @@ pub fn marked_up(entry_price: U256, rate: u16) -> Result<U256> {
 /// Narrows a six-decimal COEN/ISO price to the wire's existing `u64` shape.
 pub fn to_wire_price(price_minor: U256) -> Result<u64> {
     u64::try_from(price_minor).map_err(|_| IntexFactoryError::PriceExceedsWireType.into())
-}
-
-/// One owner's units of `series_id`: its current balances, Issued ones only until the
-/// series is forfeited, and its own mining and Gem Factory history.
-pub(crate) fn owner_balances(
-    storage: &StorageHandle<'_>,
-    series_id: SeriesId,
-    owner: Address,
-) -> Result<crate::precompile::IIntexFactory::OwnerBalances> {
-    let series = outbe_intex::api::get_series(storage, series_id)?;
-    let issued = if outbe_intex::api::state(storage, &series)? == IntexState::Forfeited {
-        0
-    } else {
-        nft_units_of(storage, owner, outbe_intex::intex_id(series_id))?
-    };
-    let settled = outbe_intex::api::owner_settled_units(storage, series_id, owner)?;
-    Ok(crate::precompile::IIntexFactory::OwnerBalances {
-        issuedUnits: issued,
-        settledUnits: settled,
-        minedUnits: outbe_intex::api::owner_mined_units(storage, series_id, owner)?,
-        gemFactoryUnits: outbe_intex::api::owner_gem_factory_units(storage, series_id, owner)?,
-        ownerUnits: issued
-            .checked_add(settled)
-            .ok_or(IntexFactoryError::OwnerUnitsExceedU32)?,
-    })
 }
 
 /// Units of one series that one owner holds.
@@ -329,7 +313,7 @@ fn settle_units(
         storage.call(
             INTEX_NFT1155_ADDRESS,
             U256::ZERO,
-            IIntexNFT1155::burnIntexCall {
+            IIntexNFT1155::settleIntexCall {
                 owner,
                 seriesId: series_id.into(),
                 units,
@@ -365,11 +349,6 @@ fn require_settleable(storage: &StorageHandle<'_>, series: &SeriesRecord) -> Res
 
 // --- storage.call helpers (localnet-exercised) ---
 
-fn nft_units_of(storage: &StorageHandle<'_>, account: Address, id: U256) -> Result<u32> {
-    u32::try_from(nft_balance_of(storage, account, id)?)
-        .map_err(|_| IntexFactoryError::NftBalanceExceedsU32.into())
-}
-
 fn nft_balance_of(storage: &StorageHandle<'_>, account: Address, id: U256) -> Result<U256> {
     let ret = storage.staticcall(
         INTEX_NFT1155_ADDRESS,
@@ -388,4 +367,4 @@ pub use mining::{mine_promis, MiningProof};
 pub use pricing::quote_settlement;
 #[cfg(test)]
 pub(crate) use pricing::settlement_units;
-pub use proceeds::burn_intex_auction_proceeds;
+pub use proceeds::{receive_crosschain_proceeds, receive_local_proceeds, CrosschainProceeds};

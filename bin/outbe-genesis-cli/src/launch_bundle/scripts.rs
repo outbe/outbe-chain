@@ -141,6 +141,7 @@ exec {q_binary} node \\\n\
   --consensus.signing-key \"$KEYS/signing-key.hex\" \\\n\
   --validator.evm-key \"$KEYS/evm-key.hex\" \\\n\
   --consensus.listen-addr 0.0.0.0:{consensus_port} \\\n\
+  --tee-bootstrap-timeout-secs 300 \\\n\
 {local_consensus_defaults}\
   --consensus.storage-dir {q_consensus} \\\n\
   --radicle.control-socket {q_radicle_sock} \\\n\
@@ -165,7 +166,7 @@ exec {q_binary} node \\\n\
         q_genesis = quote(&format!("{base_dir}/genesis.json")),
         q_consensus = quote(&format!("{validator_dir}/consensus")),
         q_radicle_sock = quote(&format!("{radicle_home}/node/outbe-control.sock")),
-        q_bootnodes = quote(&format!("{base_dir}/reth-bootnodes.txt")),
+        q_bootnodes = quote(&format!("{validator_dir}/reth-bootnodes.txt")),
     ))
 }
 
@@ -322,7 +323,7 @@ pub fn feeder_pairs_settings(config: &Value) -> Result<String, GenesisError> {
         return Ok(String::new());
     };
     let mut chain_ids = BTreeSet::new();
-    for section in ["onchain_providers", "dex_providers"] {
+    for section in ["onchain_providers", "dex_providers", "gas_providers"] {
         if let Some(entries) = table.get(section).and_then(Value::as_array) {
             for entry in entries {
                 if let Some(cid) = entry.get("chain_id").and_then(Value::as_i64) {
@@ -378,7 +379,7 @@ exec {} --config {}\n",
     )
 }
 
-/// Render the non-secret Hyperlane validator configuration for one host.
+/// Render the non-secret Hyperlane agent configuration for one host.
 pub fn hyperlane_public_config(config: &Value, index: usize) -> Result<String, GenesisError> {
     let public_url = config
         .get("hyperlane_public_urls")

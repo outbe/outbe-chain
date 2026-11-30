@@ -202,7 +202,6 @@ fn with_payment_token<R>(
     storage.set_timestamp(U256::from(ISSUED_AT));
     fund_payer(&mut storage, settlement_asset());
     storage.stub_sub_call_at(crate::constants::INTEX_NFT1155_ADDRESS, word(0));
-    storage.stub_sub_call_at(crate::constants::ORIGIN_ROUTER_ADDRESS, word(0));
     storage.stub_sub_call_at_selector(
         outbe_system_common::addresses::VAULT_ROUTER_ADDRESS,
         IVaultRouter::assetVaultsCountCall::SELECTOR,
@@ -220,7 +219,7 @@ fn with_payment_token<R>(
     );
 
     StorageHandle::enter(&mut storage, |s| {
-        runtime::issue_intex(&s, sample(7)).unwrap();
+        runtime::open_intex_series(&s, sample(7)).unwrap();
         f(s)
     })
 }
@@ -316,7 +315,6 @@ fn erc20_series() -> HashMapStorageProvider {
         IERC1155::balanceOfCall::SELECTOR,
         word(2),
     );
-    storage.stub_sub_call_at(crate::constants::ORIGIN_ROUTER_ADDRESS, word(0));
     storage.stub_sub_call_at_selector(
         outbe_system_common::addresses::VAULT_ROUTER_ADDRESS,
         IVaultRouter::assetVaultsCountCall::SELECTOR,
@@ -331,7 +329,7 @@ fn erc20_series() -> HashMapStorageProvider {
     storage.stub_sub_call_at_selector(settlement_asset(), IERC20::decimalsCall::SELECTOR, word(6));
 
     StorageHandle::enter(&mut storage, |s| {
-        runtime::issue_intex(&s, sample(7)).unwrap();
+        runtime::open_intex_series(&s, sample(7)).unwrap();
     });
     storage
 }
@@ -468,13 +466,8 @@ fn settle_rejects_expired_deadline() {
         crate::constants::INTEX_NFT1155_ADDRESS,
         alloy_primitives::Bytes::from(vec![0u8; 32]),
     );
-    // Stub OriginRouter: send* calls return bytes32 sendId (32 bytes). The value is ignored.
-    storage.stub_sub_call_at(
-        crate::constants::ORIGIN_ROUTER_ADDRESS,
-        alloy_primitives::Bytes::from(vec![0u8; 32]),
-    );
     StorageHandle::enter(&mut storage, |s| {
-        runtime::issue_intex(&s, sample(7)).unwrap();
+        runtime::open_intex_series(&s, sample(7)).unwrap();
         // ISSUED_AT + CALL_NOTICE_PERIOD + TRANSIT_MARGIN < now
         outbe_intex::api::call_group_of(&s, sid(7), ISSUED_AT).unwrap();
         let err = runtime::settle_intex(
@@ -506,7 +499,7 @@ fn settle_rejects_expired_deadline() {
 fn settle_stays_open_through_the_transit_margin() {
     let mut storage = factory_provider();
     StorageHandle::enter(&mut storage, |s| {
-        runtime::issue_intex(&s, sample(7)).unwrap();
+        runtime::open_intex_series(&s, sample(7)).unwrap();
         outbe_intex::api::call_group_of(&s, sid(7), ISSUED_AT).unwrap();
     });
     storage.set_timestamp(U256::from(
@@ -542,7 +535,7 @@ fn settle_stays_open_through_the_transit_margin() {
 fn a_series_called_past_its_deadline_stays_closed() {
     let mut storage = factory_provider();
     StorageHandle::enter(&mut storage, |s| {
-        runtime::issue_intex(&s, sample(7)).unwrap();
+        runtime::open_intex_series(&s, sample(7)).unwrap();
         outbe_intex::api::call_group_of(&s, sid(7), ISSUED_AT).unwrap();
     });
     storage.set_timestamp(U256::from(
@@ -720,7 +713,7 @@ fn a_mining_that_fails_after_any_write_changes_nothing() {
         );
         let nonce = StorageHandle::enter(&mut storage, |s| {
             select_prod_profile(&s);
-            runtime::issue_intex(&s, sample(7)).unwrap();
+            runtime::open_intex_series(&s, sample(7)).unwrap();
             outbe_intex::api::record_settled_units(&s, sid(7), owner(), 1).unwrap();
             let promis_amount = outbe_intex::api::get_series(&s, sid(7))
                 .unwrap()
@@ -777,15 +770,15 @@ fn a_mining_that_fails_after_any_write_changes_nothing() {
 #[test]
 fn the_unit_counts_view_reports_the_disjoint_classes() {
     with_factory(|s| {
-        runtime::issue_intex(&s, sample(7)).unwrap();
+        runtime::open_intex_series(&s, sample(7)).unwrap();
         outbe_intex::api::record_settled_units(&s, sid(7), owner(), 40).unwrap();
-        outbe_intex::api::record_gem_factory_units(&s, sid(7), owner(), 10).unwrap();
+        outbe_intex::api::record_gem_factory_units(&s, sid(7), 10).unwrap();
         outbe_intex::api::record_mined_units(&s, sid(7), owner(), 15).unwrap();
 
         // Through dispatch, so the selector and the struct encoding are covered too.
         let out = outbe_intex::precompile::dispatch(
             s.clone(),
-            &outbe_intex::precompile::IIntex::seriesUnitCountsCall {
+            &outbe_intex::precompile::IIntex::intexUnitCountsCall {
                 intexId: outbe_intex::intex_id(sid(7)),
             }
             .abi_encode(),
@@ -794,70 +787,13 @@ fn the_unit_counts_view_reports_the_disjoint_classes() {
         )
         .unwrap();
         let counts =
-            outbe_intex::precompile::IIntex::seriesUnitCountsCall::abi_decode_returns(&out)
-                .unwrap();
-        assert_eq!(counts.issuedUnits, 100);
-        assert_eq!(counts.activeUnits, 50);
+            outbe_intex::precompile::IIntex::intexUnitCountsCall::abi_decode_returns(&out).unwrap();
+        assert_eq!(counts.totalUnits, 100);
+        assert_eq!(counts.issuedUnits, 50);
         assert_eq!(counts.settledUnits, 25);
         assert_eq!(counts.minedUnits, 15);
         assert_eq!(counts.gemFactoryUnits, 10);
         assert_eq!(counts.forfeitedUnits, 0);
-    });
-}
-
-/// Live balances count until the series is forfeited. The owner's history stays with the owner.
-#[test]
-fn the_owner_balances_view_reports_live_units_and_owner_history() {
-    use crate::sol_ext::IERC1155;
-
-    let read = |s: &StorageHandle<'_>| {
-        let out = precompile::dispatch(
-            s.clone(),
-            &IIntexFactory::ownerBalancesCall {
-                intexId: outbe_intex::intex_id(sid(7)),
-                owner: owner(),
-            }
-            .abi_encode(),
-            owner(),
-            U256::ZERO,
-        )
-        .unwrap();
-        IIntexFactory::ownerBalancesCall::abi_decode_returns(&out).unwrap()
-    };
-    let mut storage = factory_provider();
-    storage.stub_sub_call_at_selector(
-        crate::constants::INTEX_NFT1155_ADDRESS,
-        IERC1155::balanceOfCall::SELECTOR,
-        word(3),
-    );
-    let stamp = StorageHandle::enter(&mut storage, |s| {
-        select_prod_profile(&s);
-        runtime::issue_intex(&s, sample(7)).unwrap();
-        outbe_intex::api::record_settled_units(&s, sid(7), owner(), 40).unwrap();
-        outbe_intex::api::record_gem_factory_units(&s, sid(7), owner(), 10).unwrap();
-        outbe_intex::api::record_mined_units(&s, sid(7), owner(), 15).unwrap();
-        outbe_intex::api::call_group_of(&s, sid(7), ISSUED_AT).unwrap();
-
-        let live = read(&s);
-        assert_eq!((live.issuedUnits, live.settledUnits), (3, 25));
-        assert_eq!((live.minedUnits, live.gemFactoryUnits), (15, 10));
-        assert_eq!(live.ownerUnits, 28);
-        let series = outbe_intex::api::get_series(&s, sid(7)).unwrap();
-        outbe_intex::api::call_stamp(&s, &series).unwrap()
-    });
-
-    storage.set_timestamp(U256::from(stamp.deadline + 1));
-    StorageHandle::enter(&mut storage, |s| {
-        let in_transit = read(&s);
-        assert_eq!((in_transit.issuedUnits, in_transit.settledUnits), (3, 25));
-    });
-
-    storage.set_timestamp(U256::from(stamp.close_at + 1));
-    StorageHandle::enter(&mut storage, |s| {
-        let forfeited = read(&s);
-        assert_eq!((forfeited.issuedUnits, forfeited.settledUnits), (0, 25));
-        assert_eq!((forfeited.minedUnits, forfeited.gemFactoryUnits), (15, 10));
-        assert_eq!(forfeited.ownerUnits, 25);
     });
 }
 

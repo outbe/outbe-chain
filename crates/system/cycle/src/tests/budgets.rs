@@ -56,6 +56,15 @@ fn dispatch(ctx: &BlockRuntimeContext, specs: &[TaskSpec]) -> Result<()> {
     run_due_tasks_with_specs(ctx, specs)
 }
 
+fn completed_tasks(storage: &HashMapStorageProvider) -> Vec<u32> {
+    storage
+        .get_events(CYCLE_ADDRESS)
+        .iter()
+        .filter_map(|log| ICycle::CycleTaskCompleted::decode_log_data(log).ok())
+        .map(|event| u32::from(event.task as u8))
+        .collect()
+}
+
 #[test]
 fn over_budget_rolls_back_and_propagates_pending_then_retries_once_next_block() {
     let mut storage = storage(&[0, 1, 2, 4]);
@@ -81,36 +90,7 @@ fn over_budget_rolls_back_and_propagates_pending_then_retries_once_next_block() 
         }
         assert_eq!(cycle.last_executed_block_number.read(&1).unwrap(), 2);
     });
-    let logs = storage.get_events(CYCLE_ADDRESS);
-    let over: Vec<_> = logs
-        .iter()
-        .filter_map(|log| ICycle::CycleTaskOverBudget::decode_log_data(log).ok())
-        .collect();
-    assert_eq!(over.len(), 1);
-    assert_eq!(
-        (over[0].id, over[0].consumedGas, over[0].budgetGas),
-        (0, 40, 50)
-    );
-    assert_eq!(
-        logs.iter()
-            .filter(|log| ICycle::CycleTaskFailed::decode_log_data(log).is_ok())
-            .count(),
-        0
-    );
-    assert_eq!(
-        logs.iter()
-            .filter(|log| ICycle::CycleTaskExecuted::decode_log_data(log).is_ok())
-            .count(),
-        1
-    );
-    let deferred: Vec<_> = logs
-        .iter()
-        .filter_map(|log| ICycle::CycleTaskDeferred::decode_log_data(log).ok())
-        .collect();
-    assert_eq!(deferred.len(), 2);
-    assert!(deferred
-        .iter()
-        .all(|event| event.reason == 2 && event.scheduledAt == GENESIS_TS + 60));
+    assert_eq!(completed_tasks(&storage), vec![1]);
 
     specs[0] = spec(0, 140, write_then_spend);
     storage.set_block_number(3);
@@ -209,9 +189,10 @@ fn late_protocol_exhaustion_rolls_back_calendar_and_allocation_then_retries_acro
             .promis_limit()
             .unwrap();
         let world_before =
-            outbe_metadosis::api::worldwide_day(ctx.storage.clone(), 20_240_102u32.into()).unwrap();
+            outbe_worldwideday::api::get_worldwide_day(ctx.storage.clone(), 20_240_102u32.into())
+                .unwrap();
         let record_before =
-            outbe_emission::api::get_emission_day_record(ctx.storage.clone(), 20_240_101).unwrap();
+            outbe_emission::api::get_emission_day(ctx.storage.clone(), 20_240_101).unwrap();
         let cycle = ctx.storage.contract::<Cycle>();
         let timestamp_before = cycle.last_executed_at.read(&0).unwrap();
         let height_before = cycle.last_executed_block_number.read(&0).unwrap();
@@ -224,11 +205,12 @@ fn late_protocol_exhaustion_rolls_back_calendar_and_allocation_then_retries_acro
         assert_eq!(active_utc_day(&ctx), 20_240_101);
         assert!(!is_day_allocated(&ctx, 20_240_101));
         assert_eq!(
-            outbe_emission::api::get_emission_day_record(ctx.storage.clone(), 20_240_101).unwrap(),
+            outbe_emission::api::get_emission_day(ctx.storage.clone(), 20_240_101).unwrap(),
             record_before
         );
         assert_eq!(
-            outbe_metadosis::api::worldwide_day(ctx.storage.clone(), 20_240_102u32.into()).unwrap(),
+            outbe_worldwideday::api::get_worldwide_day(ctx.storage.clone(), 20_240_102u32.into())
+                .unwrap(),
             world_before
         );
         assert_eq!(
@@ -238,18 +220,7 @@ fn late_protocol_exhaustion_rolls_back_calendar_and_allocation_then_retries_acro
             promis_before
         );
     });
-    assert_eq!(
-        storage
-            .get_events(CYCLE_ADDRESS)
-            .iter()
-            .filter(|log| ICycle::CycleTaskOverBudget::decode_log_data(log).is_ok())
-            .count(),
-        1
-    );
-    assert!(storage
-        .get_events(CYCLE_ADDRESS)
-        .iter()
-        .all(|log| ICycle::DayEmissionLimitAllocationFailed::decode_log_data(log).is_err()));
+    assert!(completed_tasks(&storage).is_empty());
 
     storage.set_block_number(3);
     storage.set_gas_limit(100_000_000);
@@ -262,10 +233,10 @@ fn late_protocol_exhaustion_rolls_back_calendar_and_allocation_then_retries_acro
         assert!(!is_day_allocated(&ctx, 20_240_102));
         assert_eq!(active_utc_day(&ctx), 20_240_102);
         let settled =
-            outbe_emission::api::get_emission_day_record(ctx.storage.clone(), 20_240_101).unwrap();
+            outbe_emission::api::get_emission_day(ctx.storage.clone(), 20_240_101).unwrap();
         dispatch(&ctx, &tasks).unwrap();
         assert_eq!(
-            outbe_emission::api::get_emission_day_record(ctx.storage.clone(), 20_240_101).unwrap(),
+            outbe_emission::api::get_emission_day(ctx.storage.clone(), 20_240_101).unwrap(),
             settled
         );
     });
@@ -303,19 +274,21 @@ fn bootstrap_without_tasks_creates_genesis_worldwide_day() {
     storage.set_gas_limit(10_000_000);
     storage.enter(|handle| {
         let ctx = runtime_context(block_ctx(1, GENESIS_TS + 60), handle);
-        assert!(
-            outbe_metadosis::api::worldwide_day(ctx.storage.clone(), 20_240_101u32.into())
-                .unwrap()
-                .is_none()
-        );
+        assert!(outbe_worldwideday::api::get_worldwide_day(
+            ctx.storage.clone(),
+            20_240_101u32.into()
+        )
+        .unwrap()
+        .is_none());
         let before = ctx.storage.gas_used().unwrap();
         handle_cycle_tick_with_tasks(&ctx, 1, &[]).unwrap();
         assert!(ctx.storage.gas_used().unwrap() > before);
-        assert!(
-            outbe_metadosis::api::worldwide_day(ctx.storage.clone(), 20_240_101u32.into())
-                .unwrap()
-                .is_some()
-        );
+        assert!(outbe_worldwideday::api::get_worldwide_day(
+            ctx.storage.clone(),
+            20_240_101u32.into()
+        )
+        .unwrap()
+        .is_some());
     });
     assert!(storage.get_events(CYCLE_ADDRESS).is_empty());
 }
@@ -355,11 +328,8 @@ fn write_and_emit(ctx: &BlockRuntimeContext) -> Result<()> {
     ctx.storage.increase_balance(RECIPIENT, U256::ONE)?;
     ctx.storage
         .contract::<Cycle>()
-        .emit(ICycle::CycleTaskExecuted {
-            id: 99,
-            scheduledAt: 0,
-            blockTimestamp: 0,
-            blockNumber: 0,
+        .emit(ICycle::CycleTaskCompleted {
+            task: ICycle::CycleTask::ScheduleNodCallPass,
         })
 }
 
@@ -403,19 +373,7 @@ fn isolated_economic_task_panic_and_halt_roll_back_slot_and_continue_walk() {
             assert_eq!(cycle.last_executed_block_number.read(&id).unwrap(), 2);
         }
     });
-    let logs = storage.get_events(CYCLE_ADDRESS);
-    let failed: Vec<_> = logs
-        .iter()
-        .filter_map(|log| ICycle::CycleTaskFailed::decode_log_data(log).ok())
-        .map(|event| event.id)
-        .collect();
-    assert_eq!(failed, vec![1, 2, 5]);
-    let executed: Vec<_> = logs
-        .iter()
-        .filter_map(|log| ICycle::CycleTaskExecuted::decode_log_data(log).ok())
-        .map(|event| event.id)
-        .collect();
-    assert_eq!(executed, vec![3]);
+    assert_eq!(completed_tasks(&storage), vec![3]);
 }
 
 #[test]
@@ -454,4 +412,45 @@ fn non_isolated_task_panic_and_halt_are_not_swallowed() {
         });
         assert!(storage.get_events(CYCLE_ADDRESS).is_empty());
     }
+}
+
+#[test]
+fn an_emission_day_run_stays_within_its_measured_maximum() {
+    // A catch-up run seals two WWDs, opens three with their records, starts the day and, its
+    // offering being over, runs its 12:00 step too.
+    let fire_ts = GENESIS_TS + 3 * SECONDS_PER_DAY + 1;
+    let mut storage = calendar_storage();
+    storage.enter(|handle| {
+        let ctx = runtime_context(block_ctx(2, fire_ts), handle);
+        account_parent(&ctx, 2);
+        seed_daily_voters(
+            &ctx,
+            20_240_101,
+            &[(Address::repeat_byte(1), 1), (Address::repeat_byte(2), 3)],
+        );
+        let mut agent_reward = outbe_agentreward::AgentRewardContract::new(ctx.storage.clone());
+        for byte in 3..6u8 {
+            agent_reward
+                .increment_waa_offer(20_240_101, Address::repeat_byte(byte))
+                .unwrap();
+            agent_reward
+                .increment_sra_offer(20_240_101, Address::repeat_byte(byte + 10))
+                .unwrap();
+        }
+        let before = ctx.storage.gas_used().unwrap();
+        ctx.storage
+            .with_trigger_budget(50_000_000, || crate::handler::process_emission_day(&ctx))
+            .unwrap();
+        let gas = ctx.storage.gas_used().unwrap() - before;
+        let record = outbe_emission::api::get_emission_day(ctx.storage.clone(), 20_240_101)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            record.metadosis_state,
+            outbe_emission::schema::metadosis_state::COMPLETED
+        );
+        assert!(record.validators != 0 && record.waa != 0 && record.sra != 0);
+        // 645,800 measured, and up to 63 more record reads of the stalled-day scan.
+        assert!(gas <= 720_000, "measured {gas}");
+    });
 }

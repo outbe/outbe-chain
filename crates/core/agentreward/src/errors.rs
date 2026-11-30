@@ -9,42 +9,36 @@ use thiserror::Error;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum AgentRewardError {
-    #[error("agentreward day {0} is sealed or out of order")]
-    DaySealed(u32),
-    #[error("agentreward queue or job invariant violated")]
-    InvalidJob,
-    #[error("agentreward tribute counter overflow")]
-    TributeCounterOverflow,
-    #[error("agentreward distribute_daily overflow")]
-    DistributeDailyOverflow,
-    #[error("reward distribution arithmetic overflow")]
-    DistributionOverflow,
-    #[error("agentreward claimable total overflow")]
-    ClaimableTotalOverflow,
-    #[error("agentreward pool total disagrees with its balances")]
-    PoolTotalMismatch,
-    #[error("agentreward claimable_rewards overflow")]
-    ClaimableRewardsOverflow,
-    #[error("no claimable balance in this pool")]
-    NoClaimableBalance,
-    #[error("insufficient claimable balance")]
-    InsufficientClaimableBalance,
-    #[error("reward claim deadline {0} has passed")]
-    ClaimDeadlinePassed(u64),
-    #[error("reward balance has not expired at deadline {0}")]
-    RewardBalanceNotExpired(u64),
-    #[error("reward balance deadline overflow")]
+    #[error("agentreward rate of pool {pool} and day {day} is not due")]
+    RateNotDue { pool: u8, day: u32 },
+    #[error("agentreward rate arithmetic overflow")]
+    RateOverflow,
+    #[error("agentreward claims of pool {pool} and day {day} exceed its allocated amount")]
+    UnclaimedUnderflow { pool: u8, day: u32 },
+    #[error("agentreward offer counter overflow")]
+    OfferCounterOverflow,
+    #[error("agentreward rate of pool {pool} and day {day} is already set")]
+    AgentRewardRateAlreadySet { pool: u8, day: u32 },
+    #[error("agentreward pool {pool} has no rate for day {day}")]
+    AgentRewardRateMissing { pool: u8, day: u32 },
+    #[error("agentreward claim names {0} days")]
+    InvalidRewardDays(usize),
+    #[error("no agent reward weight in day {0}")]
+    NoAgentRewardWeight(u32),
+    #[error("no agent reward in these days")]
+    NoAgentReward,
+    #[error("agent reward deadline {0} has passed")]
+    AgentRewardDeadlinePassed(u64),
+    #[error("agent reward has not expired at deadline {0}")]
+    AgentRewardNotExpired(u64),
+    #[error("reward deadline overflow")]
     RewardDeadlineOverflow,
-    #[error("nonempty reward balance has no deadline")]
-    RewardDeadlineMissing,
-    #[error("agentreward has no 24-hour COEN price in {0} at the claim hour")]
-    ClaimPriceUnavailable(u16),
+    #[error("agentreward has no 24-hour COEN price in {0} at the redemption hour")]
+    RedeemPriceUnavailable(u16),
     #[error("agentreward entry price overflow")]
     EntryPriceOverflow,
     #[error("agentreward unknown reward pool {0}")]
     UnknownRewardPool(u8),
-    #[error("agentreward accrual job {0} is missing")]
-    AccrualJobMissing(u64),
 }
 
 fn revert_with<E: SolError>(error: E) -> PrecompileError {
@@ -55,38 +49,43 @@ impl From<AgentRewardError> for PrecompileError {
     fn from(err: AgentRewardError) -> Self {
         use IAgentReward as I;
         match err {
-            AgentRewardError::DaySealed(_) | AgentRewardError::InvalidJob => {
+            AgentRewardError::RateNotDue { .. } => PrecompileError::FatalWithCause(Box::new(err)),
+            AgentRewardError::RateOverflow | AgentRewardError::UnclaimedUnderflow { .. } => {
                 PrecompileError::Fatal(err.to_string())
             }
-            AgentRewardError::TributeCounterOverflow => revert_with(I::TributeCounterOverflow {}),
-            AgentRewardError::DistributeDailyOverflow => revert_with(I::DistributeDailyOverflow {}),
-            AgentRewardError::DistributionOverflow => revert_with(I::DistributionOverflow {}),
-            AgentRewardError::ClaimableTotalOverflow => revert_with(I::ClaimableTotalOverflow {}),
-            AgentRewardError::PoolTotalMismatch => revert_with(I::PoolTotalMismatch {}),
-            AgentRewardError::ClaimableRewardsOverflow => {
-                revert_with(I::ClaimableRewardsOverflow {})
+            AgentRewardError::OfferCounterOverflow => revert_with(I::OfferCounterOverflow {}),
+            AgentRewardError::AgentRewardRateAlreadySet { pool, day } => {
+                revert_with(I::AgentRewardRateAlreadySet {
+                    pool,
+                    emissionDay: day,
+                })
             }
-            AgentRewardError::NoClaimableBalance => revert_with(I::NoClaimableBalance {}),
-            AgentRewardError::InsufficientClaimableBalance => {
-                revert_with(I::InsufficientClaimableBalance {})
+            AgentRewardError::AgentRewardRateMissing { pool, day } => {
+                revert_with(I::AgentRewardRateMissing {
+                    pool,
+                    emissionDay: day,
+                })
             }
-            AgentRewardError::ClaimDeadlinePassed(deadline) => {
-                revert_with(I::ClaimDeadlinePassed { deadline })
+            AgentRewardError::InvalidRewardDays(count) => revert_with(I::InvalidRewardDays {
+                count: alloy_primitives::U256::from(count),
+            }),
+            AgentRewardError::NoAgentRewardWeight(day) => {
+                revert_with(I::NoAgentRewardWeight { emissionDay: day })
             }
-            AgentRewardError::RewardBalanceNotExpired(deadline) => {
-                revert_with(I::RewardBalanceNotExpired { deadline })
+            AgentRewardError::NoAgentReward => revert_with(I::NoAgentReward {}),
+            AgentRewardError::AgentRewardDeadlinePassed(deadline) => {
+                revert_with(I::AgentRewardDeadlinePassed { deadline })
+            }
+            AgentRewardError::AgentRewardNotExpired(deadline) => {
+                revert_with(I::AgentRewardNotExpired { deadline })
             }
             AgentRewardError::RewardDeadlineOverflow => revert_with(I::RewardDeadlineOverflow {}),
-            AgentRewardError::RewardDeadlineMissing => revert_with(I::RewardDeadlineMissing {}),
-            AgentRewardError::ClaimPriceUnavailable(iso_code) => {
-                revert_with(I::ClaimPriceUnavailable { isoCode: iso_code })
+            AgentRewardError::RedeemPriceUnavailable(iso_code) => {
+                revert_with(I::RedeemPriceUnavailable { isoCode: iso_code })
             }
             AgentRewardError::EntryPriceOverflow => revert_with(I::EntryPriceOverflow {}),
             AgentRewardError::UnknownRewardPool(value) => {
                 revert_with(I::UnknownRewardPool { value })
-            }
-            AgentRewardError::AccrualJobMissing(value) => {
-                revert_with(I::AccrualJobMissing { value })
             }
         }
     }
@@ -100,38 +99,63 @@ mod tests {
     use outbe_primitives::error::PrecompileError;
 
     #[test]
-    fn agent_reward_error_converts_to_canonical_abi_revert_bytes() {
+    fn user_errors_convert_to_their_abi_revert_bytes() {
         for (error, expected) in [
             (
-                AgentRewardError::ClaimDeadlinePassed(u64::MAX),
-                IAgentReward::ClaimDeadlinePassed { deadline: u64::MAX }.abi_encode(),
+                AgentRewardError::AgentRewardRateMissing {
+                    pool: 1,
+                    day: 20_231_113,
+                },
+                IAgentReward::AgentRewardRateMissing {
+                    pool: 1,
+                    emissionDay: 20_231_113,
+                }
+                .abi_encode(),
             ),
             (
-                AgentRewardError::RewardBalanceNotExpired(31_536_000),
-                IAgentReward::RewardBalanceNotExpired {
+                AgentRewardError::InvalidRewardDays(65),
+                IAgentReward::InvalidRewardDays {
+                    count: alloy_primitives::U256::from(65),
+                }
+                .abi_encode(),
+            ),
+            (
+                AgentRewardError::NoAgentRewardWeight(20_231_113),
+                IAgentReward::NoAgentRewardWeight {
+                    emissionDay: 20_231_113,
+                }
+                .abi_encode(),
+            ),
+            (
+                AgentRewardError::NoAgentReward,
+                IAgentReward::NoAgentReward {}.abi_encode(),
+            ),
+            (
+                AgentRewardError::AgentRewardDeadlinePassed(u64::MAX),
+                IAgentReward::AgentRewardDeadlinePassed { deadline: u64::MAX }.abi_encode(),
+            ),
+            (
+                AgentRewardError::AgentRewardNotExpired(31_536_000),
+                IAgentReward::AgentRewardNotExpired {
                     deadline: 31_536_000,
                 }
                 .abi_encode(),
             ),
             (
-                AgentRewardError::RewardDeadlineOverflow,
-                IAgentReward::RewardDeadlineOverflow {}.abi_encode(),
-            ),
-            (
-                AgentRewardError::RewardDeadlineMissing,
-                IAgentReward::RewardDeadlineMissing {}.abi_encode(),
-            ),
-            (
-                AgentRewardError::ClaimPriceUnavailable(840),
-                IAgentReward::ClaimPriceUnavailable { isoCode: 840 }.abi_encode(),
+                AgentRewardError::RedeemPriceUnavailable(840),
+                IAgentReward::RedeemPriceUnavailable { isoCode: 840 }.abi_encode(),
             ),
             (
                 AgentRewardError::EntryPriceOverflow,
                 IAgentReward::EntryPriceOverflow {}.abi_encode(),
             ),
             (
-                AgentRewardError::TributeCounterOverflow,
-                IAgentReward::TributeCounterOverflow {}.abi_encode(),
+                AgentRewardError::OfferCounterOverflow,
+                IAgentReward::OfferCounterOverflow {}.abi_encode(),
+            ),
+            (
+                AgentRewardError::UnknownRewardPool(4),
+                IAgentReward::UnknownRewardPool { value: 4 }.abi_encode(),
             ),
         ] {
             let err = PrecompileError::from(error);
@@ -143,14 +167,22 @@ mod tests {
     }
 
     #[test]
-    fn entry_price_overflow_converts_to_canonical_abi_revert_bytes() {
-        let err = PrecompileError::from(AgentRewardError::EntryPriceOverflow);
-        let PrecompileError::RevertBytes(bytes) = err else {
-            panic!("expected RevertBytes, got {err:?}");
-        };
-        assert_eq!(
-            bytes.as_ref(),
-            IAgentReward::EntryPriceOverflow {}.abi_encode()
-        );
+    fn chain_errors_do_not_revert() {
+        for error in [
+            AgentRewardError::RateNotDue {
+                pool: 0,
+                day: 20_231_113,
+            },
+            AgentRewardError::RateOverflow,
+            AgentRewardError::UnclaimedUnderflow {
+                pool: 0,
+                day: 20_231_113,
+            },
+        ] {
+            assert!(!matches!(
+                PrecompileError::from(error),
+                PrecompileError::Revert(_) | PrecompileError::RevertBytes(_)
+            ));
+        }
     }
 }

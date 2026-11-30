@@ -207,9 +207,9 @@ pub struct DesisContract {
     #[attribute(order = 16)]
     pub config_bid_bond_minor: outbe_primitives::storage::dsl::Map<EmissionDate, U256>,
 
-    /// emission_day -> auction start time, recorded when the day is scheduled (bounded until 2106).
+    /// The next emission day whose Intex auction Desis takes: days go in order, none is skipped.
     #[attribute(order = 17)]
-    pub auction_at: outbe_primitives::storage::dsl::Map<EmissionDate, u32>,
+    pub next_auction_day: outbe_primitives::storage::dsl::Value<u32>,
 
     // --- Per-chain bid intake (keyed keccak256(emission_day_be32 ++ chain_be32)) ---
     /// totalPages the chain's first page declared; every later page must carry the same.
@@ -224,10 +224,10 @@ pub struct DesisContract {
     /// 1 once the chain's intake is complete (marker + all batches + totals match).
     #[attribute(order = 22)]
     pub bids_completed: outbe_primitives::storage::dsl::Map<B256, u8>,
-    /// totalBatches claimed by the chain's BIDS_DONE marker (0 = no marker yet).
+    /// totalPages claimed by the chain's BIDS_TOTALS marker (0 = no marker yet).
     #[attribute(order = 23)]
     pub completed_pages: outbe_primitives::storage::dsl::Map<B256, u32>,
-    /// totalBids claimed by the chain's BIDS_DONE marker.
+    /// totalBids claimed by the chain's BIDS_TOTALS marker.
     #[attribute(order = 24)]
     pub completed_bids: outbe_primitives::storage::dsl::Map<B256, u32>,
     /// emission_day -> bids accepted across all chains (intexAuctionBidsCount view).
@@ -254,10 +254,10 @@ pub struct DesisContract {
     /// emission_day -> Desis Limit awaiting the auction, in raw PROMIS minor units.
     #[attribute(order = 30)]
     pub pending_desis_limit_minor: outbe_primitives::storage::dsl::Map<EmissionDate, U256>,
-    /// emission_day -> 1 when the day was briefed with a limit to sell.
+    /// emission_day -> 1 when the Desis limit of the day has a limit to sell.
     #[attribute(order = 31)]
     pub has_desis_limit: outbe_primitives::storage::dsl::Map<EmissionDate, u8>,
-    /// emission_day -> 1 once the brief of the day arrived, with or without a limit.
+    /// emission_day -> 1 once the Desis limit of the day arrived, with or without a limit.
     #[attribute(order = 52)]
     pub desis_limit_set: outbe_primitives::storage::dsl::Map<EmissionDate, u8>,
     /// emission_day -> reason of a cancel that the next schedule step carries out (0 = none).
@@ -327,6 +327,35 @@ pub struct DesisContract {
     pub sched_poll_cursor: outbe_primitives::storage::dsl::Value<u32>,
     #[attribute(order = 51)]
     pub gate_poll_cursor: outbe_primitives::storage::dsl::Value<u32>,
+
+    /// `chain_key` -> destination gas of the day's COLLECTING_BIDS rounds to that chain.
+    #[attribute(order = 58)]
+    pub clearing_gas: outbe_primitives::storage::dsl::Map<B256, u64>,
+
+    /// The outbox to the target chains, see `outbe_intexfactory::transport::outbox`.
+    #[attribute(order = 59)]
+    pub outbox_head: outbe_primitives::storage::dsl::Map<u32, u32>,
+    #[attribute(order = 60)]
+    pub outbox_tail: outbe_primitives::storage::dsl::Map<u32, u32>,
+    #[attribute(order = 61)]
+    pub outbox_meta: outbe_primitives::storage::dsl::Map<u64, U256>,
+    #[attribute(order = 62)]
+    pub outbox_label: outbe_primitives::storage::dsl::Map<u64, U256>,
+    #[attribute(order = 63)]
+    pub outbox_payload:
+        outbe_primitives::storage::dsl::Map<u64, outbe_primitives::storage::dsl::Bytes>,
+}
+
+impl<'storage> DesisContract<'storage> {
+    pub fn outbox(&self) -> outbe_intexfactory::transport::outbox::Outbox<'storage> {
+        outbe_intexfactory::transport::outbox::Outbox {
+            head: self.outbox_head.clone(),
+            tail: self.outbox_tail.clone(),
+            meta: self.outbox_meta.clone(),
+            label: self.outbox_label.clone(),
+            payload: self.outbox_payload.clone(),
+        }
+    }
 }
 
 impl DesisContract<'_> {

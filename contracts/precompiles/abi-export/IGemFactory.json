@@ -25,7 +25,7 @@
   },
   {
     "type": "function",
-    "name": "getCallProgress",
+    "name": "getCallState",
     "inputs": [
       {
         "name": "gemId",
@@ -37,7 +37,7 @@
       {
         "name": "",
         "type": "tuple",
-        "internalType": "struct IGemFactory.CallProgress",
+        "internalType": "struct IGemFactory.CallState",
         "components": [
           {
             "name": "callWindowDays",
@@ -136,24 +136,6 @@
             "internalType": "uint64"
           }
         ]
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "getStatistics",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "totalGemsIssued",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "totalCapacityMinor",
-        "type": "uint256",
-        "internalType": "uint256"
       }
     ],
     "stateMutability": "view"
@@ -312,6 +294,24 @@
     "stateMutability": "nonpayable"
   },
   {
+    "type": "function",
+    "name": "statistics",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "totalGemsIssued",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "totalCapacityMinor",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
     "type": "event",
     "name": "GemFactoryPositionCreated",
     "inputs": [
@@ -375,7 +375,7 @@
   },
   {
     "type": "event",
-    "name": "GemFactoryPositionGemIssued",
+    "name": "GemFactoryPositionRedeemed",
     "inputs": [
       {
         "name": "gemFactoryPositionId",
@@ -384,9 +384,21 @@
         "internalType": "uint256"
       },
       {
+        "name": "owner",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "promisLoadMinor",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
         "name": "gemId",
         "type": "uint256",
-        "indexed": true,
+        "indexed": false,
         "internalType": "uint256"
       }
     ],
@@ -567,7 +579,7 @@
   },
   {
     "type": "error",
-    "name": "EmptyMemberSlotDuringCleanup",
+    "name": "EmptyMemberSlotDuringForfeit",
     "inputs": [
       {
         "name": "groupKey",
@@ -676,7 +688,7 @@
   },
   {
     "type": "error",
-    "name": "MissingMemberRecordDuringCleanup",
+    "name": "MissingMemberRecordDuringForfeit",
     "inputs": [
       {
         "name": "groupKey",

@@ -48,14 +48,11 @@ pub enum DesisError {
     #[error("collectIntexAuctionBids: array length mismatch")]
     PageArrayLengthMismatch,
 
-    #[error("brief anchor exceeds u32")]
+    #[error("auction anchor exceeds u32")]
     DesisLimitAnchorExceedsU32,
 
     #[error("min bid quantity scaling overflow")]
     MinIntexAuctionBidQuantityScalingOverflow,
-
-    #[error("targetsOf undecodable")]
-    TargetsOfUndecodable,
 
     #[error("emission day {0} has {1} targets, more than the cap")]
     TooManyTargets(EmissionDate, usize),
@@ -138,7 +135,6 @@ impl From<DesisError> for PrecompileError {
             DesisError::MinIntexAuctionBidQuantityScalingOverflow => {
                 revert_with(I::MinIntexAuctionBidQuantityScalingOverflow {})
             }
-            DesisError::TargetsOfUndecodable => revert_with(I::TargetsOfUndecodable {}),
             DesisError::TooManyTargets(day, count) => revert_with(I::TooManyTargets {
                 emissionDay: day.value(),
                 count: count as u64,

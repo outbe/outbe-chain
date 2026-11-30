@@ -25,7 +25,7 @@
   },
   {
     "type": "function",
-    "name": "getCallProgress",
+    "name": "getCallState",
     "inputs": [
       {
         "name": "credisId",
@@ -37,7 +37,7 @@
       {
         "name": "",
         "type": "tuple",
-        "internalType": "struct ICredisFactory.CallProgress",
+        "internalType": "struct ICredisFactory.CallState",
         "components": [
           {
             "name": "callWindowDays",
@@ -92,6 +92,11 @@
         "name": "credisReservationId",
         "type": "uint256",
         "internalType": "uint256"
+      },
+      {
+        "name": "pledge",
+        "type": "bytes",
+        "internalType": "bytes"
       }
     ],
     "outputs": [
@@ -106,7 +111,7 @@
         "internalType": "uint256"
       }
     ],
-    "stateMutability": "payable"
+    "stateMutability": "nonpayable"
   },
   {
     "type": "function",
@@ -123,6 +128,11 @@
         "name": "payoffMinor",
         "type": "uint256",
         "internalType": "uint256"
+      },
+      {
+        "name": "feeMinor",
+        "type": "uint256",
+        "internalType": "uint256"
       }
     ],
     "stateMutability": "view"
@@ -135,6 +145,11 @@
         "name": "credisId",
         "type": "uint256",
         "internalType": "uint256"
+      },
+      {
+        "name": "asset",
+        "type": "address",
+        "internalType": "address"
       },
       {
         "name": "amountCapMinor",
@@ -177,73 +192,6 @@
   },
   {
     "type": "event",
-    "name": "CredisIssued",
-    "inputs": [
-      {
-        "name": "credisId",
-        "type": "uint256",
-        "indexed": true,
-        "internalType": "uint256"
-      },
-      {
-        "name": "owner",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "seriesId",
-        "type": "bytes14",
-        "indexed": true,
-        "internalType": "bytes14"
-      },
-      {
-        "name": "issuanceCurrency",
-        "type": "uint16",
-        "indexed": false,
-        "internalType": "uint16"
-      },
-      {
-        "name": "referenceCurrency",
-        "type": "uint16",
-        "indexed": false,
-        "internalType": "uint16"
-      },
-      {
-        "name": "cca",
-        "type": "address",
-        "indexed": false,
-        "internalType": "address"
-      },
-      {
-        "name": "asset",
-        "type": "address",
-        "indexed": false,
-        "internalType": "address"
-      },
-      {
-        "name": "amountMinor",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      },
-      {
-        "name": "gratisMinor",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      },
-      {
-        "name": "policyRate",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
     "name": "CredisSeriesCalled",
     "inputs": [
       {
@@ -253,10 +201,10 @@
         "internalType": "bytes14"
       },
       {
-        "name": "subSeries",
-        "type": "uint8",
-        "indexed": false,
-        "internalType": "uint8"
+        "name": "subSeriesId",
+        "type": "uint16",
+        "indexed": true,
+        "internalType": "uint16"
       },
       {
         "name": "issuanceCurrency",
@@ -296,10 +244,10 @@
         "internalType": "bytes14"
       },
       {
-        "name": "subSeries",
-        "type": "uint8",
-        "indexed": false,
-        "internalType": "uint8"
+        "name": "subSeriesId",
+        "type": "uint16",
+        "indexed": true,
+        "internalType": "uint16"
       },
       {
         "name": "issuanceCurrency",
@@ -339,10 +287,10 @@
         "internalType": "bytes14"
       },
       {
-        "name": "subSeries",
-        "type": "uint8",
-        "indexed": false,
-        "internalType": "uint8"
+        "name": "subSeriesId",
+        "type": "uint16",
+        "indexed": true,
+        "internalType": "uint16"
       },
       {
         "name": "issuanceCurrency",
@@ -390,61 +338,6 @@
     "anonymous": false
   },
   {
-    "type": "event",
-    "name": "CredisSettled",
-    "inputs": [
-      {
-        "name": "credisId",
-        "type": "uint256",
-        "indexed": true,
-        "internalType": "uint256"
-      },
-      {
-        "name": "owner",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "asset",
-        "type": "address",
-        "indexed": false,
-        "internalType": "address"
-      },
-      {
-        "name": "issuanceCurrency",
-        "type": "uint16",
-        "indexed": false,
-        "internalType": "uint16"
-      },
-      {
-        "name": "referenceCurrency",
-        "type": "uint16",
-        "indexed": false,
-        "internalType": "uint16"
-      },
-      {
-        "name": "amountMinor",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      },
-      {
-        "name": "settledFeeMinor",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      },
-      {
-        "name": "settledAmountMinor",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
-  },
-  {
     "type": "error",
     "name": "AssetCurrencyUndecodable",
     "inputs": []
@@ -466,12 +359,7 @@
   },
   {
     "type": "error",
-    "name": "CcaStakeMismatch",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "CoenStakeOverflow",
+    "name": "CannotFullySettleInIssueBlock",
     "inputs": []
   },
   {
@@ -531,7 +419,7 @@
   },
   {
     "type": "error",
-    "name": "InvalidSource",
+    "name": "InvalidPledgeAccount",
     "inputs": []
   },
   {
@@ -551,17 +439,12 @@
   },
   {
     "type": "error",
-    "name": "PaymentBelowAccruedFee",
+    "name": "PaymentBelowFee",
     "inputs": []
   },
   {
     "type": "error",
     "name": "PayoffOverflow",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "ReservationCcaMismatch",
     "inputs": []
   },
   {
@@ -572,6 +455,16 @@
   {
     "type": "error",
     "name": "ReservationNotFound",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ReservationOwnerMismatch",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "SettlementAssetNotAllowed",
     "inputs": []
   },
   {

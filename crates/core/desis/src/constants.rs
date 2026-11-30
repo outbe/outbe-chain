@@ -1,15 +1,13 @@
-pub use outbe_core_common::addresses::ORIGIN_ROUTER_ADDRESS;
-
 /// Minimum-bid-quantity floor: 4% of the prior series' issued count (basis points).
 pub const BID_QUANTITY_FLOOR_BPS: u32 = 400;
 
 /// Bid fan-in deadline: clearing proceeds without chains that have not reported
-/// BIDS_DONE within this window after the collection stage starts. A repair window
+/// BIDS_TOTALS within this window after the collection stage starts. A repair window
 /// for parked legs. It must stay under 24h so the deadline clear lands on the
 /// same UTC day as the dispatch.
 pub const BIDS_FANIN_TIMEOUT_SECS: u64 = 8 * 3600;
 
-/// Mirrors `OriginRouter.MAX_TARGETS`. The work budgets of Desis are measured with this many
+/// Mirrors `outbe_intexfactory::targets::MAX_TARGET_CHAINS`. The work budgets of Desis are measured with this many
 /// targets, so a longer snapshot fails the day instead of the run.
 pub const MAX_TARGET_CHAINS: usize = 16;
 
@@ -17,7 +15,7 @@ pub const MAX_TARGET_CHAINS: usize = 16;
 /// deployed testnet stack × 1.2 (`OriginStageSendGas.t.sol`) plus the Desis side (`calibration.rs`).
 pub const ADVANCE_START_GAS: u64 = 4_224_000;
 pub const ADVANCE_REVEAL_END_GAS: u64 = 5_102_000;
-pub const ADVANCE_FAIL_GAS: u64 = 99_000;
+pub const ADVANCE_FAIL_GAS: u64 = 110_000;
 /// Any small step of a day: a stage flip, a removal from the schedule, or nothing due.
 pub const ADVANCE_DAY_BASE_GAS: u64 = 20_000;
 
@@ -34,7 +32,7 @@ pub const INTEX_ISSUANCE_WINDOW_SECONDS: u64 = outbe_primitives::time::SECONDS_P
 /// sent at the last moment still reaches every chain before the day ends there.
 pub const RESULT_DELIVERY_MARGIN_SECONDS: u64 = 8 * 3600;
 
-/// Mirrors `EscrowTimes.UNFINALIZED_REFUND_DELAY`: the other chains read a day without a result
+/// Mirrors `EscrowTimes.UNFINALIZED_RETURN_DELAY`: the other chains read a day without a result
 /// as failed once this much has passed since its commit end.
 pub const TARGET_UNFINALIZED_RETURN_DELAY_SECONDS: u64 = 48 * 3600;
 
@@ -48,13 +46,15 @@ const _: () = assert!(
 pub const MIN_COMMIT_WINDOW_SECONDS: u64 = 16 * 3600;
 
 /// `IDesis.DesisCanceled` reason codes. At the start, a missing limit comes first, then a
-/// day with no price, a sub-unit limit and a late start. A cancel after the start whose brief
-/// never came, or whose Metadosis failed, is a missing limit too.
+/// day with no price, a sub-unit limit and a late start. A cancel after the start whose Desis
+/// limit never came, or whose Metadosis failed, is a missing limit too.
 pub const CANCELED_NO_LIMIT: u8 = 1;
 pub const CANCELED_UNPRICED: u8 = 2;
 pub const CANCELED_BELOW_ONE_UNIT: u8 = 3;
 pub const CANCELED_LATE_START: u8 = 4;
 pub const CANCELED_LIMIT_OVERFLOW: u8 = 5;
+/// No target chain is in Auctions, so the day has nobody to auction to.
+pub const CANCELED_NO_TARGETS: u8 = 6;
 
 /// Entries one cross-chain payload array carries: bids per MSG_BIDS_PAGE and winners per
 /// MSG_INTEX_AUCTION_WINNERS; clearing sizes its gas in chunks of the same length. Mirrors
@@ -77,7 +77,7 @@ pub const IGNORED_CONFLICT: u8 = 3;
 pub const IGNORED_NOT_FOUND: u8 = 4;
 
 /// What a COLLECTING_BIDS round costs on a target chain - fixed part, one chunk, one bid - measured in
-/// `contracts/intex/test/foundry/cross-chain/ClearingRelayMailboxGas.t.sol`.
+/// `contracts/intex/test/cross-chain/ClearingRelayMailboxGas.t.sol`.
 pub const CLEARING_FIXED_GAS: u64 = 564_000;
 pub const CLEARING_PAGE_GAS: u64 = 197_000;
 pub const CLEARING_BID_GAS: u64 = 10_000;

@@ -3,7 +3,7 @@ pragma solidity ^0.8.30;
 
 interface IMetadosis {
     error VwapMustBeNonZero();
-    error InvalidLysisLimitSplit(uint256 dayLimit, uint256 lysisLimitMinor);
+    error InvalidMetadosisLimitSplit(uint256 dayLimit, uint256 nodLoadsMinor);
     error DesisLimitUnavailable(uint256 desisLimitMinor, uint256 available);
     error FormedDayLimitCannotBeReplaced();
     error UnknownWorldwideDayStatus();
@@ -14,21 +14,9 @@ interface IMetadosis {
     error UtcPlus14TimestampOverflow();
     error DateStep(uint8 kind, uint32 dateKey);
 
-    event MetadosisLimitSet(uint32 indexed emissionDay, uint256 metadosisLimitMinor);
-
-    event MetadosisCompleted(
-        uint32 indexed emissionDay,
-        uint256 tributeNominalTotalMinor,
-        uint256 gratisDemandMinor,
-        uint256 dayGratisLimitMinor,
-        uint256 lysisLimitMinor,
-        uint256 unusedLysisLimitMinor,
-        uint256 lysisAllocationMinor,
-        string status,
-        uint64 blockNumber
-    );
-
-    event MetadosisCanceled(uint32 indexed emissionDay, uint8 reason);
+    event MetadosisCompleted(uint32 indexed emissionDay, uint256 nominalAmountMinor);
 
     event MetadosisFailed(uint32 indexed emissionDay, uint8 reason);
+
+    event MetadosisLimitExceeded(uint32 indexed emissionDay, uint256 excessMinor);
 }

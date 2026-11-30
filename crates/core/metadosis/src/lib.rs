@@ -7,11 +7,11 @@
 //! ```
 //!
 //! ```compile_fail,E0603
-//! use outbe_metadosis::runtime::process_emission_day;
+//! use outbe_metadosis::runtime::start_metadosis;
 //! ```
 //!
 //! ```compile_fail,E0603
-//! use outbe_metadosis::emission_sink::apply;
+//! use outbe_metadosis::limits::start_desis_with_limit;
 //! ```
 //!
 //! ```compile_fail,E0603
@@ -32,13 +32,11 @@
 //! }
 //! ```
 
-pub mod api;
 #[cfg(feature = "bench-utils")]
 pub mod bench_support;
 pub mod commands;
 mod commit;
 pub mod constants;
-mod emission_sink;
 pub mod errors;
 mod lifecycle;
 mod limits;
@@ -48,10 +46,6 @@ mod runtime;
 mod schema;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_support;
-
-pub use api::EmissionDayProjection;
-pub use outbe_worldwideday::WwdProjection;
-pub use schema::EmissionDay;
 
 #[cfg(test)]
 mod tests;

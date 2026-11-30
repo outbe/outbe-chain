@@ -1,7 +1,6 @@
 //! Desis runtime: auction lifecycle and clearing algorithm.
 
-use alloy_primitives::{Address, Bytes, B256, U256};
-use alloy_sol_types::SolCall;
+use alloy_primitives::{Address, B256, U256};
 use outbe_primitives::block::BlockRuntimeContext;
 use outbe_primitives::error::Result;
 use outbe_primitives::storage::StorageHandle;
@@ -15,12 +14,12 @@ use outbe_intexfactory::SeriesId;
 use crate::constants::{
     ADVANCE_DAY_BASE_GAS, ADVANCE_FAIL_GAS, ADVANCE_REVEAL_END_GAS, ADVANCE_START_GAS,
     BIDS_FANIN_TIMEOUT_SECS, BID_QUANTITY_FLOOR_BPS, CANCELED_BELOW_ONE_UNIT, CANCELED_LATE_START,
-    CANCELED_NO_LIMIT, CANCELED_UNPRICED, CLEARING_BID_GAS, CLEARING_FIXED_GAS,
-    CLEARING_HISTORY_DAYS, CLEARING_MIN_BIDS, CLEARING_PAGE_GAS, COMMIT_WINDOW_SECONDS,
-    IGNORED_CONFLICT, IGNORED_NOT_FOUND, IGNORED_OBSOLETE, INTEX_ISSUANCE_WINDOW_SECONDS,
-    MAX_BID_PAGES, MAX_INTEX_AUCTION_WINNERS_PAGES, MAX_PAYLOAD_ARRAY_LEN, MAX_TARGET_CHAINS,
-    MIN_COMMIT_WINDOW_SECONDS, ORIGIN_ROUTER_ADDRESS, RESULT_DELIVERY_MARGIN_SECONDS,
-    REVEAL_WINDOW_SECONDS,
+    CANCELED_NO_LIMIT, CANCELED_NO_TARGETS, CANCELED_UNPRICED, CLEARING_BID_GAS,
+    CLEARING_FIXED_GAS, CLEARING_HISTORY_DAYS, CLEARING_MIN_BIDS, CLEARING_PAGE_GAS,
+    COMMIT_WINDOW_SECONDS, IGNORED_CONFLICT, IGNORED_NOT_FOUND, IGNORED_OBSOLETE,
+    INTEX_ISSUANCE_WINDOW_SECONDS, MAX_BID_PAGES, MAX_INTEX_AUCTION_WINNERS_PAGES,
+    MAX_PAYLOAD_ARRAY_LEN, MAX_TARGET_CHAINS, MIN_COMMIT_WINDOW_SECONDS,
+    RESULT_DELIVERY_MARGIN_SECONDS, REVEAL_WINDOW_SECONDS,
 };
 use crate::errors::DesisError;
 use crate::precompile::IDesis;
@@ -28,31 +27,18 @@ use crate::schema::{
     AuctionConfig, AuctionStage, ClearingResult, DesisContract, IntexAuctionBidData,
     ReferenceCurrencyPrice,
 };
-use crate::sol_ext::IOriginRouter;
+use outbe_intexfactory::transport::outbox::Label;
+use outbe_intexfactory::transport::wire::{
+    MSG_INTEX_AUCTION_CANCEL, MSG_INTEX_AUCTION_CLEARING_START, MSG_INTEX_AUCTION_RESULT,
+    MSG_INTEX_AUCTION_START, MSG_INTEX_AUCTION_WINNERS,
+};
 
 // ---------------------------------------------------------------------------
 // Auction lifecycle
 // ---------------------------------------------------------------------------
 
-/// Schedule the auction of `emission_day`: it starts at 00:00 UTC of the next day. A day that
-/// is already scheduled or ended stays as it is.
-pub(crate) fn schedule_auction(
-    storage: &StorageHandle<'_>,
-    emission_day: EmissionDate,
-) -> Result<()> {
-    let mut contract = storage.contract::<DesisContract>();
-    if contract.sched_active_slot.read(&emission_day)? != 0
-        || contract.read_stage(emission_day)? != AuctionStage::None
-    {
-        return Ok(());
-    }
-    let anchor = auction_anchor(emission_day)?;
-    contract.auction_at.write(&emission_day, anchor)?;
-    contract.push_sched_active(emission_day)
-}
-
 /// 00:00 UTC of the day after the emission day, where its schedule starts.
-fn auction_anchor(emission_day: EmissionDate) -> Result<u32> {
+pub(crate) fn auction_anchor(emission_day: EmissionDate) -> Result<u32> {
     if !emission_day.is_valid() {
         return Err(DesisError::InvalidEmissionDay(emission_day).into());
     }
@@ -72,7 +58,7 @@ fn is_open(contract: &DesisContract<'_>, emission_day: EmissionDate) -> Result<b
     })
 }
 
-/// Whether the day can still take its brief: open, not briefed and not being canceled.
+/// Whether the day can still take its Desis limit: open, with no limit yet and not being canceled.
 pub(crate) fn takes_desis_limit(
     storage: &StorageHandle<'_>,
     emission_day: EmissionDate,
@@ -83,17 +69,17 @@ pub(crate) fn takes_desis_limit(
         && contract.cancel_reason.read(&emission_day)? == 0)
 }
 
-/// `desis_limit_minor` is the brief's limit, already narrowed to the auction domain.
+/// `desis_limit_minor` is the Desis limit, already narrowed to the auction domain.
 pub(crate) fn record_desis_limit(
     storage: &StorageHandle<'_>,
-    brief: crate::api::DesisLimit,
+    limit: crate::api::DesisLimit,
     desis_limit_minor: u128,
 ) -> Result<()> {
     let crate::api::DesisLimit {
         emission_day,
         has_limit,
         ..
-    } = brief;
+    } = limit;
     let contract = storage.contract::<DesisContract>();
     contract
         .pending_desis_limit_minor
@@ -117,8 +103,8 @@ pub(crate) fn request_cancel(
     Ok(())
 }
 
-/// The cancel reason of the day's brief at `promis_load_minor`, if the brief cannot hold an auction.
-pub(crate) fn brief_cancel_reason(
+/// The cancel reason of the day's Desis limit at `promis_load_minor`, if it cannot hold an auction.
+pub(crate) fn desis_limit_cancel_reason(
     contract: &DesisContract<'_>,
     emission_day: EmissionDate,
     promis_load_minor: u128,
@@ -369,48 +355,47 @@ pub(crate) struct IntexAuctionStart<'a> {
     pub(crate) issuance_end: u32,
 }
 
-/// Broadcast AUCTION_STAGE_START with the given schedule.
+/// Puts AUCTION_STAGE_START into the outbox for every chain in Auctions, which become the
+/// chains of the day.
 fn send_intex_auction_start(
     storage: &StorageHandle<'_>,
     start: IntexAuctionStart<'_>,
 ) -> Result<()> {
-    let stage_params = intex_auction_start_params(start)?;
-    // Relay-float-funded: value 0, so the router self-quotes and pays the bridge fee from its float.
-    storage.call(
-        ORIGIN_ROUTER_ADDRESS,
-        U256::ZERO,
-        IOriginRouter::sendIntexAuctionStartCall {
-            params: stage_params,
-        }
-        .abi_encode()
-        .into(),
-    )?;
-    Ok(())
+    let message = intex_auction_start_params(start)?;
+    let payload = outbe_intexfactory::transport::wire::encode_intex_auction_start(&message)?;
+    let chains = outbe_intexfactory::targets::freeze_day_targets(storage, start.emission_day)?;
+    crate::outbox::push_to(
+        storage,
+        &chains,
+        Label::new(MSG_INTEX_AUCTION_START, message.emission_day, [0; 3]),
+        outbe_intexfactory::transport::gas::intex_auction_start(message.prices.len()),
+        &payload,
+    )
 }
 
-/// Broadcast AUCTION_CANCEL to every chain the day started on.
+/// Puts AUCTION_CANCEL into the outbox for every chain the day started on.
 fn send_intex_auction_cancel(
     storage: &StorageHandle<'_>,
     emission_day: EmissionDate,
     reason: u8,
 ) -> Result<()> {
-    storage.call(
-        ORIGIN_ROUTER_ADDRESS,
-        U256::ZERO,
-        IOriginRouter::sendIntexAuctionCancelCall {
-            emissionDay: emission_day.into(),
+    let chains = outbe_intexfactory::targets::day_targets(storage, emission_day)?;
+    crate::outbox::push_to(
+        storage,
+        &chains,
+        Label::new(MSG_INTEX_AUCTION_CANCEL, emission_day.value(), [0; 3]),
+        outbe_intexfactory::transport::gas::INTEX_AUCTION_CANCEL,
+        &outbe_intexfactory::transport::wire::encode_intex_auction_cancel(
+            emission_day.value(),
             reason,
-        }
-        .abi_encode()
-        .into(),
-    )?;
-    Ok(())
+        ),
+    )
 }
 
 /// The AUCTION_STAGE_START payload. Every condition comes from the stored day config.
 pub(crate) fn intex_auction_start_params(
     start: IntexAuctionStart<'_>,
-) -> Result<IOriginRouter::IntexAuctionStartParams> {
+) -> Result<outbe_intexfactory::transport::wire::IntexAuctionStart> {
     let IntexAuctionStart {
         emission_day,
         config,
@@ -420,25 +405,27 @@ pub(crate) fn intex_auction_start_params(
     } = start;
     let mut prices = Vec::with_capacity(config.reference_prices.len());
     for row in &config.reference_prices {
-        prices.push(IOriginRouter::ReferenceCurrencyPrice {
-            isoCode: row.iso_code,
-            entryPriceMinor: outbe_intexfactory::to_wire_price(row.entry_price_minor)?,
-            callPriceMinor: outbe_intexfactory::to_wire_price(row.call_price_minor)?,
-        });
+        prices.push(
+            outbe_intexfactory::transport::wire::ReferenceCurrencyPrice {
+                iso_code: row.iso_code,
+                entry_price_minor: outbe_intexfactory::to_wire_price(row.entry_price_minor)?,
+                call_price_minor: outbe_intexfactory::to_wire_price(row.call_price_minor)?,
+            },
+        );
     }
-    Ok(IOriginRouter::IntexAuctionStartParams {
-        emissionDay: emission_day.into(),
-        commitEnd: commit_end,
-        revealEnd: reveal_end,
-        issuanceEnd: issuance_end,
-        promisLoadMinor: config.promis_load_minor,
-        minBidRate: config.min_bid_rate,
+    Ok(outbe_intexfactory::transport::wire::IntexAuctionStart {
+        emission_day: emission_day.value(),
+        commit_end,
+        reveal_end,
+        issuance_end,
+        promis_load_minor: config.promis_load_minor,
+        min_bid_rate: config.min_bid_rate,
         prices,
-        callNoticePeriod: config.call_trigger.call_notice_period_seconds,
-        callWindow: config.call_trigger.call_window_seconds,
-        callThreshold: config.call_trigger.call_threshold_seconds,
-        minBidQuantity: config.min_bid_quantity,
-        bidBondMinor: config.bid_bond_minor,
+        call_notice_period: config.call_trigger.call_notice_period_seconds,
+        call_window: config.call_trigger.call_window_seconds,
+        call_threshold: config.call_trigger.call_threshold_seconds,
+        min_bid_quantity: config.min_bid_quantity,
+        bid_bond_minor: config.bid_bond_minor,
     })
 }
 
@@ -449,8 +436,10 @@ mod schedule;
 
 #[cfg(test)]
 pub(crate) use algorithm::rate_lock;
-pub use bids::{collect_intex_auction_bids, complete_intex_auction_bids, Inbound};
-pub use clearing::complete_auctions;
+pub use bids::receive_bids_message;
+#[cfg(test)]
+pub(crate) use bids::{collect_intex_auction_bids, complete_intex_auction_bids, Inbound};
+pub use clearing::complete_intex_auctions;
 #[cfg(test)]
 pub(crate) use clearing::force_clear;
 #[cfg(test)]
@@ -458,6 +447,8 @@ pub(crate) use clearing::{
     clearing_run_gas, intex_auction_winners_page_count, intex_auction_winners_pages,
     issuance_groups, IntexAuctionWinnersPage,
 };
-pub use schedule::advance_auctions;
+pub use schedule::advance_intex_auctions;
 #[cfg(test)]
-pub(crate) use schedule::schedule_tick;
+pub(crate) use schedule::advance_intex_auctions_at;
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) use schedule::take_due_days;
