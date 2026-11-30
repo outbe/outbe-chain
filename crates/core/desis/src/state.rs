@@ -247,6 +247,13 @@ impl<'storage> DesisContract<'storage> {
         self.sched_active().remove(emission_day)
     }
 
+    /// The days with a scheduled auction that has no end state yet.
+    pub(crate) fn sched_active_days(&self) -> Result<Vec<EmissionDate>> {
+        (0..self.sched_active_count.read()?)
+            .map(|index| Ok(self.sched_active_at.read(&index)?.into()))
+            .collect()
+    }
+
     fn gate_active(&self) -> DenseDaySet<'_, 'storage> {
         DenseDaySet {
             count: &self.gate_active_count,

@@ -15,6 +15,7 @@ pub mod schema;
 pub(crate) mod state;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_support;
+pub mod vote_target;
 
 #[cfg(test)]
 mod tests;
@@ -24,3 +25,4 @@ pub use errors::DesisError;
 pub use outbox::DesisOutboxModule;
 pub use runtime::{advance_intex_auctions, complete_intex_auctions};
 pub use schema::{AuctionConfig, AuctionStage, ClearingResult, DesisContract, IntexAuctionBidData};
+pub use vote_target::DesisVoteTarget;

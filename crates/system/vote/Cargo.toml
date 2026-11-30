@@ -9,6 +9,7 @@ publish.workspace = true
 outbe-system-common.workspace = true
 outbe-chain-constants.workspace = true
 outbe-coderegistry.workspace = true
+outbe-desis.workspace = true
 outbe-hyperlanecontroller.workspace = true
 outbe-l2registry.workspace = true
 outbe-macros.workspace = true

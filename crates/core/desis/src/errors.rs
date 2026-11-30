@@ -71,6 +71,21 @@ pub enum DesisError {
 
     #[error("date step kind {kind} from date key {date_key}")]
     DateStep { kind: u8, date_key: u32 },
+
+    #[error("target chain {0} is already in mode {1}")]
+    TargetChainModeUnchanged(u32, u8),
+
+    #[error("HyperlaneController does not know target chain {0}")]
+    TargetChainUnknownToHyperlane(u32),
+
+    #[error("the outbox of target chain {0} still holds messages")]
+    TargetChainOutboxNotEmpty(u32),
+
+    #[error("target chain {0} goes to Off only from Series")]
+    TargetChainNotInSeries(u32),
+
+    #[error("target chain {0} is in the open emission day {1}")]
+    TargetChainInOpenDay(u32, EmissionDate),
 }
 
 pub(crate) fn date_step_error(
@@ -150,6 +165,27 @@ impl From<DesisError> for PrecompileError {
                 kind,
                 dateKey: date_key,
             }),
+            DesisError::TargetChainModeUnchanged(chain_id, mode) => {
+                revert_with(I::TargetChainModeUnchanged {
+                    chainId: chain_id,
+                    mode,
+                })
+            }
+            DesisError::TargetChainUnknownToHyperlane(chain_id) => {
+                revert_with(I::TargetChainUnknownToHyperlane { chainId: chain_id })
+            }
+            DesisError::TargetChainOutboxNotEmpty(chain_id) => {
+                revert_with(I::TargetChainOutboxNotEmpty { chainId: chain_id })
+            }
+            DesisError::TargetChainNotInSeries(chain_id) => {
+                revert_with(I::TargetChainNotInSeries { chainId: chain_id })
+            }
+            DesisError::TargetChainInOpenDay(chain_id, day) => {
+                revert_with(I::TargetChainInOpenDay {
+                    chainId: chain_id,
+                    emissionDay: day.value(),
+                })
+            }
         }
     }
 }

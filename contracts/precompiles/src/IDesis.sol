@@ -29,6 +29,11 @@ interface IDesis {
     error InvalidPageIndexOrTotal();
     error ScheduleTimestampExceedsU32();
     error DateStep(uint8 kind, uint32 dateKey);
+    error TargetChainModeUnchanged(uint32 chainId, uint8 mode);
+    error TargetChainUnknownToHyperlane(uint32 chainId);
+    error TargetChainOutboxNotEmpty(uint32 chainId);
+    error TargetChainNotInSeries(uint32 chainId);
+    error TargetChainInOpenDay(uint32 chainId, uint32 emissionDay);
 
     /// @notice Auction lifecycle stages. Values map 1:1 to the Rust `AuctionStage` enum.
     enum AuctionStage {
