@@ -232,7 +232,7 @@ fn a_failed_metadosis_sends_its_limit_to_the_promis_limit() {
     });
     storage.set_block_number(3);
     storage.enter(|handle| {
-        // A corrupt Desis stage makes the start of Desis revert, so Metadosis fails.
+        // A corrupt Desis stage makes the Desis limit revert, so Metadosis fails.
         outbe_desis::schema::DesisContract::new(handle.clone())
             .auction_stage
             .write(

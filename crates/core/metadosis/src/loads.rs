@@ -9,7 +9,7 @@ use outbe_system_common::time::WorldwideDay;
 
 use crate::{
     constants::METADOSIS_FAILED_LOADS_ABOVE_LIMIT,
-    limits::{allocate_day_metadosis_limit, start_desis_with_limit},
+    limits::{allocate_day_metadosis_limit, set_desis_limit_of_day},
     precompile::IMetadosis,
     schema::MetadosisContract,
 };
@@ -112,6 +112,6 @@ pub(crate) fn execute(
         loads.loads_minor,
         loads.nominal_minor,
     )?;
-    let desis_limit = start_desis_with_limit(ctx.storage.clone(), emission_day.day, &split)?;
+    let desis_limit = set_desis_limit_of_day(ctx.storage.clone(), emission_day.day, &split)?;
     record_completion(metadosis, emission_day, &loads, desis_limit)
 }

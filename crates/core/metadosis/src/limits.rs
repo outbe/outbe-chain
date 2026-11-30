@@ -121,16 +121,16 @@ pub(crate) fn allocate_day_metadosis_limit(
     Ok(split)
 }
 
-/// Starts Desis of the day with its Desis limit and returns the limit Desis holds. A limit that
+/// Gives Desis of the day its Desis limit and returns the limit Desis holds. A limit that
 /// Desis returns goes back to the Promis Limit.
-pub(crate) fn start_desis_with_limit(
+pub(crate) fn set_desis_limit_of_day(
     storage: StorageHandle<'_>,
     emission_day: u32,
     split: &LimitSplit,
 ) -> Result<U256> {
     let is_active = !split.desis_limit_minor.is_zero();
     storage.with_checkpoint(|| {
-        let receipt = outbe_desis::api::start_desis(
+        let receipt = outbe_desis::api::set_desis_limit(
             storage.clone(),
             outbe_desis::api::DesisLimit {
                 emission_day: emission_day.into(),
@@ -208,7 +208,7 @@ mod tests {
                 let day = EmissionDate::new(20260101);
                 record_started_day(&storage, day.value());
                 outbe_desis::test_support::take_day(storage.clone(), day).unwrap();
-                start_desis_with_limit(storage.clone(), day.value(), &split).unwrap();
+                set_desis_limit_of_day(storage.clone(), day.value(), &split).unwrap();
                 let desis = outbe_desis::DesisContract::new(storage.clone());
                 assert_eq!(
                     desis.pending_desis_limit_minor.read(&day).unwrap(),
@@ -244,7 +244,7 @@ mod tests {
                 storage.with_checkpoint(|| {
                     let split =
                         allocate_day_metadosis_limit(storage.clone(), base, loads, nominal)?;
-                    start_desis_with_limit(storage.clone(), 20260101, &split)
+                    set_desis_limit_of_day(storage.clone(), 20260101, &split)
                 })
             });
             assert!(result.is_err());
@@ -265,7 +265,7 @@ mod tests {
             record_started_day(&storage, day.value());
             outbe_desis::test_support::take_day(storage.clone(), day).unwrap();
             assert_eq!(
-                start_desis_with_limit(storage.clone(), day.value(), &split).unwrap(),
+                set_desis_limit_of_day(storage.clone(), day.value(), &split).unwrap(),
                 U256::ZERO
             );
             assert_eq!(

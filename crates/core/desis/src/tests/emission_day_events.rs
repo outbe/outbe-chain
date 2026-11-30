@@ -287,7 +287,7 @@ fn an_oversized_brief_cancels_in_order_and_a_second_brief_is_returned() {
             has_limit: true,
         };
         assert!(matches!(
-            crate::api::start_desis(s.clone(), oversized).unwrap(),
+            crate::api::set_desis_limit(s.clone(), oversized).unwrap(),
             crate::api::DesisLimitReceipt::ReturnedToPromisLimit { .. }
         ));
         runtime::advance_intex_auctions_at(&s, NOW).unwrap();
@@ -298,7 +298,7 @@ fn an_oversized_brief_cancels_in_order_and_a_second_brief_is_returned() {
             AuctionStage::Canceled
         );
         assert!(matches!(
-            crate::api::start_desis(s.clone(), oversized).unwrap(),
+            crate::api::set_desis_limit(s.clone(), oversized).unwrap(),
             crate::api::DesisLimitReceipt::ReturnedToPromisLimit {
                 reason: crate::api::DesisLimitRejectionReason::AuctionClosed,
                 ..

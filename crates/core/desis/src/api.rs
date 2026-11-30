@@ -1,7 +1,7 @@
 //! Cross-module API for Desis (Rust-to-Rust, not precompile selectors).
 //!
 //! Desis takes the Intex auction of each emission day in order after the day started, and the
-//! auction starts by the date. Metadosis starts Desis of the day with its Desis limit later. The
+//! auction starts by the date. Metadosis gives Desis of the day its Desis limit later. The
 //! schedule drives every stage. Capacity rejection is a typed
 //! business result. Every technical or invariant failure remains an `Err`, with
 //! all partial writes reverted. The auction key is the emission day: one
@@ -32,7 +32,7 @@ impl DesisLimitRejectionReason {
     }
 }
 
-/// Semantic result of one start of Desis.
+/// Semantic result of one Desis limit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DesisLimitReceipt {
     Accepted,
@@ -57,12 +57,12 @@ pub fn cancel_desis(storage: StorageHandle<'_>, emission_day: EmissionDate) -> R
     runtime::request_cancel(&storage, emission_day, CANCELED_NO_LIMIT)
 }
 
-/// Starts Desis of the day with its Desis limit (raw PROMIS, has-limit flag). A limit outside
+/// Sets the Desis limit of the day (raw PROMIS, has-limit flag). A limit outside
 /// Desis' `u128` auction domain cancels the day, and a day that can no longer take a limit returns
 /// it with no event. Both are committed returns.
 /// Invalid state, timestamp overflow, storage/index/event faults and corruption propagate as
 /// `Err`.
-pub fn start_desis(storage: StorageHandle<'_>, limit: DesisLimit) -> Result<DesisLimitReceipt> {
+pub fn set_desis_limit(storage: StorageHandle<'_>, limit: DesisLimit) -> Result<DesisLimitReceipt> {
     let DesisLimit {
         emission_day,
         desis_limit_minor,

@@ -11,7 +11,7 @@
 //! ```
 //!
 //! ```compile_fail,E0603
-//! use outbe_metadosis::limits::start_desis_with_limit;
+//! use outbe_metadosis::limits::set_desis_limit_of_day;
 //! ```
 //!
 //! ```compile_fail,E0603

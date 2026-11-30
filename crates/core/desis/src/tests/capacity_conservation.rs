@@ -58,7 +58,7 @@ fn world_selling(units: u16) -> HashMapStorageProvider {
             oracle.utc_day_vwap_last_finalized.write(day).unwrap();
         }
         crate::tests::schedule_auction(s.clone(), DAY).unwrap();
-        crate::api::start_desis(
+        crate::api::set_desis_limit(
             s.clone(),
             crate::api::DesisLimit {
                 emission_day: DAY,

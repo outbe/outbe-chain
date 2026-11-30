@@ -310,7 +310,7 @@ fn a_brief_above_the_auction_domain_is_returned_once_and_cancels_the_day() {
             .write(&COMMITTING, U256::ZERO)
             .unwrap();
         let limit_before = promis_limit(&s);
-        let receipt = crate::api::start_desis(
+        let receipt = crate::api::set_desis_limit(
             s.clone(),
             crate::api::DesisLimit {
                 emission_day: COMMITTING,

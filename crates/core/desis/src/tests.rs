@@ -294,7 +294,7 @@ fn brief_at_rate_from(s: &StorageHandle, brief: RateBrief) {
     seed_rate(s, start, brief.rate);
     crate::tests::schedule_auction(s.clone(), brief.emission_day).unwrap();
     assert_eq!(
-        crate::api::start_desis(
+        crate::api::set_desis_limit(
             s.clone(),
             crate::api::DesisLimit {
                 emission_day: brief.emission_day,
@@ -552,7 +552,7 @@ fn the_allocation_schedules_the_auction_at_the_midnight_after_its_day() {
 fn brief_auction_records_the_brief() {
     with_storage(|s| {
         schedule(&s);
-        let receipt = crate::api::start_desis(
+        let receipt = crate::api::set_desis_limit(
             s.clone(),
             live_brief(U256::from(10 * PROMIS_LOAD_MINOR), true),
         )
@@ -585,7 +585,7 @@ fn brief_auction_records_the_brief() {
 fn brief_auction_records_a_brief_with_no_limit() {
     with_storage(|s| {
         for limit in [U256::ZERO, U256::from(PROMIS_LOAD_MINOR)] {
-            assert!(crate::api::start_desis(
+            assert!(crate::api::set_desis_limit(
                 s.clone(),
                 crate::api::DesisLimit {
                     emission_day: EmissionDate::new(0),
@@ -597,9 +597,11 @@ fn brief_auction_records_a_brief_with_no_limit() {
         }
 
         schedule(&s);
-        let receipt =
-            crate::api::start_desis(s.clone(), live_brief(U256::from(PROMIS_LOAD_MINOR), false))
-                .unwrap();
+        let receipt = crate::api::set_desis_limit(
+            s.clone(),
+            live_brief(U256::from(PROMIS_LOAD_MINOR), false),
+        )
+        .unwrap();
         assert_eq!(receipt, DesisLimitReceipt::Accepted);
         let contract = s.contract::<DesisContract>();
         assert_eq!(contract.has_desis_limit.read(&EMISSION_DAY).unwrap(), 0);
@@ -612,7 +614,7 @@ fn a_brief_for_a_day_with_no_auction_returns_its_limit() {
     with_storage(|s| {
         let limit = U256::from(7 * PROMIS_LOAD_MINOR);
         assert_eq!(
-            crate::api::start_desis(s.clone(), live_brief(limit, true)).unwrap(),
+            crate::api::set_desis_limit(s.clone(), live_brief(limit, true)).unwrap(),
             closed(limit)
         );
         assert_no_request_brief_state(&s);
@@ -626,7 +628,7 @@ fn a_second_brief_returns_its_limit_and_keeps_the_first() {
     StorageHandle::enter(&mut storage, |s| {
         schedule(&s);
         assert_eq!(
-            crate::api::start_desis(
+            crate::api::set_desis_limit(
                 s.clone(),
                 live_brief(U256::from(10 * PROMIS_LOAD_MINOR), true)
             )
@@ -635,7 +637,7 @@ fn a_second_brief_returns_its_limit_and_keeps_the_first() {
         );
         let second = U256::from(7 * PROMIS_LOAD_MINOR);
         assert_eq!(
-            crate::api::start_desis(s.clone(), live_brief(second, true)).unwrap(),
+            crate::api::set_desis_limit(s.clone(), live_brief(second, true)).unwrap(),
             closed(second)
         );
         let contract = s.contract::<DesisContract>();
@@ -669,7 +671,7 @@ fn a_brief_after_the_start_sets_the_size_of_the_live_auction() {
         let config = contract.read_auction_config(EMISSION_DAY).unwrap();
 
         assert_eq!(
-            crate::api::start_desis(s.clone(), live_brief(U256::from(7 * LOAD_MINOR), true))
+            crate::api::set_desis_limit(s.clone(), live_brief(U256::from(7 * LOAD_MINOR), true))
                 .unwrap(),
             DesisLimitReceipt::Accepted
         );
@@ -687,7 +689,7 @@ fn a_brief_after_the_start_sets_the_size_of_the_live_auction() {
 
         let top_up = U256::from(9 * LOAD_MINOR);
         assert_eq!(
-            crate::api::start_desis(s.clone(), live_brief(top_up, true)).unwrap(),
+            crate::api::set_desis_limit(s.clone(), live_brief(top_up, true)).unwrap(),
             closed(top_up)
         );
         assert_eq!(
@@ -743,7 +745,7 @@ fn assert_brief_rolls_back_at_each_mutation(desis_limit_minor: U256) {
     let mutation_count = {
         let mut provider = scheduled_provider();
         let result = StorageHandle::enter(&mut provider, |storage| {
-            crate::api::start_desis(storage, live_brief(desis_limit_minor, true))
+            crate::api::set_desis_limit(storage, live_brief(desis_limit_minor, true))
         });
         assert!(result.is_ok());
         provider.clear_mutation_failure()
@@ -757,7 +759,7 @@ fn assert_brief_rolls_back_at_each_mutation(desis_limit_minor: U256) {
         let mut provider = scheduled_provider();
         provider.fail_after_mutation_at(operation);
         let result = StorageHandle::enter(&mut provider, |storage| {
-            crate::api::start_desis(storage, live_brief(desis_limit_minor, true))
+            crate::api::set_desis_limit(storage, live_brief(desis_limit_minor, true))
         });
         assert!(
             result.is_err(),
@@ -785,7 +787,7 @@ fn overflow_brief(
     StorageHandle::enter(storage, |s| {
         schedule(&s);
         let receipt =
-            crate::api::start_desis(s.clone(), live_brief(desis_limit_minor, true)).unwrap();
+            crate::api::set_desis_limit(s.clone(), live_brief(desis_limit_minor, true)).unwrap();
         assert_eq!(
             s.contract::<DesisContract>()
                 .read_stage(EMISSION_DAY)
@@ -838,7 +840,7 @@ fn auction_domain_boundary_accepts_u128_max_and_rejects_the_next_value() {
     with_storage(|storage| {
         schedule(&storage);
         assert_eq!(
-            crate::api::start_desis(storage.clone(), live_brief(U256::from(u128::MAX), true))
+            crate::api::set_desis_limit(storage.clone(), live_brief(U256::from(u128::MAX), true))
                 .unwrap(),
             DesisLimitReceipt::Accepted
         );
@@ -869,7 +871,7 @@ fn auction_domain_boundary_accepts_u128_max_and_rejects_the_next_value() {
 fn invalid_day_and_anchor_overflow_are_errors_without_business_events() {
     let mut provider = HashMapStorageProvider::new(CHAIN_ID);
     StorageHandle::enter(&mut provider, |storage| {
-        assert!(crate::api::start_desis(
+        assert!(crate::api::set_desis_limit(
             storage.clone(),
             crate::api::DesisLimit {
                 emission_day: EmissionDate::new(0),
@@ -938,7 +940,7 @@ fn auction_starts_before_its_size() {
         let brief_at = ANCHOR + 12 * 3600;
         runtime::advance_intex_auctions_at(&s, brief_at).unwrap();
         assert_eq!(
-            crate::api::start_desis(s.clone(), live_brief(U256::from(7 * LOAD_MINOR), true))
+            crate::api::set_desis_limit(s.clone(), live_brief(U256::from(7 * LOAD_MINOR), true))
                 .unwrap(),
             DesisLimitReceipt::Accepted
         );
@@ -968,7 +970,7 @@ fn cancel_before_the_result() {
             .unwrap();
         assert_eq!(stage_of(&s), AuctionStage::RevealingBids);
         let limit = U256::from(LOAD_MINOR - 1);
-        crate::api::start_desis(s.clone(), live_brief(limit, true)).unwrap();
+        crate::api::set_desis_limit(s.clone(), live_brief(limit, true)).unwrap();
         runtime::advance_intex_auctions_at(
             &s,
             ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS + 3_600,
@@ -996,7 +998,7 @@ fn cancel_before_the_result() {
 fn a_brief_with_no_limit_cancels_the_started_auction() {
     let mut provider = started_without_brief();
     StorageHandle::enter(&mut provider, |s| {
-        crate::api::start_desis(s.clone(), live_brief(U256::ZERO, false)).unwrap();
+        crate::api::set_desis_limit(s.clone(), live_brief(U256::ZERO, false)).unwrap();
         runtime::advance_intex_auctions_at(&s, NOW + 3_600).unwrap();
         assert_eq!(stage_of(&s), AuctionStage::Canceled);
     });
@@ -1017,7 +1019,7 @@ fn no_brief_at_the_end_of_the_reveal_stage_cancels_the_auction() {
 
         let late = U256::from(7 * LOAD_MINOR);
         assert_eq!(
-            crate::api::start_desis(s.clone(), live_brief(late, true)).unwrap(),
+            crate::api::set_desis_limit(s.clone(), live_brief(late, true)).unwrap(),
             closed(late)
         );
     });
@@ -1036,7 +1038,7 @@ fn a_failed_metadosis_cancels_the_started_auction() {
         assert_eq!(stage_of(&s), AuctionStage::CommittingBids);
         let limit = U256::from(7 * LOAD_MINOR);
         assert_eq!(
-            crate::api::start_desis(s.clone(), live_brief(limit, true)).unwrap(),
+            crate::api::set_desis_limit(s.clone(), live_brief(limit, true)).unwrap(),
             closed(limit),
             "a day that waits for its cancel takes no brief"
         );
@@ -1248,7 +1250,7 @@ fn a_late_day_is_cancelled_with_no_message() {
 
 fn native_brief_at_now(s: &StorageHandle) {
     crate::tests::schedule_auction(s.clone(), EMISSION_DAY).unwrap();
-    crate::api::start_desis(
+    crate::api::set_desis_limit(
         s.clone(),
         crate::api::DesisLimit {
             emission_day: EMISSION_DAY,

@@ -101,7 +101,7 @@ fn populated_auction(chain_count: u32) -> Calibration {
             }
             auction.day_bid_count.write(&day, chain_count * 2).unwrap();
             take_day(&storage, EmissionDate::new(20240102));
-            outbe_desis::api::start_desis(
+            outbe_desis::api::set_desis_limit(
                 storage.clone(),
                 outbe_desis::api::DesisLimit {
                     emission_day: EmissionDate::new(20240102),
@@ -148,7 +148,7 @@ fn calibration_live_auction_start() {
                 .write(20240101)
                 .unwrap();
             take_day(&storage, EmissionDate::new(20240101));
-            outbe_desis::api::start_desis(
+            outbe_desis::api::set_desis_limit(
                 storage.clone(),
                 outbe_desis::api::DesisLimit {
                     emission_day: EmissionDate::new(20240101),
@@ -280,7 +280,7 @@ fn due_auctions(steps: &[DueStep]) -> (u64, Vec<Log>) {
             for step in steps {
                 if matches!(step, DueStep::Start) {
                     take_day(&storage, step.day());
-                    outbe_desis::api::start_desis(
+                    outbe_desis::api::set_desis_limit(
                         storage.clone(),
                         outbe_desis::api::DesisLimit {
                             emission_day: step.day(),
