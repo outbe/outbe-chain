@@ -187,6 +187,43 @@ contract GasBudgetTest is CrossChainTest {
         assertLt(IntexGas.issuance(seriesCount), 10_000_000, "no message may outgrow a block");
     }
 
+    /// @dev The costliest sync: every slot a series that this chain creates and calls.
+    function test_TheQuoteCoversTheWidestSeriesSync() public {
+        uint256 seriesCount = BridgeMsgCodec.MAX_SERIES_PER_ISSUANCE;
+        BridgeMsgCodec.IntexSeriesPayload[] memory batch = new BridgeMsgCodec.IntexSeriesPayload[](seriesCount);
+        uint64[] memory calledAt = new uint64[](seriesCount);
+        for (uint256 s = 0; s < seriesCount; ++s) {
+            batch[s] = BridgeMsgCodec.IntexSeriesPayload({
+                seriesId: bytes14(uint112(uint112(SERIES_PREFIX) + s + 1)),
+                emissionDay: EMISSION_DAY,
+                issuedAt: uint32(block.timestamp),
+                totalUnits: 10_000,
+                promisLoadMinor: 1e6,
+                entryPriceMinor: 100e6,
+                callNoticePeriod: 0,
+                issuanceCurrency: uint16(100 + s),
+                referenceCurrency: 840,
+                callWindow: 0,
+                callThreshold: 0,
+                callPriceMinor: 200e6,
+                transitMargin: 1 hours
+            });
+            calledAt[s] = uint64(block.timestamp);
+        }
+
+        bytes memory packet = BridgeMsgCodec.encodeIntexSeriesSync(batch, calledAt);
+        uint256 before = gasleft();
+        _deliver(OUTBE_CHAIN_ID, outbeIca, address(router), packet);
+        uint256 spent = before - gasleft();
+
+        emit log_named_uint("sync_full_called_series", spent);
+        assertEq(
+            uint8(intex.getIntexSeries(batch[seriesCount - 1].seriesId).state), uint8(IIntexNFT1155.IntexState.Called)
+        );
+        assertLt(spent, IntexGas.intexSeriesSync(seriesCount), "the widest sync must fit the quote");
+        assertLt(IntexGas.intexSeriesSync(seriesCount), 10_000_000, "no message may outgrow a block");
+    }
+
     function test_TheQuoteCoversABridgeMintAtItsWidest() public {
         uint256 items = IntexNFT1155RouterCodec.MAX_BATCH_SIZE;
         address dstProxy = DeployProxy.reserve();

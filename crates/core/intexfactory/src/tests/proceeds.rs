@@ -149,6 +149,26 @@ fn crosschain_proceeds_burn_the_wcoen_under_the_proceeds_code() {
 }
 
 #[test]
+fn proceeds_of_a_chain_of_the_day_burn_after_the_chain_went_off() {
+    let amount = U256::from(2u64) * UNITS_PER_PROTOCOL_MINOR;
+    let mut storage = proceeds_provider(&[SOURCE]);
+    StorageHandle::enter(&mut storage, |s| {
+        crate::targets::set_target_chain(&s, SOURCE, crate::targets::TargetMode::Off).unwrap();
+        unwrap_at_zero(&s, amount);
+        let before = pool(&s);
+        receive(
+            &s,
+            WCOEN_BRIDGE_ADDRESS,
+            amount,
+            SOURCE,
+            INTEX_AUCTION_TARGET_ROUTER_ADDRESS,
+        )
+        .unwrap();
+        assert_eq!(pool(&s), before + U256::from(2u64));
+    });
+}
+
+#[test]
 fn coen_below_one_minor_stays_on_address_zero() {
     let rest = U256::from(7u64);
     let amount = UNITS_PER_PROTOCOL_MINOR + rest;

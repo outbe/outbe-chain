@@ -291,3 +291,46 @@ fn the_sender_of_a_hub_message_names_its_chain_only_for_the_expected_account() {
     assert_eq!(evm_chain_of(&long, router), None);
     assert_eq!(evm_chain_of(&interop[..interop.len() - 1], router), None);
 }
+
+#[test]
+fn a_series_sync_matches_the_solidity_golden() {
+    let series = IntexSeriesPayload {
+        seriesId: FixedBytes::from_slice(b"20250101-USD-U"),
+        emissionDay: 20_250_101,
+        issuedAt: 1_700_000_000,
+        totalUnits: 10,
+        promisLoadMinor: 1_000_000,
+        entryPriceMinor: 2_000_000,
+        callNoticePeriod: 604_800,
+        issuanceCurrency: 840,
+        referenceCurrency: 978,
+        callWindow: 86_400,
+        callThreshold: 3_600,
+        callPriceMinor: 4_560_000,
+        transitMargin: 3_600,
+    };
+    let message = encode_intex_series_sync(&[series], &[1_700_086_400]).unwrap();
+    assert_eq!(
+        alloy_primitives::keccak256(&message),
+        hex!("c5afe1b568b68a964f8c0c78cf46798b86b3bdd5db7f5ba9df9b869a9feaa153")
+    );
+}
+
+#[test]
+fn a_series_sync_carries_one_to_sixteen_series_each_with_a_call_stamp() {
+    refused(encode_intex_series_sync(&[], &[]), MSG_INTEX_SERIES_SYNC);
+    refused(
+        encode_intex_series_sync(&[series(7)], &[1, 2]),
+        MSG_INTEX_SERIES_SYNC,
+    );
+    let wide: Vec<_> = (0..=MAX_SERIES_PER_ISSUANCE as u32).map(series).collect();
+    refused(
+        encode_intex_series_sync(&wide, &vec![0; wide.len()]),
+        MSG_INTEX_SERIES_SYNC,
+    );
+    let mixed = encode_intex_series_sync(&[series(7), series(8)], &[0, 5]).unwrap();
+    let (decoded, called_at) =
+        <(Vec<IntexSeriesPayload>, Vec<u64>)>::abi_decode_params(&mixed[2..]).unwrap();
+    assert_eq!(decoded, vec![series(7), series(8)]);
+    assert_eq!(called_at, vec![0, 5]);
+}

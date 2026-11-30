@@ -9376,6 +9376,7 @@ dependencies = [
  "outbe-coderegistry",
  "outbe-desis",
  "outbe-hyperlanecontroller",
+ "outbe-intexfactory",
  "outbe-l2registry",
  "outbe-macros",
  "outbe-primitives",

@@ -22,6 +22,7 @@ use crate::handlers::{registry, TargetAdmission, TargetExecutionOutcome, VoteTar
 use crate::lifecycle::VoteModule;
 use crate::schema::{BondState, ProposalStatus, Vote};
 
+mod desis;
 mod factory;
 mod vaultrouter;
 
