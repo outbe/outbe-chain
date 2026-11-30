@@ -710,6 +710,64 @@ fn nod_load_is_32_percent_of_the_nominal() {
     });
 }
 
+/// The Metadosis limit of the emission day of [`TARGET_WWD`] is `limit`.
+fn set_metadosis_limit(storage: &StorageHandle<'_>, limit: U256) {
+    let day = outbe_worldwideday::get_worldwide_day(storage.clone(), TARGET_WWD)
+        .unwrap()
+        .unwrap()
+        .emission_day;
+    let mut record = outbe_emission::api::get_emission_day(storage.clone(), day)
+        .unwrap()
+        .unwrap();
+    record.metadosis_limit = u128::try_from(limit).unwrap();
+    outbe_emission::api::put_emission_day(storage.clone(), &record).unwrap();
+}
+
+fn day_load_sum(storage: &StorageHandle<'_>) -> U256 {
+    let totals = outbe_worldwideday::worldwide_day_totals(storage.clone(), TARGET_WWD).unwrap();
+    outbe_nod::offers::read_worldwide_day_sum(
+        storage,
+        outbe_nod::offers::worldwide_day_load_scope(TARGET_WWD),
+        &totals.encrypted_load,
+    )
+    .unwrap()
+}
+
+/// The loads of a day never pass its Metadosis limit: the Nod at the limit gets only the rest
+/// of it, and the next offer reverts with no Nod.
+#[test]
+fn nod_loads_never_exceed_the_metadosis_limit() {
+    let _enclave = outbe_nod::test_support::scope();
+    let mut provider = priced_world();
+    StorageHandle::enter(&mut provider, |storage| {
+        at_offer_hour(&storage, (1, 0), Some(100));
+        let offer = |byte: u8| offer_of(Address::repeat_byte(byte), 840, ("100", "0"));
+        let first = issue_past_proof(&storage, &offer(0x41), None).unwrap();
+        let (nominal, load) = nominal_and_load(first, &storage);
+        let limit = load + load / U256::from(2);
+        set_metadosis_limit(&storage, limit);
+
+        let second = issue_past_proof(&storage, &offer(0x42), None).unwrap();
+        assert_eq!(nominal_and_load(second, &storage), (nominal, limit - load));
+        assert_eq!(day_load_sum(&storage), limit);
+
+        let refused = storage
+            .with_checkpoint(|| issue_past_proof(&storage, &offer(0x43), None))
+            .unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            PrecompileError::from(OfferError::MetadosisLimitReached).to_string()
+        );
+        assert_eq!(day_load_sum(&storage), limit);
+        assert_eq!(
+            outbe_worldwideday::worldwide_day_totals(storage.clone(), TARGET_WWD)
+                .unwrap()
+                .nod_count,
+            2
+        );
+    });
+}
+
 /// A Nod that cannot get a load reverts the offer: no VWAP at the hour, or a load below one
 /// minor unit. Nothing is used up, and a later offer of the owner passes.
 #[test]
