@@ -34,7 +34,7 @@ fn the_transfer_circuits_are_pinned() {
 }
 
 /// Alice locks 40 of a 100 note to Bob. The pool checks the deadline against
-/// its clock, books the locked note and the change, and Bob's claim turns the
+/// its clock, books the locked note and the change, and Bob's accept turns the
 /// locked note into an ordinary one. The clock guards and replay are checked
 /// on the way.
 #[test]

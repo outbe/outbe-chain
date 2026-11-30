@@ -23,8 +23,8 @@ pragma solidity ^0.8.0;
 /// rest of the locked note becomes an ordinary change note.
 ///
 /// A transfer locks a note to a recipient's public key, which is the note serial
-/// of a key the recipient holds. The recipient claims or declines it. After 30
-/// days the sender may reclaim it.
+/// of a key the recipient holds. The recipient accepts or declines it. After 30
+/// days the sender may refund it.
 ///
 /// The pool hides who owns a note, not who sends a transaction. The recipient
 /// of a locked note sees the sender of the `deposit` or `transfer` that created
@@ -63,7 +63,7 @@ interface IPayNote {
     /// this pool, and the pool must receive exactly `amount`.
     /// @param lock Caller-supplied transfer lock. Must be a non-zero canonical
     /// BN254 field word.
-    /// @param deadline Unix time from which the sender may reclaim the note.
+    /// @param deadline Unix time from which the sender may refund the note.
     /// Must be at least 30 days after the block timestamp.
     function deposit(address asset, uint256 amount, bytes32 lock, uint64 deadline) external payable;
 
@@ -104,15 +104,15 @@ interface IPayNote {
     /// the note and appends a locked transfer note and, for a partial transfer,
     /// the change note. Amounts and both parties remain private. No tokens move.
     /// The recipient can resolve the locked note at once. The sender can
-    /// reclaim it from the proof's public `deadline` on, which must be at least
+    /// refund it from the proof's public `deadline` on, which must be at least
     /// 30 days after the block timestamp.
     function transfer(bytes calldata proof) external;
 
     /// @notice Turn a locked transfer note into an ordinary note. Any address
     /// may relay the proof.
     /// @dev Accepts the active `outbe.paynote.claim` combined proof. The
-    /// recipient claims with a serial of their own, or declines with the
-    /// sender's refund serial. The sender reclaims once the deadline has
+    /// recipient accepts with a serial of their own, or declines with the
+    /// sender's refund serial. The sender refunds once the deadline has
     /// passed. The proof's public `not_before` must not be after the block
     /// timestamp; a sender's proof holds only if the deadline is not after it.
     function resolveTransfer(bytes calldata proof) external;
@@ -168,13 +168,13 @@ interface IPayNote {
     /// @param asset The note's bound ERC20, or zero for COEN (indexed).
     /// @param lockedCommitment The locked transfer note (indexed).
     /// @param nullifier The spent nullifier (indexed).
-    /// @param deadline Unix time from which the sender may reclaim the note.
+    /// @param deadline Unix time from which the sender may refund the note.
     event NoteTransferred(
         address indexed asset, bytes32 indexed lockedCommitment, bytes32 indexed nullifier, uint64 deadline
     );
 
-    /// @notice A locked transfer note became an ordinary note: claimed,
-    /// declined or reclaimed. `NewNote` follows for the output.
+    /// @notice A locked transfer note became an ordinary note: accepted,
+    /// declined or refunded. `NewNote` follows for the output.
     /// @param asset The note's bound ERC20, or zero for COEN (indexed).
     /// @param outputCommitment The ordinary note created (indexed).
     /// @param nullifier The nullifier of the locked note (indexed).

@@ -54,7 +54,7 @@ fn run(auth_key: Field, not_before: u64, output_serial: Field, output_commitment
 }
 
 #[test]
-fn recipient_claims_before_the_deadline() {
+fn recipient_accepts_before_the_deadline() {
     let serial = note_sn(BOB_OUTPUT_KEY);
     run(BOB_KEY, 0, serial, output(serial, AMOUNT));
 }
@@ -66,19 +66,19 @@ fn recipient_declines_to_the_sender() {
 }
 
 #[test]
-fn recipient_claims_after_the_deadline() {
+fn recipient_accepts_after_the_deadline() {
     let serial = note_sn(BOB_OUTPUT_KEY);
     run(BOB_KEY, DEADLINE + 1, serial, output(serial, AMOUNT));
 }
 
 #[test]
-fn sender_reclaims_at_the_deadline() {
+fn sender_refunds_at_the_deadline() {
     let serial = note_sn(ALICE_KEY);
     run(ALICE_KEY, DEADLINE, serial, output(serial, AMOUNT));
 }
 
 #[test(should_fail)]
-fn sender_reclaims_before_the_deadline() {
+fn sender_refunds_before_the_deadline() {
     let serial = note_sn(ALICE_KEY);
     run(ALICE_KEY, DEADLINE - 1, serial, output(serial, AMOUNT));
 }

@@ -110,7 +110,7 @@ fn succeeded(out: &SubCallOutput) -> bool {
     matches!(out.status, SubCallStatus::Success)
 }
 
-/// `ALICE` deposits `NOTE_AMOUNT` in `asset` for herself and claims it into a
+/// `ALICE` deposits `NOTE_AMOUNT` in `asset` for herself and accepts it into a
 /// note under spend key `key`. `tree` gains the locked leaf, then the note.
 fn deposit(world: &mut EvmWorld, tree: &mut PayNoteTree, key: u64, asset: Address) -> Note {
     let amount = U256::from(NOTE_AMOUNT);

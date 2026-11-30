@@ -226,8 +226,8 @@ pub fn self_deposit(
     (call, locked)
 }
 
-/// The claim that turns a [`self_deposit`] into the ordinary note under `key`.
-/// Appends the locked leaf and the claimed leaf to `tree`, as the pool does.
+/// The claim proof that accepts a [`self_deposit`] into the ordinary note under
+/// `key`. Appends the locked leaf and the accepted leaf to `tree`, as the pool does.
 pub fn self_claim(
     chain_id: u64,
     tree: &mut PayNoteTree,

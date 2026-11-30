@@ -158,7 +158,7 @@ pub(crate) fn merge_pay_notes(storage: &StorageHandle<'_>, proof: &[u8]) -> Resu
     })
 }
 
-/// How long the recipient of a transfer has before the sender may reclaim it.
+/// How long the recipient of a transfer has before the sender may refund it.
 pub const PAYNOTE_TRANSFER_TIMELOCK_SECS: u64 = 30 * 24 * 60 * 60;
 
 /// Rejects a `deadline` that leaves the recipient less than the timelock.
@@ -177,8 +177,8 @@ fn check_transfer_deadline(storage: &StorageHandle<'_>, deadline: u64) -> Result
 }
 
 /// `transfer(proof)` — spend an ordinary note into a locked transfer note and
-/// an optional change note. The recipient can claim or decline the locked note
-/// at once. The sender can reclaim it from `deadline` on, which must leave the
+/// an optional change note. The recipient can accept or decline the locked note
+/// at once. The sender can refund it from `deadline` on, which must leave the
 /// recipient at least [`PAYNOTE_TRANSFER_TIMELOCK_SECS`]. No funds move.
 pub(crate) fn transfer(storage: &StorageHandle<'_>, proof: &[u8]) -> Result<()> {
     let claim: paynote_transfer::alloy::PublicInputs =
@@ -516,7 +516,7 @@ const _: () = assert!(
 
 /// The spend transition that settlement and withdrawal share. The proof spends
 /// either an ordinary note (`outbe.paynote`) or a locked transfer note
-/// (`outbe.paynote.claim_spend`), which its holder thus claims and spends at
+/// (`outbe.paynote.claim_spend`), which its holder thus accepts and spends at
 /// once. All guards run before the proof is verified, and all effects are one
 /// rollback unit.
 fn spend(storage: &StorageHandle<'_>, proof: &[u8], payout: Payout) -> Result<PayNoteClaim> {
