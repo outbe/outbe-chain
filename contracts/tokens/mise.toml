@@ -27,7 +27,7 @@ for sol_file in ./src/interfaces/I*.sol; do
 done
 
 # The bridge and the native wrapper are consumed by web/ through typechain, so their ABIs ship too.
-for target in "src/ERC7786TokenBridge.sol:ERC7786TokenBridge" "src/canonical/WCOEN.sol:WCOEN"; do
+for target in "src/ERC20Router.sol:ERC20Router" "src/canonical/WCOEN.sol:WCOEN"; do
   contract="${target##*:}"
   if forge inspect "$target" abi --json > ./abi-export/${contract}.json 2>/dev/null; then
     echo "  exported ${contract}"

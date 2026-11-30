@@ -14,27 +14,20 @@ import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-Interope
 import {IStablecoin} from "@precompiles/IStablecoin.sol";
 
 import {DEAD_ADDRESS} from "@shared/BurnAddress.sol";
-import {GAS_LIMIT_ATTR, REFUND_ADDRESS_ATTR} from "@shared/GatewayAttributes.sol";
+import {GAS_LIMIT_ATTR, RETURN_ADDRESS_ATTR} from "@shared/GatewayAttributes.sol";
 import {IGatewayQuote} from "@crosschain/interfaces/IGatewayQuote.sol";
 import {IERC7786TokenReceiver} from "./interfaces/IERC7786TokenReceiver.sol";
-import {IERC7786TokenBridge} from "./interfaces/IERC7786TokenBridge.sol";
+import {IERC20Router} from "./interfaces/IERC20Router.sol";
 
-/// @title ERC7786TokenBridge
-/// @notice ERC-7786 fungible token bridge supporting lock/unlock, ERC-7802 burn/mint, and
+/// @title ERC20Router
+/// @notice ERC-7786 fungible token router supporting lock/unlock, ERC-7802 burn/mint, and
 ///         issuer-gated mint/burn sides. Composed transfers (`sendAndCall`) additionally invoke an
 ///         ERC-1363-style receiver hook on the destination after the tokens are credited.
-/// @dev The initializer sets the peer bridge on each remote domain. No function changes or removes
-///      a peer. The owner is governance: the CrosschainBridge precompile on Outbe, and its
-///      Interchain Account on other chains. The owner adds a peer for a new domain and authorizes
-///      upgrades. UUPS upgradeable behind an ERC1967 proxy: the token, the hub, the mode and the
+/// @dev The initializer sets the remote router on each other chain. The owner is governance: the
+///      CrosschainBridge precompile on Outbe, and its Interchain Account on other chains. The owner
+///      sets, replaces or clears a remote router and authorizes upgrades. UUPS upgradeable behind an ERC1967 proxy: the token, the hub, the mode and the
 ///      decimals are implementation immutables, so every upgrade must pass the same values.
-contract ERC7786TokenBridge is
-    OwnableUpgradeable,
-    UUPSUpgradeable,
-    ReentrancyGuardTransient,
-    IERC7786Recipient,
-    IERC7786TokenBridge
-{
+contract ERC20Router is OwnableUpgradeable, UUPSUpgradeable, ReentrancyGuardTransient, IERC7786Recipient, IERC20Router {
     using SafeERC20 for IERC20;
     using InteroperableAddress for bytes;
 
@@ -44,10 +37,11 @@ contract ERC7786TokenBridge is
         IssuerBurnMint
     }
 
-    /// @notice The bridge on a remote domain that this bridge sends to and accepts messages from.
-    struct Peer {
-        uint32 domain;
-        address bridge;
+    /// @notice The router on another chain that this router sends to and accepts messages from.
+    ///         `interop` is its ERC-7930 EVM address.
+    struct RemoteRouter {
+        uint32 chainId;
+        bytes interop;
     }
 
     /// @custom:oz-upgrades-unsafe-allow state-variable-immutable
@@ -60,21 +54,23 @@ contract ERC7786TokenBridge is
     /// @custom:oz-upgrades-unsafe-allow state-variable-immutable
     uint8 public immutable tokenDecimals;
 
-    /// @custom:storage-location erc7201:outbe.tokens.ERC7786TokenBridge
-    struct ERC7786TokenBridgeStorage {
-        /// @notice The peer bridge on each remote domain. Zero means the domain is not connected.
-        mapping(uint32 domain => address bridge) remoteBridges;
+    /// @custom:storage-location erc7201:outbe.tokens.ERC20Router
+    struct ERC20RouterStorage {
+        /// @notice The ERC-7930 address of the router on each other chain. Empty means the chain is
+        ///         not connected.
+        mapping(uint32 chainId => bytes interop) remoteRouter;
     }
 
-    // keccak256(abi.encode(uint256(keccak256("outbe.tokens.ERC7786TokenBridge")) - 1)) & ~bytes32(uint256(0xff))
-    bytes32 private constant _STORAGE_SLOT = 0x306d6711a9c05487813f9253b20252074e596a70fbba8fc44e8ecac485b8ae00;
+    // keccak256(abi.encode(uint256(keccak256("outbe.tokens.ERC20Router")) - 1)) & ~bytes32(uint256(0xff))
+    bytes32 private constant _STORAGE_SLOT = 0x426b5da7aa5c45fcac8685cb657809501eb4f3c2120e1632c19b26e0137eb600;
 
-    event PeerAdded(uint32 indexed domain, address bridge);
+    event RemoteRouterSet(uint32 indexed chainId, bytes interop);
     event CrosschainTransferSent(
-        bytes32 indexed sendId, uint32 indexed destinationDomain, address indexed from, address to, uint256 amount
+        bytes32 indexed sendId, uint32 indexed dstChainId, address indexed from, address to, uint256 amountMinor
     );
+    /// @dev The sender comes in CrosschainTransferSent of the source chain, with the same id.
     event CrosschainTransferReceived(
-        bytes32 indexed receiveId, uint32 indexed sourceDomain, bytes from, address indexed to, uint256 amount
+        bytes32 indexed receiveId, uint32 indexed srcChainId, address indexed to, uint256 amountMinor
     );
 
     error InvalidToken();
@@ -83,12 +79,13 @@ contract ERC7786TokenBridge is
     error InvalidRecipient(address to);
     error EmptyExtraData();
     error InvalidTokenReceiver(address to);
-    error InvalidPeer(uint32 domain);
-    error RemoteBridgeNotSet(uint32 domain);
-    error DomainTooLarge(uint256 chainId);
+    error InvalidRemoteRouter(uint32 chainId);
+    error RemoteRouterNotSet(uint32 chainId);
+    error RemoteRouterChainMismatch(uint32 chainId, uint256 embeddedChainId);
+    error ChainIdTooLarge(uint256 chainId);
     error UnauthorizedBridge(address caller);
     error UnauthorizedToken(address caller);
-    error UnauthorizedRemoteBridge(bytes sender);
+    error UnauthorizedRemoteRouter(bytes sender);
     error DecimalsMismatch(uint8 sourceDecimals, uint8 localDecimals);
 
     /// @custom:oz-upgrades-unsafe-allow constructor
@@ -103,32 +100,32 @@ contract ERC7786TokenBridge is
         _disableInitializers();
     }
 
-    function initialize(address owner_, Peer[] calldata peers_) external initializer {
+    function initialize(address owner_, RemoteRouter[] calldata remoteRouters_) external initializer {
         __Ownable_init(owner_);
-        for (uint256 i = 0; i < peers_.length; i++) {
-            _addPeer(peers_[i].domain, peers_[i].bridge);
+        for (uint256 i = 0; i < remoteRouters_.length; i++) {
+            _setRemoteRouter(remoteRouters_[i].chainId, remoteRouters_[i].interop);
         }
     }
 
     function _authorizeUpgrade(address) internal override onlyOwner {}
 
-    function _s() private pure returns (ERC7786TokenBridgeStorage storage $) {
+    function _s() private pure returns (ERC20RouterStorage storage $) {
         assembly ("memory-safe") {
             $.slot := _STORAGE_SLOT
         }
     }
 
-    /// @notice The peer bridge on `domain`. Zero means the domain is not connected.
-    function remoteBridges(uint32 domain) public view returns (address) {
-        return _s().remoteBridges[domain];
+    /// @notice The ERC-7930 address of the router on `chainId`. Empty means the chain is not connected.
+    function remoteRouter(uint32 chainId) public view returns (bytes memory) {
+        return _s().remoteRouter[chainId];
     }
 
-    /// @notice Connects a new domain. A peer that is already set cannot change.
-    function addPeer(uint32 domain, address peerBridge) external onlyOwner {
-        _addPeer(domain, peerBridge);
+    /// @notice Sets the router on `chainId`. A new call replaces it, and an empty `interop` clears it.
+    function setRemoteRouter(uint32 chainId, bytes calldata interop) external onlyOwner {
+        _setRemoteRouter(chainId, interop);
     }
 
-    function quoteSend(uint32 destinationDomain, address to, uint256 amount, bytes calldata extraData, uint256 gasLimit)
+    function quoteSend(uint32 dstChainId, address to, uint256 amount, bytes calldata extraData, uint256 gasLimit)
         external
         view
         returns (uint256)
@@ -136,39 +133,34 @@ contract ERC7786TokenBridge is
         _requireRecipient(to);
         return IGatewayQuote(address(bridge))
             .quote(
-                _remoteBridge(destinationDomain),
-                _encodePayload(msg.sender, to, amount, extraData),
-                _gasAttributes(gasLimit)
+                _remoteRouter(dstChainId), _encodePayload(msg.sender, to, amount, extraData), _gasAttributes(gasLimit)
             );
     }
 
-    function send(uint32 destinationDomain, address to, uint256 amount) external payable returns (bytes32 sendId) {
+    function send(uint32 dstChainId, address to, uint256 amount) external payable returns (bytes32 sendId) {
         if (amount == 0) revert InvalidAmount();
         _requireRecipient(to);
 
         amount = _onSend(msg.sender, amount);
 
         bytes memory payload = _encodePayload(msg.sender, to, amount, "");
-        sendId = bridge.sendMessage{value: msg.value}(
-            _remoteBridge(destinationDomain), payload, _sendAttributes(0, msg.sender)
-        );
+        sendId =
+            bridge.sendMessage{value: msg.value}(_remoteRouter(dstChainId), payload, _sendAttributes(0, msg.sender));
 
-        emit CrosschainTransferSent(sendId, destinationDomain, msg.sender, to, amount);
+        emit CrosschainTransferSent(sendId, dstChainId, msg.sender, to, amount);
     }
 
     /// @notice Composed transfer: deliver `amount` to `to` and invoke its receiver hook with `extraData`.
     /// @dev A hook revert rolls back the whole delivery, and the hub keeps the message for a retry.
-    ///      The bridge has no refund to the source chain. A `to` whose hook always reverts holds the
+    ///      The router sends nothing back to the source chain. A `to` whose hook always reverts holds the
     ///      tokens in transit forever, so `to` must not revert permanently.
     /// @param gasLimit Destination execution gas (0 = gateway default), carried as the
     ///        `executionGasLimit` ERC-7786 attribute to cover the hook.
-    function sendAndCall(
-        uint32 destinationDomain,
-        address to,
-        uint256 amount,
-        bytes calldata extraData,
-        uint256 gasLimit
-    ) external payable returns (bytes32 sendId) {
+    function sendAndCall(uint32 dstChainId, address to, uint256 amount, bytes calldata extraData, uint256 gasLimit)
+        external
+        payable
+        returns (bytes32 sendId)
+    {
         if (amount == 0) revert InvalidAmount();
         _requireRecipient(to);
         if (extraData.length == 0) revert EmptyExtraData();
@@ -177,29 +169,23 @@ contract ERC7786TokenBridge is
 
         bytes memory payload = _encodePayload(msg.sender, to, amount, extraData);
         sendId = bridge.sendMessage{value: msg.value}(
-            _remoteBridge(destinationDomain), payload, _sendAttributes(gasLimit, msg.sender)
+            _remoteRouter(dstChainId), payload, _sendAttributes(gasLimit, msg.sender)
         );
 
-        emit CrosschainTransferSent(sendId, destinationDomain, msg.sender, to, amount);
+        emit CrosschainTransferSent(sendId, dstChainId, msg.sender, to, amount);
     }
 
     /// @notice Sends `amount`, which the token has just burned from 0x…dEaD, to 0x…dEaD on
-    ///         `destinationDomain`. Only the token can call it, so no backing moves without that burn.
-    /// @param refundTo Gets the part of `msg.value` above the fee back. The token gives its caller.
-    function sendBurned(uint32 destinationDomain, uint256 amount, address refundTo)
-        external
-        payable
-        returns (bytes32 sendId)
-    {
+    ///         `dstChainId`. Only the token can call it, so no backing moves without that burn.
+    /// @param returnTo Gets the part of `msg.value` above the fee back. The token gives its caller.
+    function sendBurned(uint32 dstChainId, uint256 amount, address returnTo) external payable returns (bytes32 sendId) {
         if (msg.sender != address(token)) revert UnauthorizedToken(msg.sender);
         if (amount == 0) revert InvalidAmount();
 
         bytes memory payload = _encodePayload(DEAD_ADDRESS, DEAD_ADDRESS, amount, "");
-        sendId = bridge.sendMessage{value: msg.value}(
-            _remoteBridge(destinationDomain), payload, _sendAttributes(0, refundTo)
-        );
+        sendId = bridge.sendMessage{value: msg.value}(_remoteRouter(dstChainId), payload, _sendAttributes(0, returnTo));
 
-        emit CrosschainTransferSent(sendId, destinationDomain, DEAD_ADDRESS, DEAD_ADDRESS, amount);
+        emit CrosschainTransferSent(sendId, dstChainId, DEAD_ADDRESS, DEAD_ADDRESS, amount);
     }
 
     function receiveMessage(bytes32 receiveId, bytes calldata sender, bytes calldata payload)
@@ -210,12 +196,12 @@ contract ERC7786TokenBridge is
     {
         if (msg.sender != address(bridge)) revert UnauthorizedBridge(msg.sender);
 
-        (uint256 srcChainId, address srcBridge) = sender.parseEvmV1Calldata();
-        if (srcChainId > type(uint32).max) revert DomainTooLarge(srcChainId);
-        uint32 sourceDomain = uint32(srcChainId);
-        if (srcBridge == address(0) || srcBridge != _s().remoteBridges[sourceDomain]) {
-            revert UnauthorizedRemoteBridge(sender);
-        }
+        (uint256 chainId,) = sender.parseEvmV1Calldata();
+        if (chainId > type(uint32).max) revert ChainIdTooLarge(chainId);
+        // forge-lint: disable-next-line(unsafe-typecast) -- checked above to fit uint32
+        uint32 srcChainId = uint32(chainId);
+        bytes storage expected = _s().remoteRouter[srcChainId];
+        if (expected.length == 0 || keccak256(expected) != keccak256(sender)) revert UnauthorizedRemoteRouter(sender);
 
         (bytes memory from, address to, uint256 amount, uint8 sourceDecimals, bytes memory extraData) =
             abi.decode(payload, (bytes, address, uint256, uint8, bytes));
@@ -226,27 +212,30 @@ contract ERC7786TokenBridge is
         if (extraData.length > 0) {
             // Composed transfer: tokens are credited before the receiver hook runs; a hook
             // revert rolls back the whole delivery, which the transport then redelivers.
-            bytes4 magic = IERC7786TokenReceiver(to).onCrosschainTokensReceived(sourceDomain, from, amount, extraData);
+            bytes4 magic = IERC7786TokenReceiver(to).onCrosschainTokensReceived(srcChainId, from, amount, extraData);
             if (magic != IERC7786TokenReceiver.onCrosschainTokensReceived.selector) revert InvalidTokenReceiver(to);
         }
 
-        emit CrosschainTransferReceived(receiveId, sourceDomain, from, to, amount);
+        emit CrosschainTransferReceived(receiveId, srcChainId, to, amount);
         return IERC7786Recipient.receiveMessage.selector;
     }
 
-    function _addPeer(uint32 domain, address peerBridge) internal {
-        ERC7786TokenBridgeStorage storage $ = _s();
-        if (peerBridge == address(0) || domain == block.chainid || $.remoteBridges[domain] != address(0)) {
-            revert InvalidPeer(domain);
+    function _setRemoteRouter(uint32 chainId, bytes calldata interop) internal {
+        if (chainId == block.chainid) revert InvalidRemoteRouter(chainId);
+        // Inbound auth looks up the router by the chain id in the sender's own bytes, so the
+        // interop must embed the same chain id as the key.
+        if (interop.length != 0) {
+            (uint256 embedded, address router) = interop.parseEvmV1Calldata();
+            if (embedded != chainId) revert RemoteRouterChainMismatch(chainId, embedded);
+            if (router == address(0)) revert InvalidRemoteRouter(chainId);
         }
-        $.remoteBridges[domain] = peerBridge;
-        emit PeerAdded(domain, peerBridge);
+        _s().remoteRouter[chainId] = interop;
+        emit RemoteRouterSet(chainId, interop);
     }
 
-    function _remoteBridge(uint32 domain) internal view returns (bytes memory) {
-        address peer = _s().remoteBridges[domain];
-        if (peer == address(0)) revert RemoteBridgeNotSet(domain);
-        return InteroperableAddress.formatEvmV1(domain, peer);
+    function _remoteRouter(uint32 chainId) internal view returns (bytes memory interop) {
+        interop = _s().remoteRouter[chainId];
+        if (interop.length == 0) revert RemoteRouterNotSet(chainId);
     }
 
     function _requireRecipient(address to) internal pure {
@@ -268,10 +257,10 @@ contract ERC7786TokenBridge is
     }
 
     /// @dev The attributes of a send: the gas attribute (when `gasLimit` is not 0) and the
-    ///      refundAddress attribute, so the transport sends the extra fee back to `refundTo`.
-    function _sendAttributes(uint256 gasLimit, address refundTo) internal pure returns (bytes[] memory attrs) {
+    ///      returnAddress attribute, so the transport sends the extra fee back to `returnTo`.
+    function _sendAttributes(uint256 gasLimit, address returnTo) internal pure returns (bytes[] memory attrs) {
         attrs = new bytes[](gasLimit == 0 ? 1 : 2);
-        attrs[0] = abi.encodeWithSelector(REFUND_ADDRESS_ATTR, refundTo);
+        attrs[0] = abi.encodeWithSelector(RETURN_ADDRESS_ATTR, returnTo);
         if (gasLimit != 0) attrs[1] = abi.encodeWithSelector(GAS_LIMIT_ATTR, gasLimit);
     }
 

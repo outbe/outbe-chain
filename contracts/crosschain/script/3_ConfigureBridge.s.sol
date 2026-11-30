@@ -59,7 +59,7 @@ contract ConfigureBridge is Script {
             uint256 chainId = remoteChainIds[i];
 
             // Remote bridge shares the local (CREATE3) address.
-            ERC7786Bridge(bridgeAddr).registerRemoteBridge(InteroperableAddress.formatEvmV1(chainId, bridgeAddr));
+            ERC7786Bridge(bridgeAddr).setRemoteBridge(InteroperableAddress.formatEvmV1(chainId, bridgeAddr));
 
             if (hasLz) {
                 LayerZeroGatewayAdapter(lzAdapter)

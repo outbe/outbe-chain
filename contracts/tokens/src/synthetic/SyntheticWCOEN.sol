@@ -2,7 +2,7 @@
 pragma solidity ^0.8.30;
 
 import {BridgeableERC20} from "./BridgeableERC20.sol";
-import {ERC7786TokenBridge} from "../ERC7786TokenBridge.sol";
+import {ERC20Router} from "../ERC20Router.sol";
 import {DEAD_ADDRESS} from "@shared/BurnAddress.sol";
 
 /// @title SyntheticWCOEN
@@ -25,6 +25,6 @@ contract SyntheticWCOEN is BridgeableERC20 {
         uint256 amount = balanceOf(DEAD_ADDRESS);
         if (amount == 0) revert NothingToBurn();
         _burn(DEAD_ADDRESS, amount);
-        sendId = ERC7786TokenBridge(tokenBridge).sendBurned{value: msg.value}(outbeDomain, amount, msg.sender);
+        sendId = ERC20Router(tokenBridge).sendBurned{value: msg.value}(outbeDomain, amount, msg.sender);
     }
 }

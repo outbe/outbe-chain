@@ -6,5 +6,5 @@ pragma solidity 0.8.30;
 bytes4 constant GAS_LIMIT_ATTR = bytes4(keccak256("executionGasLimit(uint256)"));
 
 /// @dev ERC-7786 attribute of the crosschain hub: the address that gets the extra native fee of a
-/// send back. A sender puts `abi.encodeWithSelector(REFUND_ADDRESS_ATTR, user)` in `attributes`.
-bytes4 constant REFUND_ADDRESS_ATTR = bytes4(keccak256("refundAddress(address)"));
+/// send back. A sender puts `abi.encodeWithSelector(RETURN_ADDRESS_ATTR, user)` in `attributes`.
+bytes4 constant RETURN_ADDRESS_ATTR = bytes4(keccak256("returnAddress(address)"));

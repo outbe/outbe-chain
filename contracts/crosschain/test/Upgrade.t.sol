@@ -30,7 +30,7 @@ contract UpgradeTest is Test {
         ERC7786Bridge bridge = Proxies.bridge(owner, gateway);
         bytes memory remote = InteroperableAddress.formatEvmV1(REMOTE_CHAIN_ID, remoteBridge);
         vm.startPrank(owner);
-        bridge.registerRemoteBridge(remote);
+        bridge.setRemoteBridge(remote);
         bridge.setGateway(REMOTE_CHAIN_ID, stranger);
         bridge.pause();
         vm.stopPrank();
@@ -40,7 +40,7 @@ contract UpgradeTest is Test {
         assertEq(bridge.owner(), owner, "owner");
         assertEq(bridge.getGateway(), gateway, "default gateway");
         assertEq(bridge.getGateway(REMOTE_CHAIN_ID), stranger, "chain gateway");
-        assertEq(bridge.getRemoteBridge(remote), remote, "remote bridge");
+        assertEq(bridge.remoteBridge(remote), remote, "remote bridge");
         assertTrue(bridge.paused(), "paused");
     }
 
