@@ -29,6 +29,9 @@ library BridgeMsgCodec {
     uint8 internal constant MSG_BIDS_PAUSE = 9;
     /// @dev Outbe -> target chain: the day is canceled before its result.
     uint8 internal constant MSG_INTEX_AUCTION_CANCEL = 10;
+    /// @dev Outbe -> target chain: live series of any days, with their call stamps, for a chain
+    ///      that joins the registry.
+    uint8 internal constant MSG_INTEX_SERIES_SYNC = 11;
 
     /// @notice Upper bound on every caller-supplied cross-chain payload array
     ///         (`BIDS_BATCH`, `ISSUANCE_INSTRUCTIONS`, `REFUND_INSTRUCTIONS`).
@@ -88,6 +91,9 @@ library BridgeMsgCodec {
     uint16 internal constant MIN_LEN_BIDS_PAGE = HEADER_LEN + 256;
     uint16 internal constant MIN_LEN_INTEX_AUCTION_WINNERS = HEADER_LEN + 288;
     uint16 internal constant MIN_LEN_INTEX_SERIES = HEADER_LEN + 576;
+    //   INTEX_SERIES_SYNC(IntexSeriesPayload[], uint64[]): 2 offsets + 2 lengths + one element(13x32)
+    //     + one stamp = 18x32 = 576
+    uint16 internal constant MIN_LEN_INTEX_SERIES_SYNC = HEADER_LEN + 576;
 
     /// @notice Per-message cap on inbound BIDS_BATCH entries. Bounds the crosschainMint/storage loop the
     ///         receiver runs so one oversized batch cannot exceed the inbound gas limit and stall
@@ -152,6 +158,8 @@ library BridgeMsgCodec {
     error EmptyIntexSeriesPage();
     /// @notice An ISSUANCE_INSTRUCTIONS message carried more series than one may hold.
     error IntexSeriesPageTooLarge(uint256 count, uint256 max);
+    /// @notice An INTEX_SERIES_SYNC message has not one call stamp for each series.
+    error IntexSeriesSyncLengthMismatch(uint256 series, uint256 calledAt);
     /// @notice The refund chunk header is inconsistent: no chunks claimed, more than
     ///         `MAX_PAGES`, or an index outside the claimed count.
     error InvalidIntexAuctionWinnersPage(uint16 pageIndex, uint16 totalPages);
@@ -500,6 +508,27 @@ library BridgeMsgCodec {
         }
     }
 
+    /// @notice Encodes INTEX_SERIES_SYNC: live series of any days, each with the time it was
+    ///         called, 0 while Issued.
+    /// @dev Layout: [bodyVersion(1)][msgType(1)] ++ abi.encode(series, calledAt).
+    function encodeIntexSeriesSync(IntexSeriesPayload[] memory _series, uint64[] memory _calledAt)
+        internal
+        pure
+        returns (bytes memory)
+    {
+        _assertSyncLimits(_series.length, _calledAt.length);
+        return abi.encodePacked(BODY_VERSION_V1, MSG_INTEX_SERIES_SYNC, abi.encode(_series, _calledAt));
+    }
+
+    /// @dev One stamp for each series, and 1..`MAX_SERIES_PER_ISSUANCE` series.
+    function _assertSyncLimits(uint256 _seriesCount, uint256 _calledAtCount) private pure {
+        if (_seriesCount == 0) revert EmptyIntexSeriesPage();
+        if (_seriesCount > MAX_SERIES_PER_ISSUANCE) {
+            revert IntexSeriesPageTooLarge(_seriesCount, MAX_SERIES_PER_ISSUANCE);
+        }
+        if (_seriesCount != _calledAtCount) revert IntexSeriesSyncLengthMismatch(_seriesCount, _calledAtCount);
+    }
+
     /// @notice Encodes one chunk of a day's REFUND_INSTRUCTIONS: the chain's winners and the day's clearing
     ///         terms, from which the target works out what each of them paid.
     /// @dev Reverts `PayloadArrayTooLong` above `MAX_PAYLOAD_ARRAY_LEN`. An empty chunk closes a day with no
@@ -768,6 +797,20 @@ library BridgeMsgCodec {
         _assertIssuanceLimits(emissionDay, pageIndex, totalPages, series);
     }
 
+    /// @notice Decodes INTEX_SERIES_SYNC into its series and their call stamps.
+    function decodeIntexSeriesSync(bytes calldata _msg)
+        external
+        pure
+        returns (IntexSeriesPayload[] memory series, uint64[] memory calledAt)
+    {
+        if (_msg.length < HEADER_LEN) {
+            revert InvalidPayloadLength(MSG_INTEX_SERIES_SYNC, _msg.length, HEADER_LEN);
+        }
+        _assertBodyVersion(_msg);
+        (series, calledAt) = abi.decode(_msg[2:], (IntexSeriesPayload[], uint64[]));
+        _assertSyncLimits(series.length, calledAt.length);
+    }
+
     /// @dev Isolated frame for the issuance ABI decode (via_ir stack relief).
     function _decodeIssuancePayload(bytes calldata _body)
         private
@@ -861,6 +904,7 @@ library BridgeMsgCodec {
         if (_msgType == MSG_BIDS_PAUSE) return MIN_LEN_BIDS_PAUSE;
         if (_msgType == MSG_INTEX_AUCTION_WINNERS) return MIN_LEN_INTEX_AUCTION_WINNERS;
         if (_msgType == MSG_INTEX_SERIES) return MIN_LEN_INTEX_SERIES;
+        if (_msgType == MSG_INTEX_SERIES_SYNC) return MIN_LEN_INTEX_SERIES_SYNC;
         return 0;
     }
 

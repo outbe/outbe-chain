@@ -225,6 +225,8 @@ contract IntexAuctionTargetRouter is
             TargetInbound.handleIntexAuctionWinners(_ts(), links, srcChainId, message);
         } else if (msgType == BridgeMsgCodec.MSG_INTEX_SERIES_CALL_NOTICE) {
             TargetInbound.handleIntexSeriesCallNotice(_ts(), links, srcChainId, message);
+        } else if (msgType == BridgeMsgCodec.MSG_INTEX_SERIES_SYNC) {
+            TargetInbound.handleIntexSeriesSync(_ts(), links, srcChainId, message);
         } else {
             revert BridgeMsgCodec.UnknownMsgType(msgType);
         }

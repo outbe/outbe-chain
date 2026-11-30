@@ -335,6 +335,33 @@ library TargetInbound {
         }
     }
 
+    /// @notice Apply INTEX_SERIES_SYNC: create each series this chain has not seen and call each
+    ///         one Outbe called. A series under other terms is ignored alone.
+    function handleIntexSeriesSync(
+        IntexAuctionTargetRouterStorage storage $,
+        TargetLinks memory links,
+        uint32 srcChainId,
+        bytes calldata message
+    ) external {
+        (BridgeMsgCodec.IntexSeriesPayload[] memory series, uint64[] memory calledAt) =
+            BridgeMsgCodec.decodeIntexSeriesSync(message);
+        for (uint256 s = 0; s < series.length; s++) {
+            if (series[s].totalUnits == 0) {
+                _ignoreMessage(BridgeMsgCodec.MSG_INTEX_SERIES_SYNC, series[s].emissionDay, InboundReason.INVALID);
+                continue;
+            }
+            bool known = links.intexNFT1155.seriesExists(series[s].seriesId);
+            if (known && !_sameSeries(links, series[s])) {
+                _ignoreMessage(BridgeMsgCodec.MSG_INTEX_SERIES_SYNC, series[s].emissionDay, InboundReason.CONFLICT);
+                continue;
+            }
+            _applyIssuance($, links, srcChainId, series[s], known);
+            if (calledAt[s] != 0) {
+                _applyIntexSeriesCallNotice($, links, srcChainId, series[s].seriesId, calledAt[s]);
+            }
+        }
+    }
+
     /// @dev Create the series if this chain has not seen it.
     function _applyIssuance(
         IntexAuctionTargetRouterStorage storage $,

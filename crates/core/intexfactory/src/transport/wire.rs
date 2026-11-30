@@ -16,6 +16,7 @@ pub const MSG_INTEX_AUCTION_WINNERS: u8 = 7;
 pub const MSG_INTEX_SERIES_CALL_NOTICE: u8 = 8;
 pub const MSG_BIDS_PAUSE: u8 = 9;
 pub const MSG_INTEX_AUCTION_CANCEL: u8 = 10;
+pub const MSG_INTEX_SERIES_SYNC: u8 = 11;
 
 pub const MAX_PAYLOAD_ARRAY_LEN: usize = 64;
 pub const MAX_SERIES_PER_ISSUANCE: usize = 16;
@@ -172,6 +173,22 @@ pub fn encode_intex_series(
     }
     let body = (emission_day, page_index, total_pages, series.to_vec()).abi_encode_params();
     Ok(with_body(MSG_INTEX_SERIES, body))
+}
+
+/// Live series of any days for a chain that joins the registry, each with its call stamp
+/// (0 while Issued).
+pub fn encode_intex_series_sync(
+    series: &[IntexSeriesPayload],
+    called_at: &[u64],
+) -> Result<Bytes, PrecompileError> {
+    if series.is_empty()
+        || series.len() > MAX_SERIES_PER_ISSUANCE
+        || series.len() != called_at.len()
+    {
+        return Err(invalid(MSG_INTEX_SERIES_SYNC));
+    }
+    let body = (series.to_vec(), called_at.to_vec()).abi_encode_params();
+    Ok(with_body(MSG_INTEX_SERIES_SYNC, body))
 }
 
 pub fn encode_intex_auction_winners(

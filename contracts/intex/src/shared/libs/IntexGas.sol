@@ -71,6 +71,11 @@ library IntexGas {
     uint256 internal constant ISSUANCE_BASE = 250_000;
     uint256 internal constant ISSUANCE_PER_SERIES = 230_000;
 
+    /// @dev A sync creates each series as a chunk does and applies its call stamp under
+    ///      `CALL_NOTICE_APPLY_CAP`.
+    uint256 internal constant INTEX_SERIES_SYNC_BASE = 250_000;
+    uint256 internal constant INTEX_SERIES_SYNC_PER_SERIES = 290_000;
+
     /// @dev A refund chunk costs three separable things. Each is measured against the canonical
     ///      Compact, with the proceeds leg wired to our own token bridge and ERC-7786 hub:
     ///      - any chunk: 159k.
