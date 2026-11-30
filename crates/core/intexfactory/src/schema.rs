@@ -89,6 +89,9 @@ pub struct IntexFactoryContract {
     /// Chain -> the `series_ids` entries below this index it still gets by sync.
     #[attribute(order = 40)]
     pub sync_cursor: outbe_primitives::storage::dsl::Map<u32, u32>,
+    /// Chain -> when a vote last set it Off.
+    #[attribute(order = 41)]
+    pub off_at: outbe_primitives::storage::dsl::Map<u32, u64>,
 }
 
 impl<'storage> IntexFactoryContract<'storage> {

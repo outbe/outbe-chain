@@ -1,4 +1,5 @@
-//! The live series a chain gets when it leaves Off, sent from the end of `series_ids` down.
+//! The series a chain gets when it leaves Off, sent from the end of `series_ids` down: the live
+//! ones, and the forfeited ones issued before the chain last went Off.
 
 use outbe_intex::schema::IntexState;
 use outbe_intex::SeriesRecord;
@@ -27,9 +28,9 @@ pub(crate) fn start(storage: &StorageHandle<'_>, chain_id: u32) -> Result<()> {
 }
 
 pub(crate) fn stop(storage: &StorageHandle<'_>, chain_id: u32) -> Result<()> {
-    IntexFactoryContract::new(storage.clone())
-        .sync_cursor
-        .clear(&chain_id)
+    let factory = IntexFactoryContract::new(storage.clone());
+    factory.off_at.write(&chain_id, storage.now_secs()?)?;
+    factory.sync_cursor.clear(&chain_id)
 }
 
 /// Puts the next sync messages of each joining chain into the outbox, one write of the sweep
@@ -44,9 +45,10 @@ pub fn send_series_sync(ctx: &BlockRuntimeContext) -> Result<()> {
         if stored == 0 {
             continue;
         }
+        let off_at = factory.off_at.read(&chain_id)?;
         let mut cursor = stored.min(outbe_intex::api::total_series(storage)?);
         while cursor > 0 && budget.fits_writes(1) {
-            let batch = next_batch(storage, &mut cursor, now, &mut budget)?;
+            let batch = next_batch(storage, &mut cursor, now, off_at, &mut budget)?;
             if batch.series.is_empty() {
                 break;
             }
@@ -80,11 +82,12 @@ impl Batch {
     }
 }
 
-/// The live series below `cursor`, walking down, up to one message and the visits left.
+/// The series below `cursor` the chain gets, walking down, up to one message and the visits left.
 fn next_batch(
     storage: &StorageHandle<'_>,
     cursor: &mut u32,
     now: u64,
+    off_at: u64,
     budget: &mut PassBudget,
 ) -> Result<Batch> {
     let mut batch = Batch::default();
@@ -94,8 +97,8 @@ fn next_batch(
         let record = outbe_intex::api::get_series(storage, id)?;
         let stamp = outbe_intex::api::call_stamp(storage, &record)?;
         let called_at = match stamp.state(now) {
-            IntexState::Forfeited => continue,
-            IntexState::Called => stamp.called_at,
+            IntexState::Forfeited if record.issued_at >= off_at => continue,
+            IntexState::Forfeited | IntexState::Called => stamp.called_at,
             IntexState::Issued => 0,
         };
         batch.series.push(payload(&record)?);

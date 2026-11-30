@@ -29,7 +29,7 @@ library BridgeMsgCodec {
     uint8 internal constant MSG_BIDS_PAUSE = 9;
     /// @dev Outbe -> target chain: the day is canceled before its result.
     uint8 internal constant MSG_INTEX_AUCTION_CANCEL = 10;
-    /// @dev Outbe -> target chain: live series of any days, with their call stamps, for a chain
+    /// @dev Outbe -> target chain: series of any days, with their call stamps, for a chain
     ///      that joins the registry.
     uint8 internal constant MSG_INTEX_SERIES_SYNC = 11;
 
@@ -508,7 +508,7 @@ library BridgeMsgCodec {
         }
     }
 
-    /// @notice Encodes INTEX_SERIES_SYNC: live series of any days, each with the time it was
+    /// @notice Encodes INTEX_SERIES_SYNC: series of any days, each with the time it was
     ///         called, 0 while Issued.
     /// @dev Layout: [bodyVersion(1)][msgType(1)] ++ abi.encode(series, calledAt).
     function encodeIntexSeriesSync(IntexSeriesPayload[] memory _series, uint64[] memory _calledAt)

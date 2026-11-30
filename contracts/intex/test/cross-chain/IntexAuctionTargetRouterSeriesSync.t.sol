@@ -13,7 +13,7 @@ import {IIntexNFT1155} from "@contracts/shared/interfaces/IIntexNFT1155.sol";
 import {BridgeMsgCodec} from "@contracts/shared/libs/BridgeMsgCodec.sol";
 import {InboundReason} from "@contracts/shared/libs/InboundReason.sol";
 
-/// INTEX_SERIES_SYNC gives a joining chain the live series of any days: it creates each unknown one,
+/// INTEX_SERIES_SYNC gives a joining chain the series of any days: it creates each unknown one,
 /// calls each one Outbe called, and ignores a series under other terms alone.
 contract IntexAuctionTargetRouterSeriesSyncTest is CrossChainTest {
     uint32 internal constant DAY = 20_250_101;
@@ -109,6 +109,14 @@ contract IntexAuctionTargetRouterSeriesSyncTest is CrossChainTest {
         _sync(_payload(DAY, 10), uint64(block.timestamp));
         assertEq(uint8(_state(DAY)), uint8(IIntexNFT1155.IntexState.Called));
         assertFalse(router.intexSeriesPageApplied(OTHER_DAY, 0), "a sync takes no page of the day");
+    }
+
+    function test_ASyncForfeitsAKnownIssuedSeriesOutbeForfeitedWhileTheChainWasOff() public {
+        BridgeMsgCodec.IntexSeriesPayload memory held = _payload(DAY, 10);
+        _sync(held, 0);
+        vm.warp(held.issuedAt + 8 days);
+        _sync(held, held.issuedAt + 1 hours);
+        assertEq(uint8(_state(DAY)), uint8(IIntexNFT1155.IntexState.Forfeited));
     }
 
     function test_ASyncOfAKnownCalledSeriesChangesNothing() public {

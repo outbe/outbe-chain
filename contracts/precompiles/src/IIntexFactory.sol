@@ -193,7 +193,7 @@ interface IIntexFactory {
     );
     event IntexSeriesCallNoticeSent(bytes32 indexed sendId, bytes14 indexed seriesId, uint32 indexed dstChainId);
 
-    /// @notice A sync message with `seriesCount` live series left for `dstChainId`.
+    /// @notice A sync message carrying `seriesCount` series was sent to `dstChainId`.
     event IntexSeriesSyncSent(bytes32 indexed sendId, uint32 indexed dstChainId, uint32 seriesCount);
 
     /// @notice A try to send the message failed; `failures` counts the failed tries in a row.

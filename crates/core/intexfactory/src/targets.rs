@@ -64,7 +64,7 @@ pub fn target_mode(storage: &StorageHandle<'_>, chain_id: u32) -> Result<Option<
 }
 
 /// Sets the mode of `chain_id` in place or appends a new chain; an Off chain stays, so its
-/// outboxes stay reachable. A chain that leaves Off gets the live series by sync.
+/// outboxes stay reachable. A chain that leaves Off gets the held series by sync.
 pub fn set_target_chain(
     storage: &StorageHandle<'_>,
     chain_id: u32,
@@ -90,7 +90,7 @@ pub fn set_target_chain(
         }
         None => return Err(IntexFactoryError::TooManyTargetChains.into()),
     };
-    if mode == TargetMode::Off {
+    if mode == TargetMode::Off && previous != TargetMode::Off {
         crate::sync::stop(storage, chain_id)?;
     } else if previous == TargetMode::Off {
         crate::sync::start(storage, chain_id)?;

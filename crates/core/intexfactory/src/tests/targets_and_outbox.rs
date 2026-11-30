@@ -364,7 +364,7 @@ fn a_chain_that_leaves_off_gets_each_live_series_once_with_its_call() {
 }
 
 #[test]
-fn a_sync_skips_the_forfeited_series_and_clamps_to_the_series_left() {
+fn a_new_chain_gets_no_forfeited_series_and_the_sync_clamps_to_the_series_left() {
     with_factory(|s| {
         let live = open_series(&s, 7, EXPECTED_TRIGGER);
         let gone = open_series(&s, 8, EXPECTED_TRIGGER + 1);
@@ -379,6 +379,46 @@ fn a_sync_skips_the_forfeited_series_and_clamps_to_the_series_left() {
         crate::sync::send_series_sync(&block(&s)).unwrap();
 
         assert_eq!(synced(&s, 97), vec![(vec![live], vec![0])]);
+    });
+}
+
+#[test]
+fn a_chain_back_from_off_gets_the_forfeited_series_issued_before_it_went_off() {
+    let off_at = ISSUED_AT + DAY;
+    let mut storage = factory_provider();
+    let held = StorageHandle::enter(&mut storage, |s| {
+        select_prod_profile(&s);
+        register(&s, &[(97, TargetMode::Series)]);
+        open_series(&s, 7, EXPECTED_TRIGGER)
+    });
+    storage.set_timestamp(U256::from(off_at));
+    let born_in_off = StorageHandle::enter(&mut storage, |s| {
+        targets::set_target_chain(&s, 97, TargetMode::Off).unwrap();
+        let born_in_off = open_series(&s, 8, EXPECTED_TRIGGER + 1);
+        outbe_intex::api::call_group_of(&s, held, off_at).unwrap();
+        outbe_intex::api::call_group_of(&s, born_in_off, off_at).unwrap();
+        born_in_off
+    });
+    storage.set_timestamp(U256::from(ISSUED_AT + 30 * DAY));
+    StorageHandle::enter(&mut storage, |s| {
+        let live = open_series(&s, 9, EXPECTED_TRIGGER);
+        assert_eq!(series_state(&s, held), IntexState::Forfeited);
+        assert_eq!(series_state(&s, born_in_off), IntexState::Forfeited);
+        targets::set_target_chain(&s, 97, TargetMode::Series).unwrap();
+        targets::set_target_chain(&s, 98, TargetMode::Series).unwrap();
+
+        crate::sync::send_series_sync(&block(&s)).unwrap();
+
+        assert_eq!(
+            synced(&s, 97),
+            vec![(vec![live, held], vec![0, off_at])],
+            "the returning chain gets what it held, dead or alive"
+        );
+        assert_eq!(
+            synced(&s, 98),
+            vec![(vec![live], vec![0])],
+            "a new chain gets no dead series"
+        );
     });
 }
 
