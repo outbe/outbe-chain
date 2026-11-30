@@ -74,7 +74,7 @@ impl Batch {
             storage,
             &[chain_id],
             Label::new(MSG_INTEX_SERIES_SYNC, 0, [self.series.len() as u32, 0, 0]),
-            crate::transport::gas::intex_series_sync(self.series.len()),
+            crate::transport::gas::intex_series(self.series.len()),
             &encode_intex_series_sync(&self.series, &self.called_at)?,
         )
     }

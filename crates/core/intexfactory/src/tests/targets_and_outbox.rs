@@ -270,7 +270,7 @@ fn synced(s: &StorageHandle<'_>, chain: u32) -> Vec<(Vec<SeriesId>, Vec<u64>)> {
             assert_eq!(message.label.fields[0] as usize, series.len());
             assert_eq!(
                 message.message_gas,
-                crate::transport::gas::intex_series_sync(series.len())
+                crate::transport::gas::intex_series(series.len())
             );
             (
                 series.iter().map(|p| SeriesId::from(p.seriesId)).collect(),

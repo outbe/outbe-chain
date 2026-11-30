@@ -187,7 +187,8 @@ contract GasBudgetTest is CrossChainTest {
         assertLt(IntexGas.issuance(seriesCount), 10_000_000, "no message may outgrow a block");
     }
 
-    /// @dev The costliest sync: every slot a series that this chain creates and calls.
+    /// @dev The costliest sync: every slot a series that this chain creates and calls. It travels
+    ///      under the issuance quote.
     function test_TheQuoteCoversTheWidestSeriesSync() public {
         uint256 seriesCount = BridgeMsgCodec.MAX_SERIES_PER_ISSUANCE;
         BridgeMsgCodec.IntexSeriesPayload[] memory batch = new BridgeMsgCodec.IntexSeriesPayload[](seriesCount);
@@ -220,8 +221,7 @@ contract GasBudgetTest is CrossChainTest {
         assertEq(
             uint8(intex.getIntexSeries(batch[seriesCount - 1].seriesId).state), uint8(IIntexNFT1155.IntexState.Called)
         );
-        assertLt(spent, IntexGas.intexSeriesSync(seriesCount), "the widest sync must fit the quote");
-        assertLt(IntexGas.intexSeriesSync(seriesCount), 10_000_000, "no message may outgrow a block");
+        assertLt(spent, IntexGas.issuance(seriesCount), "the widest sync must fit the issuance quote");
     }
 
     function test_TheQuoteCoversABridgeMintAtItsWidest() public {

@@ -11,8 +11,6 @@ pub const INTEX_SERIES_CALL_NOTICE_BASE: u64 = 130_000;
 pub const INTEX_SERIES_CALL_NOTICE_PER_SERIES: u64 = 45_000;
 pub const ISSUANCE_BASE: u64 = 250_000;
 pub const ISSUANCE_PER_SERIES: u64 = 230_000;
-pub const INTEX_SERIES_SYNC_BASE: u64 = 250_000;
-pub const INTEX_SERIES_SYNC_PER_SERIES: u64 = 240_000;
 pub const RETURN_BASE: u64 = 207_000;
 pub const RETURN_SETTLE_BASE: u64 = 110_000;
 pub const RETURN_PER_ITEM: u64 = 9_250;
@@ -35,10 +33,6 @@ pub fn intex_auction_clearing_start(asked: u64) -> u64 {
 
 pub fn intex_series(series_count: usize) -> u64 {
     ISSUANCE_BASE + series_count as u64 * ISSUANCE_PER_SERIES
-}
-
-pub fn intex_series_sync(series_count: usize) -> u64 {
-    INTEX_SERIES_SYNC_BASE + series_count as u64 * INTEX_SERIES_SYNC_PER_SERIES
 }
 
 pub fn intex_series_call_notice(series_count: usize) -> u64 {
