@@ -18,5 +18,4 @@ interface IMetadosis {
 
     event MetadosisFailed(uint32 indexed emissionDay, uint8 reason);
 
-    event MetadosisLimitExceeded(uint32 indexed emissionDay, uint256 excessMinor);
 }

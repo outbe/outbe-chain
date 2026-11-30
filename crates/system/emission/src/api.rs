@@ -50,18 +50,6 @@ pub fn get_emission_day(storage: StorageHandle<'_>, day: u32) -> Result<Option<E
     EmissionContract::new(storage).emission_days.get(day)
 }
 
-/// The Nod loads that the Metadosis limits of past days did not cover.
-pub fn excess_nod_loads(storage: StorageHandle<'_>) -> Result<U256> {
-    EmissionContract::new(storage).excess_nod_loads_minor.read()
-}
-
-/// Records the Nod loads that the Metadosis limits so far did not cover.
-pub fn record_excess_nod_loads(storage: StorageHandle<'_>, amount: U256) -> Result<()> {
-    EmissionContract::new(storage)
-        .excess_nod_loads_minor
-        .write(amount)
-}
-
 /// Creates or replaces an `EmissionDay` record with no checks. Test builds only.
 #[cfg(any(test, feature = "test-utils"))]
 pub fn put_emission_day(storage: StorageHandle<'_>, record: &EmissionDay) -> Result<()> {

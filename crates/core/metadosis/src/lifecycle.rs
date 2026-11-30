@@ -10,7 +10,7 @@ use outbe_promislimit::PromisLimitContract;
 use outbe_system_common::time::WorldwideDay;
 
 use crate::{
-    errors::MetadosisStorageCorruptionError, limits::LoadsCoverage, precompile::IMetadosis,
+    errors::MetadosisStorageCorruptionError, loads::DayLoads, precompile::IMetadosis,
     schema::MetadosisContract,
 };
 
@@ -75,18 +75,13 @@ fn cancel_desis_of(metadosis: &MetadosisContract<'_>, day: u32) -> Result<()> {
     }
 }
 
-/// The loads of the day and how its limit covers them and `excess`, or `None` when the day sums
-/// cannot be read.
-fn cover_loads(
+/// The loads of the day, or `None` when the day sums cannot be read.
+fn readable_loads(
     metadosis: &MetadosisContract<'_>,
     pending: &EmissionDay,
-    excess: U256,
-) -> Result<Option<(crate::loads::DayLoads, LoadsCoverage)>> {
+) -> Result<Option<DayLoads>> {
     match crate::loads::day_loads(&metadosis.storage, pending.wwd) {
-        Ok(loads) => Ok(Some((
-            loads,
-            LoadsCoverage::of(pending.metadosis_limit_minor(), loads.loads_minor, excess)?,
-        ))),
+        Ok(loads) => Ok(Some(loads)),
         // Only corrupt sealed data fails the read; the whole limit stays with the Nods.
         Err(err) if err.record_pass_failure() == PassFailure::Skip => Ok(None),
         Err(err) => Err(err),
@@ -100,11 +95,9 @@ pub(crate) fn fail_metadosis(
 ) -> Result<()> {
     cancel_desis_of(metadosis, day)?;
     if let Some(pending) = get_emission_day(metadosis.storage.clone(), day)? {
-        let excess = outbe_emission::api::excess_nod_loads(metadosis.storage.clone())?;
-        let covered = cover_loads(metadosis, &pending, excess)?;
         let limit = pending.metadosis_limit_minor();
-        let amounts = match &covered {
-            Some((loads, coverage)) => loads.amounts(limit, coverage.covered_minor, U256::ZERO),
+        let amounts = match readable_loads(metadosis, &pending)? {
+            Some(loads) => loads.amounts(limit, loads.loads_minor, U256::ZERO),
             None => outbe_emission::api::MetadosisAmounts {
                 nods: U256::MAX,
                 ..Default::default()
@@ -115,9 +108,6 @@ pub(crate) fn fail_metadosis(
         if !rest.is_zero() {
             PromisLimitContract::new(metadosis.storage.clone())
                 .add(outbe_promislimit::LimitSource::MetadosisLimit, rest)?;
-        }
-        if let Some((_, coverage)) = covered {
-            crate::loads::carry_excess(metadosis, day, excess, &coverage)?;
         }
     }
     metadosis.emit(IMetadosis::MetadosisFailed {
