@@ -31,9 +31,9 @@ pragma solidity ^0.8.0;
 /// it. The sender of a locked note knows its nullifier, so they see who
 /// resolves it and, with a claim-spend proof, where the funds go. To hide both
 /// addresses, the sender deposits for themselves and pays with `transfer`, and
-/// the recipient calls `resolveTransfer` before they spend. A one-time account
-/// that delegates to ZeroFee sends `transfer`, `resolveTransfer`,
-/// `mergePayNotes` and `withdraw` without a balance.
+/// the recipient calls `resolveTransfer` before they spend. Any address may
+/// send `transfer`, `resolveTransfer`, `mergePayNotes` and `withdraw` for the
+/// holder: the proof fixes the outcome, so a relayer cannot change it.
 interface IPayNote {
     /// @notice The pool holds no vault for this asset.
     error AssetVaultMissing(address asset);
