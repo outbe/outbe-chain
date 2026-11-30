@@ -56,6 +56,10 @@ fn pack_verify_extract_round_trip_is_deterministic_and_excludes_disk_raw() {
     let (manifest_b, sha_b) = pack_flavor_archive(&src, &meta, &archive_b).unwrap();
     assert_eq!(manifest_a, manifest_b);
     assert_eq!(sha_a, sha_b, "archive packing must be byte-identical");
+    assert_eq!(
+        fs::metadata(&archive_a).unwrap().permissions().mode() & 0o777,
+        0o644
+    );
     assert!(!manifest_a.files.iter().any(|f| f.path == "disk.raw"));
 
     let extracted = tmp.path().join("extracted");
