@@ -3,7 +3,7 @@ pragma solidity 0.8.30;
 
 import {IIntexAuction} from "../interfaces/IIntexAuction.sol";
 import {IIntexNFT1155} from "../../shared/interfaces/IIntexNFT1155.sol";
-import {ITargetRouter} from "../interfaces/ITargetRouter.sol";
+import {IIntexAuctionTargetRouter} from "../interfaces/IIntexAuctionTargetRouter.sol";
 import {BridgeMsgCodec} from "../../shared/libs/BridgeMsgCodec.sol";
 import {IntexGas} from "../../shared/libs/IntexGas.sol";
 import {LowLevelCall} from "@openzeppelin/contracts/utils/LowLevelCall.sol";
@@ -13,13 +13,14 @@ import {
     IntexIssuanceState,
     FailedIntexAuctionProceedsSend,
     IntexAuctionReturnState,
-    TargetRouterStorage
-} from "../TargetRouterStorage.sol";
+    IntexAuctionTargetRouterStorage,
+    TargetLinks
+} from "../IntexAuctionTargetRouterStorage.sol";
 
 /// @dev Self-call shims the router exposes for per-item isolation. The library calls them on
 ///      `address(this)` from the delegated library context, so `msg.sender == address(this)` holds
 ///      inside the shim.
-interface ITargetRouterShims {
+interface IIntexAuctionTargetRouterShims {
     function sendIntexAuctionBidsToOutbe(uint32 emissionDay) external;
     function sendIntexAuctionBidsPause(uint32 emissionDay) external;
     function applyIntexSeriesCallNotice(bytes14 seriesId, uint64 calledAt) external;
@@ -28,7 +29,7 @@ interface ITargetRouterShims {
 
 /// @title TargetInbound
 /// @author Outbe
-/// @notice Inbound message handlers of {TargetRouter}, linked as an external library so their bodies stay off
+/// @notice Inbound message handlers of {IntexAuctionTargetRouter}, linked as an external library so their bodies stay off
 ///         the router's EIP-170 runtime size. Every function runs via DELEGATECALL in the router's context.
 library TargetInbound {
     /// @notice Whether a finished round owes the origin a remainder report. A round that sent nothing has
@@ -50,22 +51,19 @@ library TargetInbound {
     ///      - a day a cancel reached first (conflict)
     ///      - a schedule the day can no longer honour
     ///      - an unknown day state
-    ///      Anything else propagates so the bridge redelivers.
-    function handleIntexAuctionStart(
-        TargetRouterStorage storage $,
-        uint32 srcChainId,
-        bytes32 receiveId,
-        bytes calldata message
-    ) external {
+    ///      Anything else propagates so the relayer redelivers.
+    function handleIntexAuctionStart(TargetLinks memory links, uint32 srcChainId, bytes calldata message) external {
         (uint32 emissionDay, IIntexAuction.AuctionSchedule memory schedule, IIntexAuction.AuctionParams memory params) =
             BridgeMsgCodec.decodeAuctionParams(message);
 
-        try $.intexAuction.startAuction(emissionDay, schedule, params) {}
+        try links.intexAuction.startAuction(emissionDay, schedule, params) {}
         catch (bytes memory reason) {
             bytes4 selector = _selectorOf(reason);
             uint8 why;
             if (selector == IIntexAuction.AuctionAlreadyExists.selector) {
-                why = _sameAuction($, emissionDay, schedule, params) ? InboundReason.DUPLICATE : InboundReason.CONFLICT;
+                why = _sameAuction(links, emissionDay, schedule, params)
+                    ? InboundReason.DUPLICATE
+                    : InboundReason.CONFLICT;
             } else if (selector == IIntexAuction.AuctionCanceled.selector) {
                 why = InboundReason.CONFLICT;
             } else if (selector == IIntexAuction.InvalidSchedule.selector) {
@@ -73,7 +71,7 @@ library TargetInbound {
             } else {
                 LowLevelCall.bubbleRevert(reason);
             }
-            _ignoreMessage(receiveId, srcChainId, why);
+            _ignoreMessage(BridgeMsgCodec.MSG_INTEX_AUCTION_START, emissionDay, why);
         }
     }
 
@@ -85,16 +83,16 @@ library TargetInbound {
     ///      - a failed day, which found no result in time
     ///      - a day this chain never opened
     ///      A day whose commit stage is still running propagates. Time alone makes the transition
-    ///      valid, so the bridge redelivers. Only the outbound intexAuctionBidsSendState is caught (parked on failure).
+    ///      valid, so the relayer redelivers. Only the outbound intexAuctionBidsSendState is caught (parked on failure).
     function handleIntexAuctionClearingStart(
-        TargetRouterStorage storage $,
+        IntexAuctionTargetRouterStorage storage $,
+        TargetLinks memory links,
         uint32 srcChainId,
-        bytes32 receiveId,
         bytes calldata message
     ) external {
         uint32 emissionDay = BridgeMsgCodec.decodeIntexAuctionClearingStart(message);
 
-        try $.intexAuction.startAuctionClearing(emissionDay) {}
+        try links.intexAuction.startAuctionClearing(emissionDay) {}
         catch (bytes memory reason) {
             bytes4 selector = _selectorOf(reason);
             uint8 why;
@@ -108,7 +106,7 @@ library TargetInbound {
             } else {
                 LowLevelCall.bubbleRevert(reason);
             }
-            _ignoreMessage(receiveId, srcChainId, why);
+            _ignoreMessage(BridgeMsgCodec.MSG_INTEX_AUCTION_CLEARING_START, emissionDay, why);
             return;
         }
 
@@ -117,20 +115,23 @@ library TargetInbound {
         IntexAuctionBidsSendState storage state = $.intexAuctionBidsSendState[emissionDay];
         if (state.done) return;
         if (gasleft() <= IntexGas.SEND_PAUSE_GAS) {
-            emit ITargetRouter.IntexAuctionBidsSendFailed(emissionDay, state.nextPage, state.totalPages, "");
+            emit IIntexAuctionTargetRouter.IntexAuctionBidsSendFailed(emissionDay, state.nextPage, state.totalPages, "");
             return;
         }
         uint16 pageBefore = state.nextPage;
-        try ITargetRouterShims(address(this)).sendIntexAuctionBidsToOutbe{gas: gasleft() - IntexGas.SEND_PAUSE_GAS}(
+        try IIntexAuctionTargetRouterShims(address(this))
+        .sendIntexAuctionBidsToOutbe{gas: gasleft() - IntexGas.SEND_PAUSE_GAS}(
             emissionDay
         ) {}
         catch (bytes memory errorData) {
-            emit ITargetRouter.IntexAuctionBidsSendFailed(emissionDay, state.nextPage, state.totalPages, errorData);
+            emit IIntexAuctionTargetRouter.IntexAuctionBidsSendFailed(
+                emissionDay, state.nextPage, state.totalPages, errorData
+            );
         }
         if (advanced(state, pageBefore)) {
-            try ITargetRouterShims(address(this)).sendIntexAuctionBidsPause(emissionDay) {}
+            try IIntexAuctionTargetRouterShims(address(this)).sendIntexAuctionBidsPause(emissionDay) {}
             catch (bytes memory errorData) {
-                emit ITargetRouter.IntexAuctionBidsPauseSendFailed(
+                emit IIntexAuctionTargetRouter.IntexAuctionBidsPauseSendFailed(
                     emissionDay, state.nextPage, state.totalPages, errorData
                 );
             }
@@ -142,18 +143,18 @@ library TargetInbound {
     ///      - a result the day already holds (same -> duplicate, other -> conflict)
     ///      - a canceled, failed or unknown day
     ///      - a result that fails the auction's permanent sanity bounds
-    ///      A day whose reveal stage has not closed yet (clock skew) propagates so the bridge
+    ///      A day whose reveal stage has not closed yet (clock skew) propagates so the relayer
     ///      redelivers.
     function handleIntexAuctionResult(
-        TargetRouterStorage storage $,
+        IntexAuctionTargetRouterStorage storage $,
+        TargetLinks memory links,
         uint32 srcChainId,
-        bytes32 receiveId,
         bytes calldata message
     ) external {
         (uint32 emissionDay, BridgeMsgCodec.IntexAuctionChainResult memory r) =
             BridgeMsgCodec.decodeIntexAuctionResult(message);
 
-        try $.intexAuction
+        try links.intexAuction
             .completeAuction(emissionDay, r.wonQuantity, r.wonBidsCount, r.quantity, r.clearingRate, r.totalDemand) {
             $.intexAuctionResultHash[emissionDay] = keccak256(abi.encode(r));
         } catch (bytes memory reason) {
@@ -176,13 +177,13 @@ library TargetInbound {
                 selector == IIntexAuction.WonIntexAuctionBidsExceedRevealed.selector
                     || selector == IIntexAuction.ClearingRateBelowMin.selector
                     || selector == IIntexAuction.ZeroValue.selector
-                    || selector == IIntexAuction.IssuedPromisOverflow.selector
+                    || selector == IIntexAuction.TotalPromisLoadOverflow.selector
             ) {
                 why = InboundReason.INVALID;
             } else {
                 LowLevelCall.bubbleRevert(reason);
             }
-            _ignoreMessage(receiveId, srcChainId, why);
+            _ignoreMessage(BridgeMsgCodec.MSG_INTEX_AUCTION_RESULT, emissionDay, why);
         }
     }
 
@@ -192,15 +193,10 @@ library TargetInbound {
     ///      - a day that is already canceled (duplicate)
     ///      - a day with a result, or one that failed (obsolete)
     ///      A day this chain has not started is recorded as canceled.
-    function handleIntexAuctionCancel(
-        TargetRouterStorage storage $,
-        uint32 srcChainId,
-        bytes32 receiveId,
-        bytes calldata message
-    ) external {
+    function handleIntexAuctionCancel(TargetLinks memory links, uint32 srcChainId, bytes calldata message) external {
         (uint32 emissionDay, uint8 reason) = BridgeMsgCodec.decodeIntexAuctionCancel(message);
 
-        try $.intexAuction.cancelAuction(emissionDay, reason) {}
+        try links.intexAuction.cancelAuction(emissionDay, reason) {}
         catch (bytes memory err) {
             bytes4 selector = _selectorOf(err);
             uint8 why;
@@ -211,30 +207,30 @@ library TargetInbound {
             } else {
                 LowLevelCall.bubbleRevert(err);
             }
-            _ignoreMessage(receiveId, srcChainId, why);
+            _ignoreMessage(BridgeMsgCodec.MSG_INTEX_AUCTION_CANCEL, emissionDay, why);
             return;
         }
 
-        (, bool finalized,) = $.escrow.auctionStatus(emissionDay);
-        if (!finalized) $.escrow.chargeIntexAuctionAsset(emissionDay, new address[](0), 0, 0, 0, 0, true);
+        (, bool finalized,) = links.escrowAdapter.auctionStatus(emissionDay);
+        if (!finalized) links.escrowAdapter.chargeIntexAuctionAsset(emissionDay, new address[](0), 0, 0, 0, 0, true);
     }
 
     /// @dev Whether the auction this chain holds for `emissionDay` was opened under the START's terms. The reveal
     ///      end is left out: CLEARING snaps it forward, and a START repeated after that is still the same START.
     function _sameAuction(
-        TargetRouterStorage storage $,
+        TargetLinks memory links,
         uint32 emissionDay,
         IIntexAuction.AuctionSchedule memory schedule,
         IIntexAuction.AuctionParams memory params
     ) private view returns (bool) {
-        IIntexAuction.AuctionData memory a = $.intexAuction.getAuctionInfo(emissionDay);
+        IIntexAuction.AuctionData memory a = links.intexAuction.getAuctionInfo(emissionDay);
         return a.schedule.commitEnd == schedule.commitEnd && a.schedule.issuanceEnd == schedule.issuanceEnd
             && keccak256(abi.encode(a.params)) == keccak256(abi.encode(params));
     }
 
     /// @dev Whether the result this chain holds for `emissionDay` is the one the RESULT carries.
     function _sameResult(
-        TargetRouterStorage storage $,
+        IntexAuctionTargetRouterStorage storage $,
         uint32 emissionDay,
         BridgeMsgCodec.IntexAuctionChainResult memory result
     ) private view returns (bool) {
@@ -242,9 +238,9 @@ library TargetInbound {
     }
 
     /// @dev Whether this chain reads the day as failed. A day it never opened is not.
-    function _failed(TargetRouterStorage storage $, uint32 emissionDay) private view returns (bool) {
-        if (address($.intexAuction).code.length == 0) return false;
-        try $.intexAuction.auctionStage(emissionDay) returns (IIntexAuction.AuctionStage stage) {
+    function _failed(TargetLinks memory links, uint32 emissionDay) private view returns (bool) {
+        if (address(links.intexAuction).code.length == 0) return false;
+        try links.intexAuction.auctionStage(emissionDay) returns (IIntexAuction.AuctionStage stage) {
             return stage == IIntexAuction.AuctionStage.Failed;
         } catch {
             return false;
@@ -276,15 +272,15 @@ library TargetInbound {
     }
 
     /// @notice Decode one ISSUANCE_INSTRUCTIONS chunk and create the series it names.
-    /// @dev The handler acknowledges these cases without effect (`MessageIgnored`):
+    /// @dev The handler acknowledges these cases without effect (`IntexAuctionMessageIgnored`):
     ///      - a repeated chunk
     ///      - a chunk whose header disagrees with the day's run
     ///      - a series whose stored params differ from the chunk's
     ///      The last applied page emits `IntexSeriesAllReceived`.
     function handleIntexSeries(
-        TargetRouterStorage storage $,
+        IntexAuctionTargetRouterStorage storage $,
+        TargetLinks memory links,
         uint32 srcChainId,
-        bytes32 receiveId,
         bytes calldata message
     ) external {
         (uint32 emissionDay, uint16 pageIndex, uint16 totalPages, BridgeMsgCodec.IntexSeriesPayload[] memory series) =
@@ -293,13 +289,13 @@ library TargetInbound {
         // forge-lint: disable-next-line(incorrect-shift) -- the bit of chunk `pageIndex`
         uint256 bit = 1 << pageIndex;
         if ($.intexSeriesPagesApplied[emissionDay] & bit != 0) {
-            _ignoreMessage(receiveId, srcChainId, InboundReason.DUPLICATE);
+            _ignoreMessage(BridgeMsgCodec.MSG_INTEX_SERIES, emissionDay, InboundReason.DUPLICATE);
             return;
         }
         IntexIssuanceState memory progress = $.intexIssuanceState[emissionDay];
         uint16 knownTotal = progress.totalPages;
         if (knownTotal != 0 && knownTotal != totalPages) {
-            _ignoreMessage(receiveId, srcChainId, InboundReason.CONFLICT);
+            _ignoreMessage(BridgeMsgCodec.MSG_INTEX_SERIES, emissionDay, InboundReason.CONFLICT);
             return;
         }
         // Nothing of a chunk is applied when it names one of these:
@@ -309,19 +305,19 @@ library TargetInbound {
         // `known[s]` also records an in-chunk predecessor, so the second payload does not re-create the series.
         bool[] memory known = new bool[](series.length);
         for (uint256 s = 0; s < series.length; s++) {
-            if (series[s].issuedUnits == 0) {
-                _ignoreMessage(receiveId, srcChainId, InboundReason.INVALID);
+            if (series[s].totalUnits == 0) {
+                _ignoreMessage(BridgeMsgCodec.MSG_INTEX_SERIES, emissionDay, InboundReason.INVALID);
                 return;
             }
-            known[s] = $.intexContract.seriesExists(series[s].seriesId);
-            bool conflict = known[s] && !_sameSeries($, series[s]);
+            known[s] = links.intexNFT1155.seriesExists(series[s].seriesId);
+            bool conflict = known[s] && !_sameSeries(links, series[s]);
             for (uint256 j = 0; !conflict && j < s; j++) {
                 if (series[j].seriesId != series[s].seriesId) continue;
                 conflict = !_samePayloadParams(series[j], series[s]);
                 known[s] = true;
             }
             if (conflict) {
-                _ignoreMessage(receiveId, srcChainId, InboundReason.CONFLICT);
+                _ignoreMessage(BridgeMsgCodec.MSG_INTEX_SERIES, emissionDay, InboundReason.CONFLICT);
                 return;
             }
         }
@@ -331,30 +327,33 @@ library TargetInbound {
         $.intexSeriesPagesApplied[emissionDay] |= bit;
 
         for (uint256 s = 0; s < series.length; s++) {
-            _applyIssuance($, srcChainId, series[s], known[s]);
+            _applyIssuance($, links, srcChainId, series[s], known[s]);
         }
 
-        if (seen == totalPages) emit ITargetRouter.IntexSeriesAllReceived(emissionDay, srcChainId, totalPages);
+        if (seen == totalPages) {
+            emit IIntexAuctionTargetRouter.IntexSeriesAllReceived(emissionDay, srcChainId, totalPages);
+        }
     }
 
     /// @dev Create the series if this chain has not seen it.
     function _applyIssuance(
-        TargetRouterStorage storage $,
+        IntexAuctionTargetRouterStorage storage $,
+        TargetLinks memory links,
         uint32 srcChainId,
         BridgeMsgCodec.IntexSeriesPayload memory payload,
         bool seriesKnown
     ) private {
         // Create-if-absent: any of a day's chunks may be the first to name a series.
         if (!seriesKnown) {
-            $.intexContract
-                .createSeries(
-                    IIntexNFT1155.CreateSeriesParams({
+            links.intexNFT1155
+                .openSeries(
+                    IIntexNFT1155.OpenSeriesParams({
                         seriesId: payload.seriesId,
                         emissionDay: payload.emissionDay,
                         issuedAt: payload.issuedAt,
                         issuanceCurrency: payload.issuanceCurrency,
                         referenceCurrency: payload.referenceCurrency,
-                        issuedUnits: payload.issuedUnits,
+                        totalUnits: payload.totalUnits,
                         promisLoadMinor: payload.promisLoadMinor,
                         entryPriceMinor: payload.entryPriceMinor,
                         callPriceMinor: payload.callPriceMinor,
@@ -377,7 +376,7 @@ library TargetInbound {
         returns (bool)
     {
         return a.emissionDay == b.emissionDay && a.issuanceCurrency == b.issuanceCurrency
-            && a.referenceCurrency == b.referenceCurrency && a.issuedUnits == b.issuedUnits
+            && a.referenceCurrency == b.referenceCurrency && a.totalUnits == b.totalUnits
             && a.promisLoadMinor == b.promisLoadMinor && a.entryPriceMinor == b.entryPriceMinor
             && a.callPriceMinor == b.callPriceMinor && a.callWindow == b.callWindow
             && a.callThreshold == b.callThreshold && a.callNoticePeriod == b.callNoticePeriod
@@ -385,14 +384,14 @@ library TargetInbound {
     }
 
     /// @dev Whether the series this chain holds was created under exactly the chunk's terms.
-    function _sameSeries(TargetRouterStorage storage $, BridgeMsgCodec.IntexSeriesPayload memory payload)
+    function _sameSeries(TargetLinks memory links, BridgeMsgCodec.IntexSeriesPayload memory payload)
         private
         view
         returns (bool)
     {
-        IIntexNFT1155.SeriesData memory d = $.intexContract.readData(payload.seriesId);
+        IIntexNFT1155.SeriesData memory d = links.intexNFT1155.getIntexSeries(payload.seriesId);
         return d.emissionDay == payload.emissionDay && d.issuanceCurrency == payload.issuanceCurrency
-            && d.referenceCurrency == payload.referenceCurrency && d.issuedUnits == payload.issuedUnits
+            && d.referenceCurrency == payload.referenceCurrency && d.totalUnits == payload.totalUnits
             && d.promisLoadMinor == payload.promisLoadMinor && d.entryPriceMinor == payload.entryPriceMinor
             && d.callPriceMinor == payload.callPriceMinor && d.callTrigger.callWindow == payload.callWindow
             && d.callTrigger.callThreshold == payload.callThreshold
@@ -400,8 +399,8 @@ library TargetInbound {
             && d.callTrigger.transitMargin == payload.transitMargin;
     }
 
-    function _ignoreMessage(bytes32 receiveId, uint32 srcChainId, uint8 reason) private {
-        emit ITargetRouter.MessageIgnored(receiveId, srcChainId, reason);
+    function _ignoreMessage(uint8 msgType, uint32 emissionDay, uint8 reason) private {
+        emit IIntexAuctionTargetRouter.IntexAuctionMessageIgnored(msgType, emissionDay, reason);
     }
 
     /// @notice Decode REFUND_INSTRUCTIONS and forward finalization instructions to the EscrowAdapter.
@@ -409,9 +408,9 @@ library TargetInbound {
     ///      already applied, or one arriving after the escrow closed the day or the day failed.
     ///      Bidders it would have settled recover through the auction's `returnIntexAuctionAsset` path.
     function handleIntexAuctionWinners(
-        TargetRouterStorage storage $,
+        IntexAuctionTargetRouterStorage storage $,
+        TargetLinks memory links,
         uint32 srcChainId,
-        bytes32 receiveId,
         bytes calldata message
     ) external {
         (
@@ -428,18 +427,18 @@ library TargetInbound {
         // forge-lint: disable-next-line(incorrect-shift) -- the bit of chunk `pageIndex`
         uint256 bit = 1 << pageIndex;
         if ($.intexAuctionWinnersPagesApplied[emissionDay] & bit != 0) {
-            _ignoreMessage(receiveId, srcChainId, InboundReason.DUPLICATE);
+            _ignoreMessage(BridgeMsgCodec.MSG_INTEX_AUCTION_WINNERS, emissionDay, InboundReason.DUPLICATE);
             return;
         }
         IntexAuctionReturnState memory progress = $.intexAuctionReturnState[emissionDay];
         uint16 knownTotal = progress.totalPages;
         if (knownTotal != 0 && knownTotal != totalPages) {
-            _ignoreMessage(receiveId, srcChainId, InboundReason.CONFLICT);
+            _ignoreMessage(BridgeMsgCodec.MSG_INTEX_AUCTION_WINNERS, emissionDay, InboundReason.CONFLICT);
             return;
         }
-        (, bool finalized,) = $.escrow.auctionStatus(emissionDay);
-        if (finalized || _failed($, emissionDay)) {
-            _ignoreMessage(receiveId, srcChainId, InboundReason.OBSOLETE);
+        (, bool finalized,) = links.escrowAdapter.auctionStatus(emissionDay);
+        if (finalized || _failed(links, emissionDay)) {
+            _ignoreMessage(BridgeMsgCodec.MSG_INTEX_AUCTION_WINNERS, emissionDay, InboundReason.OBSOLETE);
             return;
         }
 
@@ -449,7 +448,7 @@ library TargetInbound {
         // `>=` rather than `==`: an overshoot would otherwise never close the day in the escrow.
         bool completesDay = seen >= totalPages;
 
-        uint128 totalPaid = $.escrow
+        uint128 totalPaid = links.escrowAdapter
             .chargeIntexAuctionAsset(emissionDay, winners, partialIndex, partialWon, clearingRate, basis, completesDay);
         $.intexAuctionReturnState[emissionDay] = IntexAuctionReturnState({totalPages: totalPages, pagesSeen: seen});
         // Each chunk sends its own payments, so a chunk that never lands holds back no other.
@@ -457,8 +456,8 @@ library TargetInbound {
             _sendOrKeepFailedIntexAuctionProceeds($, emissionDay, pageIndex, totalPaid);
         }
 
-        emit ITargetRouter.IntexAuctionWinnersReceived(
-            receiveId, emissionDay, srcChainId, pageIndex, totalPages, uint32(winners.length)
+        emit IIntexAuctionTargetRouter.IntexAuctionWinnersReceived(
+            emissionDay, srcChainId, pageIndex, totalPages, uint32(winners.length)
         );
     }
 
@@ -467,34 +466,37 @@ library TargetInbound {
     /// @dev The handler acknowledges a zero call time without effect. No series can take it, and a
     ///      slot reads zero as empty.
     function handleIntexSeriesCallNotice(
-        TargetRouterStorage storage $,
+        IntexAuctionTargetRouterStorage storage $,
+        TargetLinks memory links,
         uint32 srcChainId,
-        bytes32 receiveId,
         bytes calldata message
     ) external {
-        (, uint64 calledAt, bytes14[] memory seriesIds) = BridgeMsgCodec.decodeIntexSeriesCallNotice(message);
+        (uint32 emissionDay, uint64 calledAt, bytes14[] memory seriesIds) =
+            BridgeMsgCodec.decodeIntexSeriesCallNotice(message);
         if (calledAt == 0) {
-            _ignoreMessage(receiveId, srcChainId, InboundReason.INVALID);
+            _ignoreMessage(BridgeMsgCodec.MSG_INTEX_SERIES_CALL_NOTICE, emissionDay, InboundReason.INVALID);
             return;
         }
         for (uint256 i = 0; i < seriesIds.length; ++i) {
-            _applyIntexSeriesCallNotice($, srcChainId, seriesIds[i], calledAt);
+            _applyIntexSeriesCallNotice($, links, srcChainId, seriesIds[i], calledAt);
         }
     }
 
     /// @dev An unseen series keeps the mark in its slot. An already called one gets no event. Any
     ///      other failure slots it for `retryIntexSeriesCallNoticeApply`.
     function _applyIntexSeriesCallNotice(
-        TargetRouterStorage storage $,
+        IntexAuctionTargetRouterStorage storage $,
+        TargetLinks memory links,
         uint32 srcChainId,
         bytes14 seriesId,
         uint64 calledAt
     ) private {
-        if (!$.intexContract.seriesExists(seriesId)) {
+        if (!links.intexNFT1155.seriesExists(seriesId)) {
             _slotIntexSeriesCallNotice($, srcChainId, seriesId, calledAt, "");
             return;
         }
-        try ITargetRouterShims(address(this)).applyIntexSeriesCallNotice{gas: IntexGas.CALL_NOTICE_APPLY_CAP}(
+        try IIntexAuctionTargetRouterShims(address(this))
+        .applyIntexSeriesCallNotice{gas: IntexGas.CALL_NOTICE_APPLY_CAP}(
             seriesId, calledAt
         ) {}
         catch (bytes memory reason) {
@@ -507,25 +509,28 @@ library TargetInbound {
     }
 
     function _slotIntexSeriesCallNotice(
-        TargetRouterStorage storage $,
+        IntexAuctionTargetRouterStorage storage $,
         uint32 srcChainId,
         bytes14 seriesId,
         uint64 calledAt,
         bytes memory errorData
     ) private {
         $.failedIntexSeriesCallNoticeApplies[seriesId] = calledAt;
-        emit ITargetRouter.IntexSeriesCallNoticeApplyFailed(seriesId, srcChainId, errorData);
+        emit IIntexAuctionTargetRouter.IntexSeriesCallNoticeApplyFailed(seriesId, srcChainId, errorData);
     }
 
     /// @dev Apply the Called mark waiting for a series that has just been created. A failure re-announces
     ///      the slot.
-    function _applySlottedIntexSeriesCallNotice(TargetRouterStorage storage $, uint32 srcChainId, bytes14 seriesId)
-        private
-    {
+    function _applySlottedIntexSeriesCallNotice(
+        IntexAuctionTargetRouterStorage storage $,
+        uint32 srcChainId,
+        bytes14 seriesId
+    ) private {
         uint64 calledAt = $.failedIntexSeriesCallNoticeApplies[seriesId];
         if (calledAt == 0) return;
         delete $.failedIntexSeriesCallNoticeApplies[seriesId];
-        try ITargetRouterShims(address(this)).applyIntexSeriesCallNotice{gas: IntexGas.CALL_NOTICE_APPLY_CAP}(
+        try IIntexAuctionTargetRouterShims(address(this))
+        .applyIntexSeriesCallNotice{gas: IntexGas.CALL_NOTICE_APPLY_CAP}(
             seriesId, calledAt
         ) {}
         catch (bytes memory reason) {
@@ -537,18 +542,18 @@ library TargetInbound {
     ///      transport/float hiccup never rolls back the finalization (the WCOEN is already held here).
     ///      Retried via `retryIntexAuctionProceedsSend`.
     function _sendOrKeepFailedIntexAuctionProceeds(
-        TargetRouterStorage storage $,
+        IntexAuctionTargetRouterStorage storage $,
         uint32 emissionDay,
         uint16 pageIndex,
         uint128 amount
     ) private {
-        try ITargetRouterShims(address(this)).sendIntexAuctionProceedsExt(emissionDay, pageIndex, amount) {}
+        try IIntexAuctionTargetRouterShims(address(this)).sendIntexAuctionProceedsExt(emissionDay, pageIndex, amount) {}
         catch (bytes memory reason) {
             uint256 idx = $.nextFailedIntexAuctionProceedsSendIdx++;
             $.failedIntexAuctionProceedsSend[idx] = FailedIntexAuctionProceedsSend({
                 emissionDay: emissionDay, pageIndex: pageIndex, amount: amount, exists: true, done: false
             });
-            emit ITargetRouter.IntexAuctionProceedsSendFailed(idx, emissionDay, pageIndex, amount, reason);
+            emit IIntexAuctionTargetRouter.IntexAuctionProceedsSendFailed(idx, emissionDay, pageIndex, amount, reason);
         }
     }
 }

@@ -147,7 +147,7 @@ fn yaml_parser_scalars_lists_and_nesting() {
         parse("balance:\n  \"0xAb\": \"10\"\n")["balance"],
         json!({"0xAb": "10"})
     );
-    assert_eq!(parse("tributes: []\n"), json!({"tributes": []}));
+    assert_eq!(parse("offers: []\n"), json!({"offers": []}));
 
     assert!(!parse_error("a:\n\tb: 1\n").is_empty());
     assert!(parse_error("a: 1\na: 2\n").contains("duplicate"));
@@ -479,7 +479,7 @@ fn seed_stage_end_to_end_and_reproducibility() {
         .iter()
         .map(|s| s["pair_quote"].as_str().expect("pair_quote").to_owned())
         .collect();
-    let every: BTreeSet<String> = ["840", "978", "392", "826", "156", "344"]
+    let every: BTreeSet<String> = ["840", "978", "392", "826", "156"]
         .into_iter()
         .map(ToOwned::to_owned)
         .collect();

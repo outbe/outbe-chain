@@ -29,20 +29,39 @@ set -eu
 mkdir -p ./abi-export
 rm -f ./abi-export/*.json
 for target in \
-  src/origin/OriginRouter.sol:OriginRouter \
-  src/origin/interfaces/IOriginRouter.sol:IOriginRouter \
   src/shared/IntexNFT1155.sol:IntexNFT1155 \
   src/shared/interfaces/IIntexNFT1155.sol:IIntexNFT1155 \
-  src/shared/IntexNFT1155Bridge.sol:IntexNFT1155Bridge \
-  src/shared/interfaces/IIntexNFT1155Bridge.sol:IIntexNFT1155Bridge \
+  src/shared/IntexNFT1155Router.sol:IntexNFT1155Router \
+  src/shared/interfaces/IIntexNFT1155Router.sol:IIntexNFT1155Router \
   src/target/EscrowAdapter.sol:EscrowAdapter \
   src/target/interfaces/IEscrowAdapter.sol:IEscrowAdapter \
   src/target/IntexAuction.sol:IntexAuction \
   src/target/interfaces/IIntexAuction.sol:IIntexAuction \
-  src/target/TargetRouter.sol:TargetRouter \
-  src/target/interfaces/ITargetRouter.sol:ITargetRouter; do
+  src/target/IntexAuctionTargetRouter.sol:IntexAuctionTargetRouter \
+  src/target/interfaces/IIntexAuctionTargetRouter.sol:IIntexAuctionTargetRouter; do
   forge inspect "$target" abi --json > "./abi-export/${target##*:}.json"
 done
+'''
+
+[tasks.predict-addresses]
+description = "Print the CREATE3 address of every Intex proxy for the current salt"
+run = '''
+set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
+forge script script/PredictAddresses.s.sol:PredictAddresses --rpc-url "$NETWORK" -vvv
+'''
+
+[tasks.deploy-all]
+description = "Deploy the five Intex contracts on one chain (after Hyperlane knows it)"
+run = '''
+set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
+forge script script/DeployAll.s.sol:DeployAll --rpc-url "$NETWORK" --broadcast --slow --legacy -vvv --skip-simulation
+'''
+
+[tasks.hand-over]
+description = "Give every Intex contract to governance (run last, after deploy-all)"
+run = '''
+set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
+forge script script/6_HandOver.s.sol:HandOver --rpc-url "$NETWORK" --broadcast --slow --legacy -vvv --skip-simulation
 '''
 
 [tasks.clean]

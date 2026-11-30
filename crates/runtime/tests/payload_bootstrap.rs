@@ -271,6 +271,7 @@ fn build_active_payload_case(
         .build();
     chain_spec.chain = NO_ATTESTATION_DEV_CHAIN_ID.into();
     chain_spec.genesis.config.chain_id = NO_ATTESTATION_DEV_CHAIN_ID;
+    chain_spec.genesis.timestamp = ACTIVE_PAYLOAD_BLOCK_TIMESTAMP - 1;
     let policy = no_attestation_dev_policy_v1(chain_spec.chain().id(), chain_spec.genesis_hash())
         .expect("test NoAttestationDev policy is canonical");
     chain_spec.genesis.config.extra_fields.insert(
@@ -417,7 +418,7 @@ fn bootstrap_payload_builder_ignores_nonempty_pool_and_replays_exactly() {
         [2, 3, 4]
             .into_iter()
             .map(SystemTxStepId::consensus)
-            .chain((0..9).map(SystemTxStepId::begin_block))
+            .chain((0..11).map(SystemTxStepId::begin_block))
             .collect::<Vec<_>>()
     );
     assert!(layout.user.is_empty());
@@ -428,7 +429,7 @@ fn bootstrap_payload_builder_ignores_nonempty_pool_and_replays_exactly() {
         .expect("builder exposes the exact executed payload");
     let receipts = &executed.execution_output.result.receipts;
     assert_eq!(receipts.len(), body.len());
-    assert_eq!(receipts.len(), 12);
+    assert_eq!(receipts.len(), 14);
     assert_eq!(case.rejected.load(Ordering::Relaxed), 0);
 
     let replay = case
@@ -492,7 +493,7 @@ fn bootstrap_payload_survives_repeated_block_one_proposal_attempts() {
         [2, 3, 4]
             .into_iter()
             .map(SystemTxStepId::consensus)
-            .chain((0..9).map(SystemTxStepId::begin_block))
+            .chain((0..11).map(SystemTxStepId::begin_block))
             .collect::<Vec<_>>()
     );
 }

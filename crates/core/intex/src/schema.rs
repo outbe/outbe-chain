@@ -78,7 +78,7 @@ pub use outbe_core_common::series_id::{SeriesId, SERIES_ID_LEN};
 pub struct CreateSeriesParams {
     pub series_id: SeriesId,
     pub emission_day: EmissionDate,
-    pub issued_units: u32,
+    pub total_units: u32,
     /// PROMIS-units per Intex unit (1e6). Bounded by source `uint128`.
     pub promis_load_minor: u128,
     /// Entry price (per-unit, reference ISO stable-units, 1e6). Primary
@@ -122,7 +122,7 @@ pub struct SeriesRecord {
     pub reference_currency: u16,
 
     #[attribute(order = 5)]
-    pub issued_units: u32,
+    pub total_units: u32,
 
     // call_trigger group. Storage keeps it flat (the storage DSL has no nested-struct
     // codec). `call_trigger()` exposes it nested.
@@ -184,7 +184,7 @@ pub struct IntexContract {
     #[attribute(order = 2)]
     pub series_position: outbe_primitives::storage::dsl::Map<SeriesId, u32>,
 
-    // Disjoint classes: a series forfeits `issued_units - settled - mined -
+    // Disjoint classes: a series forfeits `total_units - settled - mined -
     // gem_factory` at its deadline. Not on `SeriesRecord` because a record write
     // rewrites every field.
     /// intex_id -> units paid for and not yet mined.
@@ -199,19 +199,10 @@ pub struct IntexContract {
     #[attribute(order = 29)]
     pub mined_units: outbe_primitives::storage::dsl::Map<U256, u32>,
 
-    // Per-owner ledgers. The owner's Issued units are its token balance, so the
-    // registry keeps the Settled balance and what left the token.
+    // The owner's Issued units are its token balance, so the registry keeps the Settled balance.
     /// `owner_units_key` -> units this owner settled and has not mined yet.
     #[attribute(order = 78)]
     pub owner_settled_units: outbe_primitives::storage::dsl::Map<B256, u32>,
-
-    /// `owner_units_key` -> units this owner mined in the series.
-    #[attribute(order = 30)]
-    pub owner_mined_units: outbe_primitives::storage::dsl::Map<B256, u32>,
-
-    /// `owner_units_key` -> units this owner sent to the Gem Factory.
-    #[attribute(order = 31)]
-    pub owner_gem_factory_units: outbe_primitives::storage::dsl::Map<B256, u32>,
 
     // --- Call lifecycle: the price bins the daily scan walks and the called groups ---
     // Call-price bin index the daily Called scan walks. A series enters it at issuance.
@@ -261,11 +252,11 @@ pub struct IntexContract {
 
     // This queue schedules called groups by the day when their settlement window closes.
     #[attribute(order = 44)]
-    pub forfeit_tree_root: outbe_primitives::storage::dsl::Value<U256>,
+    pub close_tree_root: outbe_primitives::storage::dsl::Value<U256>,
     #[attribute(order = 45)]
-    pub forfeit_tree_mid: outbe_primitives::storage::dsl::Map<u32, U256>,
+    pub close_tree_mid: outbe_primitives::storage::dsl::Map<u32, U256>,
     #[attribute(order = 46)]
-    pub forfeit_tree_leaf: outbe_primitives::storage::dsl::Map<u32, U256>,
+    pub close_tree_leaf: outbe_primitives::storage::dsl::Map<u32, U256>,
     /// Group key -> when the group's transit margin past its settlement deadline ends.
     #[attribute(order = 47)]
     pub called_deadline: outbe_primitives::storage::dsl::Map<B256, u64>,
@@ -279,20 +270,20 @@ pub struct IntexContract {
     /// This value counts all slots ever used in a day.
     /// Retirement sets slots to zero without compacting them.
     #[attribute(order = 50)]
-    pub forfeit_day_len: outbe_primitives::storage::dsl::Map<u32, u32>,
+    pub close_day_len: outbe_primitives::storage::dsl::Map<u32, u32>,
     #[attribute(order = 51)]
-    pub forfeit_day_live: outbe_primitives::storage::dsl::Map<u32, u32>,
+    pub close_day_live: outbe_primitives::storage::dsl::Map<u32, u32>,
     /// This map associates `keccak256(day_be32 ++ slot_be32)` with the group key.
     #[attribute(order = 52)]
-    pub forfeit_day_at: outbe_primitives::storage::dsl::Map<B256, B256>,
+    pub close_day_at: outbe_primitives::storage::dsl::Map<B256, B256>,
     /// This map associates a group key with `((day + 1) << 32) | slot`.
     /// Zero means that the group is not queued.
     #[attribute(order = 53)]
     pub called_group_slot: outbe_primitives::storage::dsl::Map<B256, u64>,
     #[attribute(order = 54)]
-    pub forfeit_pass_day: outbe_primitives::storage::dsl::Value<u32>,
+    pub close_pass_day: outbe_primitives::storage::dsl::Value<u32>,
     #[attribute(order = 55)]
-    pub forfeit_cursor: outbe_primitives::storage::dsl::Value<u64>,
+    pub close_cursor: outbe_primitives::storage::dsl::Value<u64>,
     #[attribute(order = 56)]
     pub call_latest_day: outbe_primitives::storage::dsl::Value<u32>,
 
@@ -308,34 +299,34 @@ pub struct IntexContract {
     pub call_group_called_at: outbe_primitives::storage::dsl::Map<B256, u64>,
 
     // This queue stores expired groups whose spent series await deletion.
-    // It schedules groups by day, like the forfeit queue.
+    // It schedules groups by day, like the close queue.
     #[attribute(order = 60)]
-    pub cleanup_tree_root: outbe_primitives::storage::dsl::Value<U256>,
+    pub forfeit_tree_root: outbe_primitives::storage::dsl::Value<U256>,
     #[attribute(order = 61)]
-    pub cleanup_tree_mid: outbe_primitives::storage::dsl::Map<u32, U256>,
+    pub forfeit_tree_mid: outbe_primitives::storage::dsl::Map<u32, U256>,
     #[attribute(order = 62)]
-    pub cleanup_tree_leaf: outbe_primitives::storage::dsl::Map<u32, U256>,
+    pub forfeit_tree_leaf: outbe_primitives::storage::dsl::Map<u32, U256>,
     #[attribute(order = 63)]
-    pub cleanup_day_len: outbe_primitives::storage::dsl::Map<u32, u32>,
+    pub forfeit_day_len: outbe_primitives::storage::dsl::Map<u32, u32>,
     #[attribute(order = 64)]
-    pub cleanup_day_live: outbe_primitives::storage::dsl::Map<u32, u32>,
+    pub forfeit_day_live: outbe_primitives::storage::dsl::Map<u32, u32>,
     #[attribute(order = 65)]
-    pub cleanup_day_at: outbe_primitives::storage::dsl::Map<B256, B256>,
+    pub forfeit_day_at: outbe_primitives::storage::dsl::Map<B256, B256>,
     #[attribute(order = 66)]
-    pub cleanup_group_slot: outbe_primitives::storage::dsl::Map<B256, u64>,
+    pub forfeit_group_slot: outbe_primitives::storage::dsl::Map<B256, u64>,
     #[attribute(order = 67)]
-    pub cleanup_deadline: outbe_primitives::storage::dsl::Map<B256, u64>,
+    pub forfeit_deadline: outbe_primitives::storage::dsl::Map<B256, u64>,
     #[attribute(order = 68)]
-    pub cleanup_sweep_day: outbe_primitives::storage::dsl::Value<u32>,
+    pub forfeit_sweep_day: outbe_primitives::storage::dsl::Value<u32>,
     #[attribute(order = 69)]
-    pub cleanup_cursor: outbe_primitives::storage::dsl::Value<u64>,
+    pub forfeit_cursor: outbe_primitives::storage::dsl::Value<u64>,
 
     #[attribute(order = 73)]
     pub daily_phase: outbe_primitives::storage::dsl::Value<u8>,
     #[attribute(order = 74)]
     pub daily_budget: outbe_primitives::storage::dsl::Value<U256>,
     #[attribute(order = 76)]
-    pub cleanup_budget: outbe_primitives::storage::dsl::Value<U256>,
+    pub forfeit_budget: outbe_primitives::storage::dsl::Value<U256>,
 
     /// The call terms a group's first series sealed: every member is called and
     /// expires on them.

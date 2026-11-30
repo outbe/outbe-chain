@@ -2722,7 +2722,7 @@ dependencies = [
  "cpufeatures 0.3.1",
  "crc-fast",
  "ctutils",
- "curve25519-dalek 5.0.0",
+ "curve25519-dalek 5.1.0",
  "ecdsa 0.17.0",
  "fixedbitset",
  "getrandom 0.2.17",
@@ -3380,9 +3380,9 @@ dependencies = [
 
 [[package]]
 name = "curve25519-dalek"
-version = "5.0.0"
+version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -3932,7 +3932,7 @@ version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ebaa1a2bf1290ab3bfe5a7b771d050ebffab2711c19a81691c683a5144a25de"
 dependencies = [
- "curve25519-dalek 5.0.0",
+ "curve25519-dalek 5.1.0",
  "ed25519 3.0.0",
  "rand_core 0.10.1",
  "sha2 0.11.0",
@@ -7723,7 +7723,6 @@ dependencies = [
 name = "outbe-cli"
 version = "0.1.0"
 dependencies = [
- "alloy-consensus",
  "alloy-eips",
  "alloy-primitives",
  "alloy-sol-types",
@@ -7737,15 +7736,12 @@ dependencies = [
  "hex",
  "k256 0.13.4",
  "libc",
- "outbe-core-common",
  "outbe-primitives",
  "outbe-rpc",
  "outbe-simplex",
  "outbe-system-common",
  "outbe-tee",
  "outbe-update",
- "outbe-zerofee",
- "outbe-zk",
  "radicle-crypto",
  "rand 0.10.2",
  "rand_core 0.10.1",
@@ -7785,6 +7781,7 @@ dependencies = [
  "alloy-consensus",
  "alloy-primitives",
  "alloy-rpc-types-engine",
+ "alloy-sol-types",
  "bytes",
  "clap",
  "commonware-actor",
@@ -7839,13 +7836,10 @@ name = "outbe-core-common"
 version = "0.1.0"
 dependencies = [
  "alloy-primitives",
- "ark-bn254",
- "ark-ff 0.6.0",
  "base64 0.22.1",
  "ed25519-dalek 2.2.0",
  "hex",
  "k256 0.13.4",
- "outbe-poseidon",
  "outbe-primitives",
  "outbe-system-common",
  "outbe-tee",
@@ -7884,9 +7878,7 @@ dependencies = [
  "outbe-ccaregistry",
  "outbe-core-common",
  "outbe-credis",
- "outbe-fidelity",
  "outbe-gratis",
- "outbe-gratisfactory",
  "outbe-oracle",
  "outbe-primitives",
  "outbe-promislimit",
@@ -7968,6 +7960,7 @@ dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
  "outbe-core-common",
+ "outbe-emission",
  "outbe-intex",
  "outbe-intexfactory",
  "outbe-macros",
@@ -8171,37 +8164,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "outbe-fidelity"
-version = "0.1.0"
-dependencies = [
- "alloy-primitives",
- "alloy-sol-types",
- "ed25519-dalek 2.2.0",
- "hex",
- "k256 0.13.4",
- "outbe-core-common",
- "outbe-fidelity-math",
- "outbe-macros",
- "outbe-primitives",
- "outbe-system-common",
- "outbe-tee",
- "postcard",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "zeroize",
-]
-
-[[package]]
-name = "outbe-fidelity-math"
-version = "0.1.0"
-dependencies = [
- "alloy-primitives",
- "outbe-system-common",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "outbe-gem"
 version = "0.1.0"
 dependencies = [
@@ -8275,7 +8237,6 @@ dependencies = [
  "ed25519-dalek 2.2.0",
  "hex",
  "outbe-core-common",
- "outbe-fidelity",
  "outbe-macros",
  "outbe-nod",
  "outbe-primitives",
@@ -8296,20 +8257,17 @@ dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
  "outbe-core-common",
- "outbe-fidelity",
  "outbe-gratis",
- "outbe-macros",
  "outbe-nod",
  "outbe-primitives",
  "outbe-promislimit",
  "outbe-system-common",
  "outbe-tee",
- "outbe-vaultrouter",
  "thiserror 2.0.21",
 ]
 
 [[package]]
-name = "outbe-hyperlane-validator"
+name = "outbe-hyperlane-agent"
 version = "0.1.0"
 dependencies = [
  "alloy-eips",
@@ -8378,6 +8336,7 @@ dependencies = [
  "evm2",
  "outbe-core-common",
  "outbe-intex",
+ "outbe-intexfactory",
  "outbe-macros",
  "outbe-oracle",
  "outbe-paynote",
@@ -8443,34 +8402,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "outbe-lysis"
-version = "0.1.0"
-dependencies = [
- "alloy-primitives",
- "hex",
- "num-bigint 0.4.8",
- "outbe-core-common",
- "outbe-primitives",
- "outbe-system-common",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "outbe-lysis-v1-reference"
-version = "0.1.0"
-dependencies = [
- "clap",
- "eyre",
- "num-bigint 0.4.8",
- "num-traits",
- "serde",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
 name = "outbe-macros"
 version = "0.1.0"
 dependencies = [
@@ -8489,12 +8420,10 @@ dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
  "k256 0.13.4",
- "outbe-agentreward",
  "outbe-chain-constants",
  "outbe-core-common",
  "outbe-desis",
  "outbe-emission",
- "outbe-fidelity",
  "outbe-macros",
  "outbe-nod",
  "outbe-oracle",
@@ -8505,6 +8434,31 @@ dependencies = [
  "proptest",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "outbe-net-up"
+version = "0.1.0"
+dependencies = [
+ "alloy-primitives",
+ "clap",
+ "eyre",
+ "hex",
+ "outbe-genesis-cli",
+ "outbe-operator-node-role",
+ "outbe-operator-remote",
+ "outbe-primitives",
+ "outbe-software-bundle",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tar",
+ "tempfile",
+ "tokio",
+ "toml 0.8.23",
+ "walkdir",
+ "yaml_serde",
+ "zstd 0.14.4",
 ]
 
 [[package]]
@@ -8567,8 +8521,81 @@ dependencies = [
 ]
 
 [[package]]
+name = "outbe-operator-node-role"
+version = "0.1.0"
+dependencies = [
+ "alloy-consensus",
+ "alloy-eips",
+ "alloy-primitives",
+ "alloy-sol-types",
+ "eyre",
+ "hex",
+ "indicatif",
+ "k256 0.13.4",
+ "outbe-operator-systemd",
+ "outbe-snapshot",
+ "reqwest 0.12.28",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
+ "tokio",
+ "toml 0.8.23",
+ "walkdir",
+ "yaml_serde",
+ "zeroize",
+ "zstd 0.14.4",
+]
+
+[[package]]
+name = "outbe-operator-remote"
+version = "0.1.0"
+dependencies = [
+ "eyre",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "outbe-operator-systemd"
 version = "0.1.0"
+
+[[package]]
+name = "outbe-operator-vm"
+version = "0.1.0"
+dependencies = [
+ "eyre",
+ "hex",
+ "outbe-software-bundle",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "walkdir",
+]
+
+[[package]]
+name = "outbe-operator-vm-image"
+version = "0.1.0"
+dependencies = [
+ "eyre",
+ "hex",
+ "outbe-operator-systemd",
+ "outbe-software-bundle",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
+ "walkdir",
+ "zstd 0.14.4",
+]
 
 [[package]]
 name = "outbe-oracle"
@@ -8703,6 +8730,7 @@ version = "0.1.0"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
+ "outbe-core-common",
  "outbe-macros",
  "outbe-primitives",
  "outbe-system-common",
@@ -8721,7 +8749,6 @@ dependencies = [
  "outbe-core-common",
  "outbe-credis",
  "outbe-credisfactory",
- "outbe-fidelity",
  "outbe-gem",
  "outbe-gemfactory",
  "outbe-gratis",
@@ -8739,6 +8766,7 @@ dependencies = [
  "outbe-stablecoinfactory",
  "outbe-system-common",
  "outbe-vaultrouter",
+ "outbe-worldwideday",
  "serde",
  "serde_json",
  "tempfile",
@@ -8921,7 +8949,6 @@ dependencies = [
  "outbe-engine",
  "outbe-evm",
  "outbe-execution",
- "outbe-fidelity",
  "outbe-gem",
  "outbe-gemfactory",
  "outbe-genesis-cli",
@@ -9276,30 +9303,20 @@ name = "outbe-up"
 version = "0.1.0"
 dependencies = [
  "alloy-primitives",
- "alloy-sol-types",
  "clap",
  "eyre",
- "hex",
- "indicatif",
- "k256 0.13.4",
- "outbe-genesis-cli",
- "outbe-operator-systemd",
+ "outbe-operator-node-role",
+ "outbe-operator-vm",
+ "outbe-operator-vm-image",
  "outbe-primitives",
- "outbe-snapshot",
  "outbe-software-bundle",
  "reqwest 0.12.28",
  "rustix",
  "serde",
  "serde_json",
- "sha2 0.10.9",
- "tar",
  "tempfile",
  "tokio",
- "toml 0.8.23",
- "walkdir",
- "yaml_serde",
- "zeroize",
- "zstd 0.14.4",
+ "url",
 ]
 
 [[package]]
@@ -9365,6 +9382,16 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "outbe-vm-agent"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "eyre",
+ "outbe-operator-node-role",
+ "tokio",
 ]
 
 [[package]]
@@ -15252,7 +15279,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.52.0",
@@ -17059,7 +17086,7 @@ version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7e8131a03190127fb2263afc72b322ecadae46b6ff8c6f399ff5d02f5559af6"
 dependencies = [
- "curve25519-dalek 5.0.0",
+ "curve25519-dalek 5.1.0",
  "rand_core 0.10.1",
  "zeroize",
 ]
@@ -17083,6 +17110,7 @@ dependencies = [
  "hex",
  "outbe-genesis-cli",
  "outbe-operator-systemd",
+ "outbe-operator-vm-image",
  "outbe-software-bundle",
  "serde",
  "serde_json",

@@ -5,25 +5,21 @@ use crate::precompile::IWorldwideDay;
 use crate::schema::WorldwideDayContract;
 
 use super::{
-    aggregate::{ValidatedWwdAggregate, WwdProjection},
-    errors::WwdStorageCorruptionError,
+    aggregate::ValidatedWwdAggregate, errors::WwdStorageCorruptionError,
+    record::WorldwideDay as WorldwideDayRecord,
 };
 
-/// Reads one typed WWD projection without exposing its storage facade.
-pub fn worldwide_day(
+/// Reads the stored record of one WWD.
+pub fn get_worldwide_day(
     storage: StorageHandle<'_>,
     wwd: WorldwideDay,
-) -> Result<Option<WwdProjection>> {
-    let contract = WorldwideDayContract::new(storage);
-    let Some(record) = contract.worldwide_days.get(wwd)? else {
-        return Ok(None);
-    };
-    Ok(Some(WwdProjection::from_record(wwd, &record)?))
+) -> Result<Option<WorldwideDayRecord>> {
+    WorldwideDayContract::new(storage).worldwide_days.get(wwd)
 }
 
-/// Reads the complete bounded typed WWD aggregate without exposing indexes or
-/// storage entries. This function sorts the returned projections by WorldwideDay.
-pub fn worldwide_days(storage: StorageHandle<'_>) -> Result<Vec<WwdProjection>> {
+/// Reads the stored records of the complete bounded WWD aggregate without exposing
+/// indexes or storage entries. This function sorts the returned records by WorldwideDay.
+pub fn worldwide_days(storage: StorageHandle<'_>) -> Result<Vec<WorldwideDayRecord>> {
     Ok(ValidatedWwdAggregate::load_and_validate(storage)?
         .records()
         .copied()
@@ -41,13 +37,13 @@ pub fn emission_day_of(
         .map(|record| EmissionDate::new(record.emission_day)))
 }
 
-pub fn is_sealed(storage: StorageHandle<'_>, wwd: WorldwideDay) -> Result<bool> {
+pub fn is_worldwide_day_sealed(storage: StorageHandle<'_>, wwd: WorldwideDay) -> Result<bool> {
     WorldwideDayContract::new(storage).sealed.read(&wwd)
 }
 
 /// Seals `wwd` under a Worldwide Day lease.
 pub fn seal_worldwide_day(storage: StorageHandle<'_>, wwd: WorldwideDay) -> Result<()> {
-    crate::lease::require_worldwide_day_lease(&storage, wwd)?;
+    crate::lease::require_worldwide_day_lease(&storage)?;
     let mut contract = WorldwideDayContract::new(storage);
     contract.sealed.write(&wwd, true)?;
     contract.emit(IWorldwideDay::WorldwideDaySealed {
@@ -58,55 +54,61 @@ pub fn seal_worldwide_day(storage: StorageHandle<'_>, wwd: WorldwideDay) -> Resu
 /// The Nods of a Worldwide Day: their count and the encrypted sums of their nominal
 /// and of their loads. An empty sum has no bytes.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct DayTotals {
+pub struct WorldwideDayTotals {
     pub nod_count: u32,
     pub encrypted_nominal: Vec<u8>,
     pub encrypted_load: Vec<u8>,
 }
 
-pub fn day_totals(storage: StorageHandle<'_>, wwd: WorldwideDay) -> Result<DayTotals> {
+pub fn worldwide_day_totals(
+    storage: StorageHandle<'_>,
+    wwd: WorldwideDay,
+) -> Result<WorldwideDayTotals> {
     let contract = WorldwideDayContract::new(storage);
-    Ok(DayTotals {
-        nod_count: contract.day_nod_count.read(&wwd)?,
-        encrypted_nominal: contract.day_nominal_ct.bytes(&wwd).read()?,
-        encrypted_load: contract.day_load_ct.bytes(&wwd).read()?,
+    Ok(WorldwideDayTotals {
+        nod_count: contract.worldwide_day_nod_count.read(&wwd)?,
+        encrypted_nominal: contract.worldwide_day_nominal_ct.bytes(&wwd).read()?,
+        encrypted_load: contract.worldwide_day_load_ct.bytes(&wwd).read()?,
     })
 }
 
 /// Counts one more Nod of `wwd` and stores the sums that include it.
-pub fn record_day_nod(
+pub fn record_worldwide_day_nod(
     storage: StorageHandle<'_>,
     wwd: WorldwideDay,
     (encrypted_nominal, encrypted_load): (&[u8], &[u8]),
 ) -> Result<()> {
     let contract = WorldwideDayContract::new(storage);
     let count = contract
-        .day_nod_count
+        .worldwide_day_nod_count
         .read(&wwd)?
         .checked_add(1)
         .ok_or(WwdStorageCorruptionError::DayNodCountOverflow { wwd })?;
-    contract.day_nod_count.write(&wwd, count)?;
+    contract.worldwide_day_nod_count.write(&wwd, count)?;
     contract
-        .day_nominal_ct
+        .worldwide_day_nominal_ct
         .bytes(&wwd)
         .write(encrypted_nominal)?;
-    contract.day_load_ct.bytes(&wwd).write(encrypted_load)
+    contract
+        .worldwide_day_load_ct
+        .bytes(&wwd)
+        .write(encrypted_load)
 }
 
 /// Returns true when `wwd` exists, is not sealed, and the current block
-/// timestamp is within `[offerings_start, offering_end)`.
+/// timestamp is within `[offering_start, offering_end)`.
 pub fn is_offering_day(storage: StorageHandle<'_>, wwd: WorldwideDay) -> Result<bool> {
     let now = u64::try_from(storage.timestamp()?).unwrap_or(u64::MAX);
-    let Some(projection) = worldwide_day(storage.clone(), wwd)? else {
+    let Some(record) = get_worldwide_day(storage.clone(), wwd)? else {
         return Ok(false);
     };
-    if !projection.is_offering_at(now) {
+    if !record.is_offering_at(now) {
         return Ok(false);
     }
-    Ok(!is_sealed(storage, wwd)?)
+    Ok(!is_worldwide_day_sealed(storage, wwd)?)
 }
 
-/// Returns indexed pipeline WWDs whose offering window `[offerings_start, offering_end)`
+/// Returns indexed pipeline WWDs whose offering window `[offering_start, offering_end)`
 /// contains the current block timestamp and which are not yet sealed.
 pub fn offering_worldwide_days(storage: StorageHandle<'_>) -> Result<Vec<WorldwideDay>> {
     let now = u64::try_from(storage.timestamp()?).unwrap_or(u64::MAX);

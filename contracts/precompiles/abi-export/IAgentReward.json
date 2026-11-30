@@ -1,7 +1,70 @@
 [
   {
     "type": "function",
-    "name": "claimReward",
+    "name": "expireAgentReward",
+    "inputs": [
+      {
+        "name": "account",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "pool",
+        "type": "uint8",
+        "internalType": "uint8"
+      },
+      {
+        "name": "emissionDays",
+        "type": "uint32[]",
+        "internalType": "uint32[]"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "promisLoadMinor",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "getAgentReward",
+    "inputs": [
+      {
+        "name": "account",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "pool",
+        "type": "uint8",
+        "internalType": "uint8"
+      },
+      {
+        "name": "emissionDay",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "weight",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "promisLoadMinor",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "getAgentRewardRate",
     "inputs": [
       {
         "name": "pool",
@@ -9,9 +72,43 @@
         "internalType": "uint8"
       },
       {
-        "name": "promisLoadMinor",
+        "name": "emissionDay",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "rate",
         "type": "uint256",
         "internalType": "uint256"
+      },
+      {
+        "name": "deadline",
+        "type": "uint64",
+        "internalType": "uint64"
+      },
+      {
+        "name": "unclaimedMinor",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "redeemAgentReward",
+    "inputs": [
+      {
+        "name": "pool",
+        "type": "uint8",
+        "internalType": "uint8"
+      },
+      {
+        "name": "emissionDays",
+        "type": "uint32[]",
+        "internalType": "uint32[]"
       },
       {
         "name": "issuanceCurrency",
@@ -27,135 +124,6 @@
     "outputs": [
       {
         "name": "gemId",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "getClaimableBalance",
-    "inputs": [
-      {
-        "name": "account",
-        "type": "address",
-        "internalType": "address"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "promisLoadMinor",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "getPoolBalanceDeadline",
-    "inputs": [
-      {
-        "name": "account",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "pool",
-        "type": "uint8",
-        "internalType": "uint8"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "deadline",
-        "type": "uint64",
-        "internalType": "uint64"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "getPoolClaimableBalance",
-    "inputs": [
-      {
-        "name": "account",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "pool",
-        "type": "uint8",
-        "internalType": "uint8"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "promisLoadMinor",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "getPoolClaimableTotal",
-    "inputs": [
-      {
-        "name": "pool",
-        "type": "uint8",
-        "internalType": "uint8"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "promisLoadMinor",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "getPoolPendingTotal",
-    "inputs": [
-      {
-        "name": "pool",
-        "type": "uint8",
-        "internalType": "uint8"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "promisLoadMinor",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "returnExpiredReward",
-    "inputs": [
-      {
-        "name": "account",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "pool",
-        "type": "uint8",
-        "internalType": "uint8"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "promisLoadMinor",
         "type": "uint256",
         "internalType": "uint256"
       }
@@ -179,34 +147,9 @@
         "internalType": "uint8"
       },
       {
-        "name": "promisLoadMinor",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
-    "name": "RewardAccrued",
-    "inputs": [
-      {
-        "name": "account",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "pool",
-        "type": "uint8",
-        "indexed": true,
-        "internalType": "uint8"
-      },
-      {
-        "name": "utcDay",
+        "name": "emissionDay",
         "type": "uint32",
-        "indexed": true,
+        "indexed": false,
         "internalType": "uint32"
       },
       {
@@ -220,7 +163,7 @@
   },
   {
     "type": "event",
-    "name": "RewardLimitReturned",
+    "name": "AgentRewardLimitReturned",
     "inputs": [
       {
         "name": "emissionDay",
@@ -245,7 +188,69 @@
   },
   {
     "type": "event",
-    "name": "RewardsClaimed",
+    "name": "AgentRewardRateFailed",
+    "inputs": [
+      {
+        "name": "emissionDay",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
+      },
+      {
+        "name": "pool",
+        "type": "uint8",
+        "indexed": true,
+        "internalType": "uint8"
+      },
+      {
+        "name": "amountMinor",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "AgentRewardRateSet",
+    "inputs": [
+      {
+        "name": "emissionDay",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
+      },
+      {
+        "name": "pool",
+        "type": "uint8",
+        "indexed": true,
+        "internalType": "uint8"
+      },
+      {
+        "name": "rate",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "allocatedMinor",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "deadline",
+        "type": "uint64",
+        "indexed": false,
+        "internalType": "uint64"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "AgentRewardRedeemed",
     "inputs": [
       {
         "name": "account",
@@ -275,19 +280,39 @@
     "anonymous": false
   },
   {
-    "type": "error",
-    "name": "AccrualJobMissing",
+    "type": "event",
+    "name": "AgentRewardWeightAdded",
     "inputs": [
       {
-        "name": "value",
-        "type": "uint64",
-        "internalType": "uint64"
+        "name": "account",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "pool",
+        "type": "uint8",
+        "indexed": true,
+        "internalType": "uint8"
+      },
+      {
+        "name": "emissionDay",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
+      },
+      {
+        "name": "weight",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
       }
-    ]
+    ],
+    "anonymous": false
   },
   {
     "type": "error",
-    "name": "ClaimDeadlinePassed",
+    "name": "AgentRewardDeadlinePassed",
     "inputs": [
       {
         "name": "deadline",
@@ -298,7 +323,87 @@
   },
   {
     "type": "error",
-    "name": "ClaimPriceUnavailable",
+    "name": "AgentRewardNotExpired",
+    "inputs": [
+      {
+        "name": "deadline",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "AgentRewardRateAlreadySet",
+    "inputs": [
+      {
+        "name": "pool",
+        "type": "uint8",
+        "internalType": "uint8"
+      },
+      {
+        "name": "emissionDay",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "AgentRewardRateMissing",
+    "inputs": [
+      {
+        "name": "pool",
+        "type": "uint8",
+        "internalType": "uint8"
+      },
+      {
+        "name": "emissionDay",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "EntryPriceOverflow",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "InvalidRewardDays",
+    "inputs": [
+      {
+        "name": "count",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "NoAgentReward",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NoAgentRewardWeight",
+    "inputs": [
+      {
+        "name": "emissionDay",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "OfferCounterOverflow",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "RedeemPriceUnavailable",
     "inputs": [
       {
         "name": "isoCode",
@@ -309,68 +414,7 @@
   },
   {
     "type": "error",
-    "name": "ClaimableRewardsOverflow",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "ClaimableTotalOverflow",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "DistributeDailyOverflow",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "DistributionOverflow",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "EntryPriceOverflow",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "InsufficientClaimableBalance",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "NoClaimableBalance",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "PoolTotalMismatch",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "RewardBalanceNotExpired",
-    "inputs": [
-      {
-        "name": "deadline",
-        "type": "uint64",
-        "internalType": "uint64"
-      }
-    ]
-  },
-  {
-    "type": "error",
-    "name": "RewardDeadlineMissing",
-    "inputs": []
-  },
-  {
-    "type": "error",
     "name": "RewardDeadlineOverflow",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "TributeCounterOverflow",
     "inputs": []
   },
   {

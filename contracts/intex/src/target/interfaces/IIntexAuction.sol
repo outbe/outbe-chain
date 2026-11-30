@@ -99,11 +99,11 @@ interface IIntexAuction {
         uint64 clearingRate;
         /// @notice Number of winning bids (provided by Outbe).
         uint32 wonBidsCount;
-        /// @notice Number of Intex units issued.
-        uint32 issuedUnits;
-        /// @notice Total Promis loaded into the issued Intex (`issuedUnits * promisLoadMinor`).
+        /// @notice All the Intex units of the auction day.
+        uint32 totalUnits;
+        /// @notice Total Promis load of these units (`totalUnits * promisLoadMinor`).
         ///         Derived on-chain at clearing.
-        uint128 issuedPromisLoadMinor;
+        uint128 totalPromisLoadMinor;
     }
 
     /// @notice Live bid counters tracked while the auction runs.
@@ -168,12 +168,6 @@ interface IIntexAuction {
     /// @notice Emitted when a bidder cancels its commit in the commit stage.
     event IntexAuctionBidCanceled(uint32 indexed emissionDay, address indexed bidder);
 
-    /// @notice Emitted when an admin sets the escrow.
-    event EscrowSet(address escrow);
-
-    /// @notice Emitted when an admin sets the Intex contract.
-    event IntexContractSet(address intexContract);
-
     /// @notice Emitted when a redeem issues the units of a WinNote.
     event IntexAuctionWinNoteRedeemed(uint32 indexed emissionDay, address indexed bidder, bytes14 indexed seriesId);
 
@@ -204,8 +198,8 @@ interface IIntexAuction {
     error IntexAuctionBidRateAboveMax(uint32 bidRate);
     /// @notice Bid quantity is below `minBidQuantity`.
     error IntexAuctionBidBelowMinBidQuantity();
-    /// @notice `issuedUnits * promisLoadMinor` exceeds the uint128 loaded-Promis range.
-    error IssuedPromisOverflow(uint32 issuedUnits, uint128 promisLoadMinor);
+    /// @notice `totalUnits * promisLoadMinor` exceeds the uint128 loaded-Promis range.
+    error TotalPromisLoadOverflow(uint32 totalUnits, uint128 promisLoadMinor);
     /// @notice Auction does not exist.
     error AuctionNotFound();
     /// @notice Auction already exists.
@@ -226,8 +220,8 @@ interface IIntexAuction {
     error InvalidCommitHash();
     /// @notice Chain id mismatch between the caller-supplied value and `block.chainid`.
     error WrongChain(uint256 expected, uint256 got);
-    /// @notice The current escrow still holds something its bidders can claim.
-    error EscrowHasLiveLocks();
+    /// @notice `caller` is not the IntexAuctionTargetRouter.
+    error UnauthorizedCaller(address caller);
     /// @notice The collection holds no series for the bid's day and currency pair yet.
     error SeriesNotCreated(uint32 emissionDay, uint16 issuanceCurrency, uint16 referenceCurrency);
     /// @notice `unlockIntexAuctionBidBond` was called before the no-reveal penalty window elapsed.
@@ -235,19 +229,10 @@ interface IIntexAuction {
     /// @param nowTs Current block timestamp.
     error IntexAuctionBidBondNotYetUnlockable(uint32 unlockableAt, uint32 nowTs);
 
-    // --- Admin ---
+    // --- Links ---
 
-    /// @notice Wire contract dependencies.
-    /// @dev Bidders claim through the auction from the escrow that took their locks, so the escrow
-    ///      changes only once it has nothing left to claim (`hasOutstandingLocks` is false). Every
-    ///      claim is permissionless, so anyone can bring it there.
-    /// @param _escrow Escrow contract address.
-    function setEscrow(address _escrow) external;
-
-    /// @notice Set the Intex collection winners' units are issued on. It changes only once the
-    ///         escrow has nothing left to claim, like `setEscrow`.
-    /// @param _intexContract Collection address.
-    function setIntexContract(address _intexContract) external;
+    /// @notice IntexAuctionTargetRouter, the only caller of the stage entry points.
+    function intexAuctionTargetRouter() external view returns (address);
 
     // --- Lifecycle ---
 
@@ -274,7 +259,7 @@ interface IIntexAuction {
     function startAuctionClearing(uint32 emissionDay) external;
 
     /// @notice Complete the auction with the result of Outbe.
-    /// @dev `issuedPromisLoadMinor` is derived on-chain (`quantity * promisLoadMinor`).
+    /// @dev `totalPromisLoadMinor` is derived on-chain (`quantity * promisLoadMinor`).
     /// @param emissionDay Emission day (yyyymmdd).
     /// @param wonQuantity Intex quantity this chain's winners won.
     /// @param wonBidsCount Winning bids of this chain.
@@ -336,7 +321,7 @@ interface IIntexAuction {
     ///         - A loser of a finalized day collects its principal and its bid is cleared.
     ///         - A bidder whose day never finalized collects its principal after the escrow's
     ///           delay. Its bid stays until the day finalizes, since the bids relay may still read it.
-    ///         The escrow-local `returnAbandonedIntexAuctionAsset` is the fallback if this contract stops working.
+    ///         The escrow-local `returnIntexAuctionAssetAfterTimeout` is the fallback if this contract stops working.
     /// @param emissionDay Emission day (yyyymmdd).
     /// @param bidder Bidder whose refund is being claimed.
     function returnIntexAuctionAsset(uint32 emissionDay, address bidder) external;
@@ -351,7 +336,7 @@ interface IIntexAuction {
     /// @notice Permissionless commit-bond claim for a bidder who committed but never revealed.
     ///         A canceled-day auction releases immediately. Otherwise the bond is claimable
     ///         only after `revealEnd + UNREVEALED_BOND_LOCK_PERIOD`. Pays the stored bidder, not the
-    ///         caller. The escrow-local time-based valve (`unlockAbandonedIntexAuctionBidBond`) is the fallback
+    ///         caller. The escrow-local time-based valve (`unlockIntexAuctionBidBondAfterTimeout`) is the fallback
     ///         if the auction contract itself is rotated away.
     /// @param emissionDay Emission day (yyyymmdd).
     /// @param bidder Bidder whose bond is being claimed.

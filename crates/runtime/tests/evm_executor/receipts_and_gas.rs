@@ -123,7 +123,7 @@ fn apply_pre_execution_changes_executes_cycle_tick_system_tx_receipt() {
         );
     }
 
-    assert_eq!(executor.receipts().len(), 12);
+    assert_eq!(executor.receipts().len(), 14);
     assert!(executor.receipts().iter().all(|receipt| receipt.success));
     assert!(
         executor.system_tx_execution_gas > 0,
@@ -141,9 +141,9 @@ fn apply_pre_execution_changes_executes_cycle_tick_system_tx_receipt() {
         .receipts()
         .iter()
         .all(|receipt| receipt.tx_type == reth_ethereum::TxType::Legacy));
-    assert_eq!(executor.receipts()[11].cumulative_gas_used, 0);
+    assert_eq!(executor.receipts()[13].cumulative_gas_used, 0);
 
-    assert_eq!(system_txs.len(), 12);
+    assert_eq!(system_txs.len(), 14);
     assert_eq!(Address::from(*system_txs[0].signer()), proposer);
     assert_eq!(system_txs[0].tx().chain_id(), Some(CHAIN_ID));
     assert_eq!(system_txs[0].tx().tx_type(), reth_ethereum::TxType::Legacy);
@@ -178,6 +178,14 @@ fn apply_pre_execution_changes_executes_cycle_tick_system_tx_receipt() {
     assert!(matches!(
         SystemTx::decode(system_txs[11].tx().input().as_ref()).unwrap(),
         SystemTx::BeginBlock { step_index: 8 }
+    ));
+    assert!(matches!(
+        SystemTx::decode(system_txs[12].tx().input().as_ref()).unwrap(),
+        SystemTx::BeginBlock { step_index: 9 }
+    ));
+    assert!(matches!(
+        SystemTx::decode(system_txs[13].tx().input().as_ref()).unwrap(),
+        SystemTx::BeginBlock { step_index: 10 }
     ));
 
     let read_ctx = BlockContext {
@@ -359,19 +367,19 @@ fn cycle_tick_utc_boundary_gas_usage() {
         }
     }
 
-    assert_eq!(executor.receipts().len(), 12);
+    assert_eq!(executor.receipts().len(), 14);
     let visible_gas = cycle_tick_visible_gas.expect("CycleTick visible gas must be captured");
     let cycle_tick_receipt = &executor.receipts()[11];
     assert!(
         cycle_tick_receipt.success,
         "CycleTick must succeed, not OOG"
     );
-    let cycle_event = keccak256("CycleTaskExecuted(uint32,uint64,uint64,uint64)");
+    let cycle_event = keccak256("CycleTaskCompleted(uint8)");
     assert!(
         cycle_tick_receipt.logs.iter().any(|log| {
             log.address == CYCLE_ADDRESS && log.data.topics().first() == Some(&cycle_event)
         }),
-        "CycleTaskExecuted must be present in the system-tx receipt logs"
+        "CycleTaskCompleted must be present in the system-tx receipt logs"
     );
     assert_eq!(
         cycle_tick_receipt.cumulative_gas_used, visible_gas,
@@ -391,14 +399,9 @@ fn cycle_tick_gas_regression_exercises_dense_agentreward_state() {
     outbe_cycle::runtime::take_cycle_gas_samples();
     const GENESIS_TS: u64 = 1_704_067_200;
     use outbe_system_common::time::SECONDS_PER_DAY;
-    // Validators fill the first shared slice; WAA and SRA await a later block.
-    const DENSE_ADDRESS_COUNT: u64 =
-        outbe_agentreward::constants::ACCRUAL_RECIPIENTS_PER_BLOCK as u64 / 2;
+    // The Validator rate is set at 00:00; the WAA and SRA weights wait for the offering end.
+    const DENSE_ADDRESS_COUNT: u64 = 128;
     const DENSE_VALIDATOR_COUNT: u32 = outbe_consensus::bls::MAX_VALIDATORS;
-    assert_eq!(
-        DENSE_VALIDATOR_COUNT,
-        outbe_agentreward::constants::ACCRUAL_RECIPIENTS_PER_BLOCK
-    );
 
     let signer = test_evm_signer();
     let proposer = signer.address();
@@ -473,7 +476,7 @@ fn cycle_tick_gas_regression_exercises_dense_agentreward_state() {
             bootstrap: BootstrapFixture::explicit(Some(tee_bootstrap)),
         },
     );
-    let cycle_tx = system_txs.pop().expect("CycleTick is last in begin prefix");
+    let cycle_tx = fixtures::split_off_cycle_tick(&mut system_txs);
     for tx in system_txs {
         executor
             .execute_transaction(tx)
@@ -533,8 +536,8 @@ fn cycle_tick_gas_regression_exercises_dense_agentreward_state() {
     );
     StorageHandle::enter(&mut provider, |storage| {
         assert_dense_agent_accrual_pending(storage.clone(), prev_day, DENSE_ADDRESS_COUNT)?;
-        assert_dense_validator_settlement(storage.clone(), DENSE_VALIDATOR_COUNT)?;
-        let day_record = outbe_emission::api::get_emission_day_record(storage.clone(), prev_day)?
+        assert_dense_validator_settlement(storage.clone(), prev_day, DENSE_VALIDATOR_COUNT)?;
+        let day_record = outbe_emission::api::get_emission_day(storage.clone(), prev_day)?
             .expect("settled EmissionDay must exist");
         assert!(
             day_record.state == outbe_emission::schema::emission_day_state::PROCESSING
@@ -917,9 +920,9 @@ fn mixed_system_and_user_block_finish_uses_visible_system_gas() {
     finalize_executor_header_artifacts(&mut executor, 0).expect("final extra_data should encode");
     let result = executor.finish().expect("finish should succeed").result;
     assert_eq!(result.gas_used, user_gas);
-    assert_eq!(result.receipts.len(), 18);
+    assert_eq!(result.receipts.len(), 20);
     assert_eq!(result.receipts[0].cumulative_gas_used, 0);
-    assert_eq!(result.receipts[11].cumulative_gas_used, 0);
-    assert_eq!(result.receipts[12].cumulative_gas_used, user_gas);
-    assert_eq!(result.receipts[17].cumulative_gas_used, user_gas);
+    assert_eq!(result.receipts[13].cumulative_gas_used, 0);
+    assert_eq!(result.receipts[14].cumulative_gas_used, user_gas);
+    assert_eq!(result.receipts[19].cumulative_gas_used, user_gas);
 }

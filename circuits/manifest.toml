@@ -1,4 +1,4 @@
-# L2 tribute selections. `selector` is the offerTribute version string, not a
+# L2 offer selections. `selector` is the issueNod version string, not a
 # package release. Paths are relative to l2/<chain_id>/.
 #
 # `vk_hash` is the pin for keccak256(circuit.vk). build.rs compiles the package
@@ -14,7 +14,7 @@ chain_id = 57005
 [[l2_chain.versions]]
 selector = "1.1.0"
 circuits = [
-  { path = "tribute", vk_hash = "fdf9a32867af91ba7f0a382a58b6c46e9a8843546febd67852c6a1a74f596f92" },
+  { path = "offer", vk_hash = "fdf9a32867af91ba7f0a382a58b6c46e9a8843546febd67852c6a1a74f596f92" },
 ]
 
 [[l2_chain]]
@@ -23,7 +23,7 @@ chain_id = 9900501
 [[l2_chain.versions]]
 selector = "1.0.0"
 circuits = [
-  { path = "tribute", vk_hash = "90c6f573aac337f2e885018d78dbb4f297572f87dd93e10fb597f6abd970eabd" },
+  { path = "offer", vk_hash = "90c6f573aac337f2e885018d78dbb4f297572f87dd93e10fb597f6abd970eabd" },
 ]
 
 # L1 frozen releases. Artifacts live at

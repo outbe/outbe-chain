@@ -2,7 +2,7 @@
 //!
 //! Routing only: decode -> runtime -> encode. The settle calls / `minePromis` name the
 //! owner they act for, so `caller = msg.sender` only binds the payment.
-//! None accept value, except `burnIntexAuctionProceeds`, which burns auction proceeds.
+//! None accept value.
 
 use alloy_primitives::{Address, Bytes, U256};
 use alloy_sol_types::{SolCall, SolInterface};
@@ -10,8 +10,7 @@ use outbe_vaultrouter::settlement::SettlementPayment;
 
 use outbe_intex::SeriesId;
 use outbe_primitives::dispatch::{
-    dispatch_call, metadata, mutate, mutate_void, mutate_void_payable, reject_value_unless_payable,
-    view, PayableCallContext,
+    dispatch_call, metadata, mutate, mutate_void, reject_value, view,
 };
 use outbe_primitives::error::Result;
 use outbe_primitives::storage::StorageHandle;
@@ -21,7 +20,7 @@ use crate::runtime;
 /// Selectors on this precompile that accept native value. The route table binds
 /// this to the address's `ValuePolicy` at compile time, so a selector added here
 /// without flipping the route fails the build.
-pub const PAYABLE_SELECTORS: &[[u8; 4]] = &[IIntexFactory::burnIntexAuctionProceedsCall::SELECTOR];
+pub const PAYABLE_SELECTORS: &[[u8; 4]] = &[];
 
 #[allow(clippy::too_many_arguments)]
 mod abi {
@@ -38,9 +37,7 @@ pub fn dispatch(
     caller: Address,
     value: U256,
 ) -> Result<Bytes> {
-    // IntexFactory is a payable route, so the boundary credits value to this
-    // address. Every selector the module has not published refuses it here.
-    reject_value_unless_payable(data, PAYABLE_SELECTORS, &value)?;
+    reject_value(&value)?;
     dispatch_call(
         data,
         IIntexFactory::IIntexFactoryCalls::abi_decode,
@@ -111,31 +108,47 @@ pub fn dispatch(
                 powDifficulty(_) => metadata::<IIntexFactory::powDifficultyCall>(|| {
                     Ok(outbe_core_common::pow::POW_DIFFICULTY)
                 }),
-                // The only payable selector: burns auction proceeds (msg.value)
-                // into the Promis limit pool.
-                burnIntexAuctionProceeds(c) => mutate_void_payable(
-                    &storage,
-                    c,
-                    PayableCallContext {
-                        selectors: PAYABLE_SELECTORS,
-                        sender: caller,
-                        value,
-                    },
-                    |sender, c, val| {
-                        runtime::burn_intex_auction_proceeds(
-                            &storage,
-                            sender,
-                            c.emissionDay.into(),
-                            c.srcChainId,
-                            val,
-                        )
-                    },
-                ),
-                ownerBalances(c) => view(c, |c| {
-                    runtime::owner_balances(&storage, series_of(&storage, c.intexId)?, c.owner)
+                getCallState(c) => view(c, |c| crate::call_state::call_state(&storage, c.intexId)),
+                targetChains(_) => metadata::<IIntexFactory::targetChainsCall>(|| {
+                    let (chain_ids, modes) = crate::targets::target_chains(&storage)?
+                        .into_iter()
+                        .map(|(chain_id, mode)| (chain_id, mode as u8))
+                        .unzip();
+                    Ok(IIntexFactory::targetChainsReturn {
+                        chainIds: chain_ids,
+                        modes,
+                    })
                 }),
-                getCallProgress(c) => view(c, |c| {
-                    crate::call_progress::call_progress(&storage, c.intexId)
+                targetsOf(c) => view(c, |c| {
+                    crate::targets::day_targets(&storage, c.emissionDay.into())
+                }),
+                onCrosschainTokensReceived(c) => mutate(&storage, c, caller, |sender, c| {
+                    runtime::receive_crosschain_proceeds(
+                        &storage,
+                        sender,
+                        runtime::CrosschainProceeds {
+                            src_chain_id: c.srcChainId,
+                            from: &c.from,
+                            amount: c.amount,
+                            extra_data: &c.extraData,
+                        },
+                    )?;
+                    Ok(alloy_primitives::FixedBytes(
+                        IIntexFactory::onCrosschainTokensReceivedCall::SELECTOR,
+                    ))
+                }),
+                receiveLocalProceeds(c) => mutate_void(&storage, c, caller, |sender, c| {
+                    runtime::receive_local_proceeds(
+                        &storage,
+                        sender,
+                        c.emissionDay,
+                        c.pageIndex,
+                        c.amount,
+                    )
+                }),
+                flush(c) => mutate_void(&storage, c, caller, |_, _| crate::outbox::flush(&storage)),
+                outboxHead(c) => metadata::<IIntexFactory::outboxHeadCall>(|| {
+                    crate::outbox::outbox_head(&storage, c.chainId)
                 }),
             }
         },
@@ -146,5 +159,5 @@ pub fn dispatch(
 fn series_of(storage: &StorageHandle<'_>, intex_id: U256) -> Result<SeriesId> {
     outbe_intex::api::find_series_by_id(storage, intex_id)?
         .map(|record| record.series_id)
-        .ok_or_else(|| outbe_intex::IntexError::SeriesNotFound.into())
+        .ok_or_else(|| outbe_intex::IntexError::IntexNotFound.into())
 }

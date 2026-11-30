@@ -1,42 +1,31 @@
 //! EmissionDay and WorldwideDay lifecycle orchestration.
 
 use alloy_primitives::U256;
-use outbe_emission::schema::metadosis_state;
+use outbe_emission::{api::get_emission_day, schema::metadosis_state, EmissionDay};
 use outbe_primitives::{
     block::BlockRuntimeContext,
     error::{PassFailure, Result},
 };
 use outbe_promislimit::PromisLimitContract;
 use outbe_system_common::time::WorldwideDay;
-use outbe_worldwideday::WorldwideDayContract;
 
 use crate::{
-    errors::{MetadosisCallerError, MetadosisStorageCorruptionError},
-    precompile::IMetadosis,
-    schema::{EmissionDay, MetadosisContract},
+    errors::MetadosisStorageCorruptionError, limits::LoadsCoverage, precompile::IMetadosis,
+    schema::MetadosisContract,
 };
-
-pub(crate) fn date_step_error(
-    err: outbe_system_common::time::TimeError,
-) -> outbe_primitives::error::PrecompileError {
-    match err.date_step() {
-        Some((kind, date_key)) => MetadosisCallerError::DateStep { kind, date_key }.into(),
-        None => outbe_primitives::error::PrecompileError::Fatal(err.to_string()),
-    }
-}
 
 pub(crate) fn validate_metadosis_timestamp(timestamp: u64) -> Result<()> {
     outbe_worldwideday::validate_wwd_timestamp(timestamp)
 }
 
-/// The record of `day` when its Metadosis is due: the allocation gave it its limit, and
+/// The record of `day` when its Metadosis is due: the day started, its offering ended, and
 /// Metadosis has not run.
 pub(crate) fn ready_emission_day(
     metadosis: &MetadosisContract<'_>,
     ctx: &BlockRuntimeContext<'_>,
     day: u32,
 ) -> Result<Option<EmissionDay>> {
-    let Some(record) = metadosis.emission_days().get(day)? else {
+    let Some(record) = get_emission_day(metadosis.storage.clone(), day)? else {
         return Ok(None);
     };
     if record.state != outbe_emission::schema::emission_day_state::PROCESSING
@@ -45,18 +34,16 @@ pub(crate) fn ready_emission_day(
     {
         return Ok(None);
     }
-    verify_record_wwd_backlink(&WorldwideDayContract::new(ctx.storage.clone()), &record)?;
+    verify_record_wwd_backlink(ctx, &record)?;
     Ok(Some(record))
 }
 
-fn verify_record_wwd_backlink(
-    factory: &WorldwideDayContract<'_>,
-    record: &EmissionDay,
-) -> Result<()> {
+fn verify_record_wwd_backlink(ctx: &BlockRuntimeContext<'_>, record: &EmissionDay) -> Result<()> {
     if record.wwd.value() == 0 {
         return Ok(());
     }
-    let Some(wwd_record) = factory.worldwide_days.get(record.wwd)? else {
+    let Some(wwd_record) = outbe_worldwideday::get_worldwide_day(ctx.storage.clone(), record.wwd)?
+    else {
         return Ok(());
     };
     if wwd_record.emission_day != record.day {
@@ -72,61 +59,38 @@ fn verify_record_wwd_backlink(
     Ok(())
 }
 
-pub(crate) fn complete_metadosis(
-    metadosis: &mut MetadosisContract<'_>,
-    emission_day: &EmissionDay,
-) -> Result<()> {
-    if !outbe_agentreward::distribution::has_pending_accruals_for_day(
-        &metadosis.storage,
-        emission_day.day,
-    )? {
-        outbe_emission::api::complete_day_emission_limit(
-            metadosis.storage.clone(),
-            emission_day.day,
-        )?;
-    }
-    Ok(())
-}
-
-/// Ask Desis to cancel the auction of a day whose Metadosis did not complete. A Desis revert does
-/// not stop the failure path: an auction with no brief cancels itself at the end of its reveal stage.
-fn cancel_auction_of(metadosis: &MetadosisContract<'_>, day: u32) -> Result<()> {
+/// Ask Desis to cancel the auction of a day whose Metadosis failed. A Desis revert does not stop
+/// the failure path: an auction with no Desis limit cancels itself at the end of its reveal stage.
+fn cancel_desis_of(metadosis: &MetadosisContract<'_>, day: u32) -> Result<()> {
     let storage = metadosis.storage.clone();
     match storage
         .clone()
-        .with_checkpoint(|| outbe_desis::api::cancel_auction(storage.clone(), day.into()))
+        .with_checkpoint(|| outbe_desis::api::cancel_desis(storage.clone(), day.into()))
     {
         Err(err) if err.record_pass_failure() == PassFailure::Skip => {
-            tracing::warn!(target: "outbe::metadosis", day, error = ?err, "auction cancel skipped");
+            tracing::warn!(target: "outbe::metadosis", day, error = ?err, "Desis cancel skipped");
             Ok(())
         }
         result => result,
     }
 }
 
-pub(crate) fn cancel_metadosis(
-    metadosis: &mut MetadosisContract<'_>,
-    day: u32,
-    reason: u8,
-) -> Result<()> {
-    cancel_auction_of(metadosis, day)?;
-    if metadosis.emission_days().get(day)?.is_some() {
-        let record =
-            outbe_emission::api::record_metadosis_canceled(metadosis.storage.clone(), day)?;
-        if !outbe_agentreward::distribution::has_pending_accruals_for_day(
-            &metadosis.storage,
-            record.day,
-        )? {
-            outbe_emission::api::complete_day_emission_limit(
-                metadosis.storage.clone(),
-                record.day,
-            )?;
-        }
+/// The loads of the day and how its limit covers them and `excess`, or `None` when the day sums
+/// cannot be read.
+fn cover_loads(
+    metadosis: &MetadosisContract<'_>,
+    pending: &EmissionDay,
+    excess: U256,
+) -> Result<Option<(crate::loads::DayLoads, LoadsCoverage)>> {
+    match crate::loads::day_loads(&metadosis.storage, pending.wwd) {
+        Ok(loads) => Ok(Some((
+            loads,
+            LoadsCoverage::of(pending.metadosis_limit_minor(), loads.loads_minor, excess)?,
+        ))),
+        // Only corrupt sealed data fails the read; the whole limit stays with the Nods.
+        Err(err) if err.record_pass_failure() == PassFailure::Skip => Ok(None),
+        Err(err) => Err(err),
     }
-    metadosis.emit(IMetadosis::MetadosisCanceled {
-        emissionDay: day,
-        reason,
-    })
 }
 
 pub(crate) fn fail_metadosis(
@@ -134,31 +98,26 @@ pub(crate) fn fail_metadosis(
     day: u32,
     reason: u8,
 ) -> Result<()> {
-    cancel_auction_of(metadosis, day)?;
-    if let Some(pending) = metadosis.emission_days().get(day)? {
-        let loads_minor = match crate::loads::day_loads(&metadosis.storage, pending.wwd) {
-            Ok(loads) => loads.loads_minor,
-            // An unreadable day sum leaves the whole limit with the Nods: nothing goes back.
-            Err(err) if err.record_pass_failure() == PassFailure::Skip => U256::MAX,
-            Err(err) => return Err(err),
+    cancel_desis_of(metadosis, day)?;
+    if let Some(pending) = get_emission_day(metadosis.storage.clone(), day)? {
+        let excess = outbe_emission::api::excess_nod_loads(metadosis.storage.clone())?;
+        let covered = cover_loads(metadosis, &pending, excess)?;
+        let limit = pending.metadosis_limit_minor();
+        let amounts = match &covered {
+            Some((loads, coverage)) => loads.amounts(limit, coverage.covered_minor, U256::ZERO),
+            None => outbe_emission::api::MetadosisAmounts {
+                nods: U256::MAX,
+                ..Default::default()
+            },
         };
-        let (record, limit_minor) = outbe_emission::api::record_metadosis_failed(
-            metadosis.storage.clone(),
-            day,
-            loads_minor,
-        )?;
-        if !limit_minor.is_zero() {
+        let (_, rest) =
+            outbe_emission::api::record_metadosis_failed(metadosis.storage.clone(), day, amounts)?;
+        if !rest.is_zero() {
             PromisLimitContract::new(metadosis.storage.clone())
-                .add(outbe_promislimit::LimitSource::MetadosisLimit, limit_minor)?;
+                .add(outbe_promislimit::LimitSource::MetadosisLimit, rest)?;
         }
-        if !outbe_agentreward::distribution::has_pending_accruals_for_day(
-            &metadosis.storage,
-            record.day,
-        )? {
-            outbe_emission::api::complete_day_emission_limit(
-                metadosis.storage.clone(),
-                record.day,
-            )?;
+        if let Some((_, coverage)) = covered {
+            crate::loads::carry_excess(metadosis, day, excess, &coverage)?;
         }
     }
     metadosis.emit(IMetadosis::MetadosisFailed {
