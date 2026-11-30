@@ -71,6 +71,10 @@ pub enum IntexFactoryError {
     IntexNotIssued,
     #[error("date step kind {kind} from date key {date_key}")]
     DateStep { kind: u8, date_key: u32 },
+    #[error("target chain {0} is not a valid chain")]
+    InvalidTargetChain(u32),
+    #[error("the target registry is full")]
+    TooManyTargetChains,
 }
 
 pub(crate) fn date_step_error(
@@ -153,6 +157,10 @@ impl From<IntexFactoryError> for PrecompileError {
                 kind,
                 dateKey: date_key,
             }),
+            IntexFactoryError::InvalidTargetChain(chain_id) => {
+                revert_with(I::InvalidTargetChain { chainId: chain_id })
+            }
+            IntexFactoryError::TooManyTargetChains => revert_with(I::TooManyTargetChains {}),
         }
     }
 }

@@ -649,6 +649,25 @@
     "anonymous": false
   },
   {
+    "type": "event",
+    "name": "IntexTargetChainModeSet",
+    "inputs": [
+      {
+        "name": "chainId",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
+      },
+      {
+        "name": "mode",
+        "type": "uint8",
+        "indexed": false,
+        "internalType": "uint8"
+      }
+    ],
+    "anonymous": false
+  },
+  {
     "type": "error",
     "name": "ChainIdExceedsU32",
     "inputs": []
@@ -698,6 +717,17 @@
     "type": "error",
     "name": "IntexSeriesPageCountExceedsU16",
     "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "InvalidTargetChain",
+    "inputs": [
+      {
+        "name": "chainId",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ]
   },
   {
     "type": "error",
@@ -753,6 +783,11 @@
   {
     "type": "error",
     "name": "SettlementDeadlinePassed",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "TooManyTargetChains",
     "inputs": []
   },
   {

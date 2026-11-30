@@ -37,6 +37,8 @@ interface IIntexFactory {
     error MiningSequenceOverflow();
     error MinedUnitsExceedSeries();
     error IntexNotFound();
+    error InvalidTargetChain(uint32 chainId);
+    error TooManyTargetChains();
     error IntexNotIssued();
     error DateStep(uint8 kind, uint32 dateKey);
 
@@ -175,6 +177,9 @@ interface IIntexFactory {
         uint32 forfeitedCount,
         uint256 forfeitedAmountMinor
     );
+
+    /// @notice A vote set the mode of `chainId`: 0 Off, 1 Series, 2 Auctions.
+    event IntexTargetChainModeSet(uint32 indexed chainId, uint8 mode);
 
     /// @notice `sendId` is the Hyperlane message id that CrosschainBridge returned.
     event IntexSeriesSent(
