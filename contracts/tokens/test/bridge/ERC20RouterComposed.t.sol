@@ -5,7 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 
-import {ERC7786TokenBridge} from "../../src/ERC7786TokenBridge.sol";
+import {ERC20Router} from "../../src/ERC20Router.sol";
 import {IERC7786TokenReceiver} from "../../src/interfaces/IERC7786TokenReceiver.sol";
 import {USDT} from "../../src/canonical/USDT.sol";
 import {BridgeableERC20Stable} from "../../src/synthetic/BridgeableERC20Stable.sol";
@@ -58,7 +58,7 @@ contract MockTokenReceiver is IERC7786TokenReceiver {
     }
 }
 
-contract ERC7786TokenBridgeComposedTest is Test {
+contract ERC20RouterComposedTest is Test {
     uint32 internal constant BNB = 56;
     uint32 internal constant OUTBE = 12_121;
 
@@ -69,8 +69,8 @@ contract ERC7786TokenBridgeComposedTest is Test {
 
     USDT internal usdt;
     BridgeableERC20Stable internal usdt0;
-    ERC7786TokenBridge internal bnbUsdtBridge;
-    ERC7786TokenBridge internal outbeUsdt0Bridge;
+    ERC20Router internal bnbUsdtBridge;
+    ERC20Router internal outbeUsdt0Bridge;
 
     MockTokenReceiver internal receiver;
 
@@ -81,16 +81,16 @@ contract ERC7786TokenBridgeComposedTest is Test {
         outbeGateway.setRemoteBridge(BNB, bnbGateway);
 
         usdt = new USDT();
-        ERC7786TokenBridge.Peer[] memory peers = new ERC7786TokenBridge.Peer[](1);
-        peers[0] = ERC7786TokenBridge.Peer(OUTBE, _nextAddress(4));
+        ERC20Router.RemoteRouter[] memory peers = new ERC20Router.RemoteRouter[](1);
+        peers[0] = TokenBridgeProxy.remote(OUTBE, _nextAddress(4));
         bnbUsdtBridge = TokenBridgeProxy.deploy(
-            address(usdt), address(bnbGateway), ERC7786TokenBridge.TokenBridgeMode.LockUnlock, address(this), peers
+            address(usdt), address(bnbGateway), ERC20Router.TokenBridgeMode.LockUnlock, address(this), peers
         );
 
         usdt0 = new BridgeableERC20Stable("USDT0", "USDT0", 6, 840, _nextAddress(2));
-        peers[0] = ERC7786TokenBridge.Peer(BNB, address(bnbUsdtBridge));
+        peers[0] = TokenBridgeProxy.remote(BNB, address(bnbUsdtBridge));
         outbeUsdt0Bridge = TokenBridgeProxy.deploy(
-            address(usdt0), address(outbeGateway), ERC7786TokenBridge.TokenBridgeMode.BurnMint, address(this), peers
+            address(usdt0), address(outbeGateway), ERC20Router.TokenBridgeMode.BurnMint, address(this), peers
         );
 
         receiver = new MockTokenReceiver(IERC20(address(usdt0)));
@@ -116,11 +116,11 @@ contract ERC7786TokenBridgeComposedTest is Test {
         assertEq(receiver.balanceAtHook(), amount);
     }
 
-    /// @dev The transport sends the extra fee to the refundAddress attribute, so it must be the user.
-    function test_Send_NamesTheCallerAsTheRefundAddress() public {
+    /// @dev The transport sends the extra fee to the returnAddress attribute, so it must be the user.
+    function test_Send_NamesTheCallerAsTheReturnAddress() public {
         uint256 amount = 100e6;
         usdt.mint(alice, 2 * amount);
-        bytes memory expected = abi.encodeWithSelector(bytes4(keccak256("refundAddress(address)")), alice);
+        bytes memory expected = abi.encodeWithSelector(bytes4(keccak256("returnAddress(address)")), alice);
 
         vm.startPrank(alice);
         usdt.approve(address(bnbUsdtBridge), 2 * amount);
@@ -148,7 +148,7 @@ contract ERC7786TokenBridgeComposedTest is Test {
         usdt.mint(alice, 1);
         vm.startPrank(alice);
         usdt.approve(address(bnbUsdtBridge), 1);
-        vm.expectRevert(ERC7786TokenBridge.EmptyExtraData.selector);
+        vm.expectRevert(ERC20Router.EmptyExtraData.selector);
         bnbUsdtBridge.sendAndCall(OUTBE, address(receiver), 1, "", 0);
         vm.stopPrank();
     }
@@ -158,7 +158,7 @@ contract ERC7786TokenBridgeComposedTest is Test {
 
         vm.startPrank(alice);
         usdt.approve(address(bnbUsdtBridge), 1);
-        vm.expectRevert(abi.encodeWithSelector(ERC7786TokenBridge.InvalidRecipient.selector, address(0)));
+        vm.expectRevert(abi.encodeWithSelector(ERC20Router.InvalidRecipient.selector, address(0)));
         bnbUsdtBridge.sendAndCall(OUTBE, address(0), 1, abi.encode(uint32(1)), 0);
         vm.stopPrank();
 

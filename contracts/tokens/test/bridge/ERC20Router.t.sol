@@ -7,7 +7,7 @@ import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 
-import {ERC7786TokenBridge} from "../../src/ERC7786TokenBridge.sol";
+import {ERC20Router} from "../../src/ERC20Router.sol";
 import {USDT} from "../../src/canonical/USDT.sol";
 import {BridgeableERC20Stable} from "../../src/synthetic/BridgeableERC20Stable.sol";
 import {WCOEN as NativeWCOEN} from "../../src/canonical/WCOEN.sol";
@@ -36,9 +36,9 @@ contract FeeOnTransferToken is ERC20("Fee", "FEE") {
     }
 }
 
-contract ERC7786TokenBridgeTest is Test {
-    ERC7786TokenBridge.TokenBridgeMode internal constant LOCK = ERC7786TokenBridge.TokenBridgeMode.LockUnlock;
-    ERC7786TokenBridge.TokenBridgeMode internal constant BURN = ERC7786TokenBridge.TokenBridgeMode.BurnMint;
+contract ERC20RouterTest is Test {
+    ERC20Router.TokenBridgeMode internal constant LOCK = ERC20Router.TokenBridgeMode.LockUnlock;
+    ERC20Router.TokenBridgeMode internal constant BURN = ERC20Router.TokenBridgeMode.BurnMint;
 
     uint32 internal constant BNB = 97;
     uint32 internal constant OUTBE = 54322345;
@@ -52,17 +52,17 @@ contract ERC7786TokenBridgeTest is Test {
 
     USDT internal usdt;
     BridgeableERC20Stable internal usdt0;
-    ERC7786TokenBridge internal bnbUsdtBridge;
-    ERC7786TokenBridge internal outbeUsdt0Bridge;
+    ERC20Router internal bnbUsdtBridge;
+    ERC20Router internal outbeUsdt0Bridge;
 
     NativeWCOEN internal outbeWcoen;
     SyntheticWCOEN internal bnbWcoen;
-    ERC7786TokenBridge internal outbeWcoenBridge;
-    ERC7786TokenBridge internal bnbWcoenBridge;
+    ERC20Router internal outbeWcoenBridge;
+    ERC20Router internal bnbWcoenBridge;
 
     MockStablecoin internal stable;
-    ERC7786TokenBridge internal bnbStableBridge;
-    ERC7786TokenBridge internal outbeStableBridge;
+    ERC20Router internal bnbStableBridge;
+    ERC20Router internal outbeStableBridge;
 
     function setUp() public {
         bnbGateway = new MockERC7786Bridge(BNB);
@@ -166,10 +166,10 @@ contract ERC7786TokenBridgeTest is Test {
         assertEq(bnbWcoen.balanceOf(DEAD_ADDRESS), 0);
         assertEq(bnbWcoen.totalSupply(), 0);
         assertEq(address(bnbGateway).balance, 1);
-        // The transport sends the extra fee to the refundAddress attribute: the caller of burnDead.
+        // The transport sends the extra fee to the returnAddress attribute: the caller of burnDead.
         assertEq(
             bnbGateway.lastFirstAttribute(),
-            abi.encodeWithSelector(bytes4(keccak256("refundAddress(address)")), intruder)
+            abi.encodeWithSelector(bytes4(keccak256("returnAddress(address)")), intruder)
         );
         assertEq(outbeWcoen.balanceOf(address(outbeWcoenBridge)), 0);
         assertEq(outbeWcoen.balanceOf(DEAD_ADDRESS), 0);
@@ -184,7 +184,7 @@ contract ERC7786TokenBridgeTest is Test {
 
     function test_RevertWhen_SendBurnedFromNonToken() public {
         vm.prank(intruder);
-        vm.expectRevert(abi.encodeWithSelector(ERC7786TokenBridge.UnauthorizedToken.selector, intruder));
+        vm.expectRevert(abi.encodeWithSelector(ERC20Router.UnauthorizedToken.selector, intruder));
         bnbWcoenBridge.sendBurned(OUTBE, 1, intruder);
     }
 
@@ -199,7 +199,7 @@ contract ERC7786TokenBridgeTest is Test {
 
         vm.startPrank(sourceAddr);
         usdt.approve(address(bnbUsdtBridge), 1);
-        vm.expectRevert(abi.encodeWithSelector(ERC7786TokenBridge.InvalidRecipient.selector, address(0)));
+        vm.expectRevert(abi.encodeWithSelector(ERC20Router.InvalidRecipient.selector, address(0)));
         bnbUsdtBridge.send(OUTBE, address(0), 1);
         vm.stopPrank();
 
@@ -209,7 +209,7 @@ contract ERC7786TokenBridgeTest is Test {
 
     function test_RevertWhen_ReceiveFromNonBridge() public {
         vm.prank(intruder);
-        vm.expectRevert(abi.encodeWithSelector(ERC7786TokenBridge.UnauthorizedBridge.selector, intruder));
+        vm.expectRevert(abi.encodeWithSelector(ERC20Router.UnauthorizedBridge.selector, intruder));
         outbeUsdt0Bridge.receiveMessage(bytes32(0), _interop(BNB, address(bnbUsdtBridge)), "");
     }
 
@@ -217,13 +217,13 @@ contract ERC7786TokenBridgeTest is Test {
         bytes memory wrongSender = _interop(BNB, intruder);
 
         vm.prank(address(outbeGateway));
-        vm.expectRevert(abi.encodeWithSelector(ERC7786TokenBridge.UnauthorizedRemoteBridge.selector, wrongSender));
+        vm.expectRevert(abi.encodeWithSelector(ERC20Router.UnauthorizedRemoteRouter.selector, wrongSender));
         outbeUsdt0Bridge.receiveMessage(bytes32(0), wrongSender, "");
     }
 
     function test_FeeOnTransferLock_CreditsReceivedAmount() public {
         FeeOnTransferToken feeToken = new FeeOnTransferToken();
-        ERC7786TokenBridge feeBridge = _bridge(address(feeToken), bnbGateway, LOCK, OUTBE, _nextAddress(4));
+        ERC20Router feeBridge = _bridge(address(feeToken), bnbGateway, LOCK, OUTBE, _nextAddress(4));
         BridgeableERC20 feeSynthetic = new BridgeableERC20("Fee", "FEE", 6, _nextAddress(2));
         _bridge(address(feeSynthetic), outbeGateway, BURN, BNB, address(feeBridge));
         feeToken.mint(sourceAddr, 100e6);
@@ -237,21 +237,32 @@ contract ERC7786TokenBridgeTest is Test {
         assertEq(feeSynthetic.balanceOf(targetAddr), 99e6);
     }
 
-    function test_AddPeer_ConnectsNewDomain() public {
-        address peer = makeAddr("peer");
-        bnbUsdtBridge.addPeer(1, peer);
-        assertEq(bnbUsdtBridge.remoteBridges(1), peer);
+    /// @dev A new call replaces the router: the old one is no longer trusted. An empty interop
+    ///      disconnects the chain.
+    function test_SetRemoteRouter_ReplacesAndClears() public {
+        bytes memory oldRouter = _interop(BNB, address(bnbUsdtBridge));
+        outbeUsdt0Bridge.setRemoteRouter(BNB, _interop(BNB, intruder));
+        assertEq(outbeUsdt0Bridge.remoteRouter(BNB), _interop(BNB, intruder));
+
+        vm.prank(address(outbeGateway));
+        vm.expectRevert(abi.encodeWithSelector(ERC20Router.UnauthorizedRemoteRouter.selector, oldRouter));
+        outbeUsdt0Bridge.receiveMessage(bytes32(0), oldRouter, "");
+
+        outbeUsdt0Bridge.setRemoteRouter(BNB, "");
+        assertEq(outbeUsdt0Bridge.remoteRouter(BNB).length, 0);
+        vm.expectRevert(abi.encodeWithSelector(ERC20Router.RemoteRouterNotSet.selector, BNB));
+        outbeUsdt0Bridge.quoteSend(BNB, targetAddr, 1, "", 0);
     }
 
-    function test_RevertWhen_AddPeerChangesExistingPeer() public {
-        vm.expectRevert(abi.encodeWithSelector(ERC7786TokenBridge.InvalidPeer.selector, OUTBE));
-        bnbUsdtBridge.addPeer(OUTBE, intruder);
+    function test_RevertWhen_SetRemoteRouterChainMismatch() public {
+        vm.expectRevert(abi.encodeWithSelector(ERC20Router.RemoteRouterChainMismatch.selector, 1, 2));
+        bnbUsdtBridge.setRemoteRouter(1, _interop(2, intruder));
     }
 
-    function test_RevertWhen_AddPeerByNonOwner() public {
+    function test_RevertWhen_SetRemoteRouterByNonOwner() public {
         vm.prank(intruder);
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, intruder));
-        bnbUsdtBridge.addPeer(1, intruder);
+        bnbUsdtBridge.setRemoteRouter(1, _interop(1, intruder));
     }
 
     function test_RevertWhen_LockSideHasNoAllowance() public {
@@ -321,7 +332,7 @@ contract ERC7786TokenBridgeTest is Test {
         uint8 local = outbeStableBridge.tokenDecimals();
 
         vm.prank(address(outbeGateway));
-        vm.expectRevert(abi.encodeWithSelector(ERC7786TokenBridge.DecimalsMismatch.selector, local + 12, local));
+        vm.expectRevert(abi.encodeWithSelector(ERC20Router.DecimalsMismatch.selector, local + 12, local));
         outbeStableBridge.receiveMessage(
             bytes32(0),
             _interop(BNB, address(bnbStableBridge)),
@@ -334,11 +345,7 @@ contract ERC7786TokenBridgeTest is Test {
 
         bnbStableBridge = _bridge(address(usdt), bnbGateway, LOCK, OUTBE, _nextAddress(3));
         outbeStableBridge = _bridge(
-            address(stable),
-            outbeGateway,
-            ERC7786TokenBridge.TokenBridgeMode.IssuerBurnMint,
-            BNB,
-            address(bnbStableBridge)
+            address(stable), outbeGateway, ERC20Router.TokenBridgeMode.IssuerBurnMint, BNB, address(bnbStableBridge)
         );
 
         // The issuer side is authorized by role, not by a token->bridge link.
@@ -364,16 +371,16 @@ contract ERC7786TokenBridgeTest is Test {
         return vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + skip);
     }
 
-    /// @dev A bridge owned by this test, with one peer.
+    /// @dev A router owned by this test, with one remote router.
     function _bridge(
         address token,
         MockERC7786Bridge gateway,
-        ERC7786TokenBridge.TokenBridgeMode mode,
+        ERC20Router.TokenBridgeMode mode,
         uint32 peerDomain,
         address peer
-    ) internal returns (ERC7786TokenBridge) {
-        ERC7786TokenBridge.Peer[] memory peers = new ERC7786TokenBridge.Peer[](1);
-        peers[0] = ERC7786TokenBridge.Peer(peerDomain, peer);
+    ) internal returns (ERC20Router) {
+        ERC20Router.RemoteRouter[] memory peers = new ERC20Router.RemoteRouter[](1);
+        peers[0] = TokenBridgeProxy.remote(peerDomain, peer);
         return TokenBridgeProxy.deploy(token, address(gateway), mode, address(this), peers);
     }
 

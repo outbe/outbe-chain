@@ -9,7 +9,7 @@ import {BaseRouter} from "./BaseRouter.sol";
 import {RouterMessage} from "../libs/RouterMessage.sol";
 import {TypeCasts} from "../libs/TypeCasts.sol";
 import {IGatewayQuote} from "@crosschain/interfaces/IGatewayQuote.sol";
-import {REFUND_ADDRESS_ATTR} from "@shared/GatewayAttributes.sol";
+import {RETURN_ADDRESS_ATTR} from "@shared/GatewayAttributes.sol";
 
 /**
  * @title Router
@@ -158,9 +158,9 @@ contract Router is BaseRouter, UUPSUpgradeable, IERC7786Recipient {
     // ============ Internal ============
 
     function _send(uint32 _domain, bytes memory _payload) internal {
-        // The refundAddress attribute of the hub: the transport sends the extra fee back to the caller.
+        // The returnAddress attribute of the hub: the transport sends the extra fee back to the caller.
         bytes[] memory attributes = new bytes[](1);
-        attributes[0] = abi.encodeWithSelector(REFUND_ADDRESS_ATTR, msg.sender);
+        attributes[0] = abi.encodeWithSelector(RETURN_ADDRESS_ATTR, msg.sender);
         bridge.sendMessage{value: msg.value}(_remoteRouter(_domain), _payload, attributes);
     }
 

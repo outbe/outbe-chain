@@ -109,7 +109,7 @@
       {
         "name": "",
         "type": "address",
-        "internalType": "contract IERC7786TokenBridge"
+        "internalType": "contract IERC20Router"
       }
     ],
     "stateMutability": "view"

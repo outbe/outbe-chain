@@ -7,7 +7,8 @@ import {console2} from "forge-std/console2.sol";
 import {Create3Factory} from "@shared/Create3Factory.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
 import {CROSSCHAIN_BRIDGE, ICrosschainBridge} from "@precompiles/ICrosschainBridge.sol";
-import {ERC7786TokenBridge} from "../../src/ERC7786TokenBridge.sol";
+import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
+import {ERC20Router} from "../../src/ERC20Router.sol";
 
 enum SyntheticSource {
     Erc7802,
@@ -86,19 +87,21 @@ abstract contract BaseRoute is Script {
         return abi.decode(vm.rpc(outbe, "eth_call", params), (address));
     }
 
-    /// @dev One peer per `REMOTE_CHAIN_IDS` entry other than this chain. CREATE3 puts the peer at
-    ///      `tokenBridge` on every chain.
-    function _bridgePeers(address tokenBridge) internal view returns (ERC7786TokenBridge.Peer[] memory peers) {
+    /// @dev One remote router per `REMOTE_CHAIN_IDS` entry other than this chain. CREATE3 puts the
+    ///      router at `tokenBridge` on every chain.
+    function _remoteRouters(address tokenBridge) internal view returns (ERC20Router.RemoteRouter[] memory peers) {
         uint256[] memory remotes = vm.envUint("REMOTE_CHAIN_IDS", ",");
         uint256 count;
         for (uint256 i = 0; i < remotes.length; i++) {
             if (remotes[i] != block.chainid) count++;
         }
-        peers = new ERC7786TokenBridge.Peer[](count);
+        peers = new ERC20Router.RemoteRouter[](count);
         count = 0;
         for (uint256 i = 0; i < remotes.length; i++) {
             if (remotes[i] != block.chainid) {
-                peers[count++] = ERC7786TokenBridge.Peer(_toDomain(remotes[i]), tokenBridge);
+                peers[count++] = ERC20Router.RemoteRouter(
+                    _toDomain(remotes[i]), InteroperableAddress.formatEvmV1(remotes[i], tokenBridge)
+                );
             }
         }
     }
@@ -220,23 +223,18 @@ abstract contract BaseRoute is Script {
         }
 
         if (tokenBridge.code.length == 0) {
-            address impl = address(new ERC7786TokenBridge(token, hub, _bridgeMode(spec, canonical)));
-            bytes memory init =
-                abi.encodeCall(ERC7786TokenBridge.initialize, (_bridgeOwner(), _bridgePeers(tokenBridge)));
+            address impl = address(new ERC20Router(token, hub, _bridgeMode(spec, canonical)));
+            bytes memory init = abi.encodeCall(ERC20Router.initialize, (_bridgeOwner(), _remoteRouters(tokenBridge)));
             Create3Proxy.deploy(Create3Factory(factory), bridgeSalt, impl, init);
         }
     }
 
     /// @dev The canonical side always takes custody. The synthetic side follows how its token is
     ///      issued.
-    function _bridgeMode(RouteSpec memory spec, bool canonical)
-        internal
-        pure
-        returns (ERC7786TokenBridge.TokenBridgeMode)
-    {
-        if (canonical) return ERC7786TokenBridge.TokenBridgeMode.LockUnlock;
-        if (spec.syntheticSource == SyntheticSource.Erc7802) return ERC7786TokenBridge.TokenBridgeMode.BurnMint;
-        return ERC7786TokenBridge.TokenBridgeMode.IssuerBurnMint;
+    function _bridgeMode(RouteSpec memory spec, bool canonical) internal pure returns (ERC20Router.TokenBridgeMode) {
+        if (canonical) return ERC20Router.TokenBridgeMode.LockUnlock;
+        if (spec.syntheticSource == SyntheticSource.Erc7802) return ERC20Router.TokenBridgeMode.BurnMint;
+        return ERC20Router.TokenBridgeMode.IssuerBurnMint;
     }
 
     function _logRoute(string memory prefix, address token, address tokenBridge) internal pure {
