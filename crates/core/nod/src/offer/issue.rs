@@ -93,6 +93,26 @@ fn day_load_sum(
         .map_err(|err| ProcessError::DayLoadUnreadable(err).into())
 }
 
+/// The load of a Nod of `nominal`: 32% of it within the rest of the Metadosis limit of the day,
+/// or the status that refuses the offer.
+fn capped_load(
+    nod_state_key: &StateKeyHandle,
+    request: &IssueNodAtOfferRequestV1,
+    nominal: U256,
+) -> OfferResult<Result<U256, NodAtOfferStatusV1>> {
+    let load = nod_load_of(nominal);
+    if load.is_zero() {
+        return Ok(Err(NodAtOfferStatusV1::LoadBelowOneMinorUnit));
+    }
+    let rest = request
+        .metadosis_limit_minor
+        .saturating_sub(day_load_sum(nod_state_key, request)?);
+    if rest.is_zero() {
+        return Ok(Err(NodAtOfferStatusV1::MetadosisLimitReached));
+    }
+    Ok(Ok(load.min(rest)))
+}
+
 /// Decrypt `request.offer`, price it and encrypt its Nod. A failed offer is not an error.
 pub fn issue_nod_at_offer(
     key: &OfferKeyMaterial<'_>,
@@ -145,21 +165,10 @@ fn issue(
         Err(ComputeError::NominalRoundsToZero) => U256::ZERO,
         Err(err) => return Err(err.into()),
     };
-    let load = nod_load_of(nominal);
-    if load.is_zero() {
-        return Ok(NodAtOfferResultV1::refused(
-            NodAtOfferStatusV1::LoadBelowOneMinorUnit,
-        ));
-    }
-    let rest = request
-        .metadosis_limit_minor
-        .saturating_sub(day_load_sum(nod_state_key, request)?);
-    if rest.is_zero() {
-        return Ok(NodAtOfferResultV1::refused(
-            NodAtOfferStatusV1::MetadosisLimitReached,
-        ));
-    }
-    let load = load.min(rest);
+    let load = match capped_load(nod_state_key, request, nominal)? {
+        Ok(load) => load,
+        Err(status) => return Ok(NodAtOfferResultV1::refused(status)),
+    };
     let series_id = SeriesId::for_pair(
         request.emission_day,
         offer.issuance_currency,
