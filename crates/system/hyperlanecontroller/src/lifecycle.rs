@@ -1,8 +1,8 @@
-//! Entry points for the begin-block system phases. Non-fatal bridge failures
-//! are best effort (logged so the next block retries), whereas node-local
+//! Entry points for the begin-block system phases. A non-fatal bridge failure
+//! is best effort: the step logs it and emits its Failed event. Node-local
 //! storage or fatal invariant failures propagate and abort the block.
 
-use alloy_primitives::U256;
+use alloy_primitives::{Bytes, U256};
 use alloy_sol_types::SolCall;
 use outbe_primitives::block::BlockRuntimeContext;
 use outbe_primitives::error::{PrecompileError, Result};
@@ -40,6 +40,11 @@ pub fn sync_validators(ctx: &BlockRuntimeContext) -> Result<()> {
             %error,
             "hyperlane validator sync skipped"
         );
+        HyperlaneControllerContract::new(ctx.storage.clone()).emit(
+            IHyperlaneController::ValidatorsAndThresholdApplyFailed {
+                errorData: revert_data(error),
+            },
+        )?;
     }
     Ok(())
 }
@@ -68,14 +73,27 @@ pub fn run_liveness_window(ctx: &BlockRuntimeContext) -> Result<()> {
         }
         Ok(_) => {}
         Err(error) if should_propagate_hyperlane_error(&error) => return Err(error),
-        Err(error) => tracing::warn!(
-            target: "outbe::hyperlane",
-            block = ctx.block.block_number,
-            %error,
-            "hyperlane liveness window skipped"
-        ),
+        Err(error) => {
+            tracing::warn!(
+                target: "outbe::hyperlane",
+                block = ctx.block.block_number,
+                %error,
+                "hyperlane liveness window skipped"
+            );
+            controller.emit(IHyperlaneController::LivenessCheckFailed {
+                errorData: revert_data(error),
+            })?;
+        }
     }
     Ok(())
+}
+
+/// The raw revert data of `error`, or its text when it has none.
+fn revert_data(error: PrecompileError) -> Bytes {
+    match error {
+        PrecompileError::RevertBytes(bytes) => bytes,
+        other => Bytes::from(other.to_string().into_bytes()),
+    }
 }
 
 /// Begin-block step of the Hyperlane liveness verdict.

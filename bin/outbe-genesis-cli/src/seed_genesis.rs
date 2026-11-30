@@ -136,6 +136,15 @@ fn validate_seed_keys(seed: &Value) -> Result<(), GenesisError> {
             "intex_factory was renamed to intex_profile",
         ));
     }
+    if seed_obj
+        .get("hyperlane_controller")
+        .and_then(Value::as_object)
+        .is_some_and(|hc| hc.contains_key("admin"))
+    {
+        return Err(GenesisError::validation(
+            "hyperlane_controller.admin was renamed to hyperlane_controller.deployer",
+        ));
+    }
 
     let mut allowed: BTreeSet<&str> = SEED_SECTIONS.iter().copied().collect();
     allowed.insert("hyperlane_controller");

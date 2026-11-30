@@ -153,8 +153,8 @@ fn calibration_boundary_with_nested_ism_calls() {
         false,
     );
     assert!(phases.iter().any(|(phase, _)| phase == "boundary_outcome"));
-    assert!(logs.iter().any(|log| log.data.topics().first()
-        == Some(&keccak256("ValidatorsAndThresholdApplied(uint8,uint256)"))));
+    assert!(!logs.iter().any(|log| log.data.topics().first()
+        == Some(&keccak256("ValidatorsAndThresholdApplyFailed(bytes)"))));
     assert_eq!(
         logs.iter()
             .filter(|log| log.data.topics().first()

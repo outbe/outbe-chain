@@ -23,8 +23,8 @@ use outbe_system_common::addresses::HYPERLANE_CONTROLLER_ADDRESS;
 ///   8: validator_announce_by_domain - mapping(domain => ValidatorAnnounce on
 ///      that chain), where validators publish the location of their signed
 ///      checkpoints for that domain. Zero = absent
-///   9: bootstrap_admin - the only caller allowed to `initialize`. Genesis
-///      seeds it. Zero = nobody can initialize
+///   9: deployer - the deployer key, the only caller allowed to `initialize`.
+///      Genesis seeds it. Zero = nobody can initialize
 ///  10: approved_payload - mapping(proposal id => keccak256 of the approved
 ///      action payload). Zero = none or already applied
 ///  11: unlock_at - mapping(proposal id => first block where `applyApproved`
@@ -81,7 +81,7 @@ pub struct HyperlaneControllerContract {
     pub validator_announce_by_domain: outbe_primitives::storage::dsl::Map<u32, Address>,
 
     #[attribute(order = 9)]
-    pub bootstrap_admin: outbe_primitives::storage::dsl::Value<Address>,
+    pub deployer: outbe_primitives::storage::dsl::Value<Address>,
 
     #[attribute(order = 10)]
     pub approved_payload: outbe_primitives::storage::dsl::Map<U256, B256>,

@@ -9,7 +9,9 @@
 use alloy_primitives::{address, Address, Bytes, B256, U256};
 use alloy_sol_types::{SolCall, SolError, SolEvent, SolValue};
 use outbe_hyperlanecontroller::precompile::{dispatch as hub_dispatch, IHyperlaneController};
-use outbe_hyperlanecontroller::sol_ext::{IInterchainAccountRouter, IOwnable, IStorageMultisigIsm};
+use outbe_hyperlanecontroller::sol_ext::{
+    IHyperlaneRouter, IInterchainAccountRouter, IOwnable, IStorageMultisigIsm,
+};
 use outbe_hyperlanecontroller::HyperlaneControllerContract;
 
 use crate::precompile::ICrosschainBridge::Call;
@@ -62,10 +64,16 @@ fn provider() -> HashMapStorageProvider {
 fn stub_pre_initialize(p: &mut HashMapStorageProvider) {
     StorageHandle::enter(p, |storage| {
         HyperlaneControllerContract::new(storage)
-            .bootstrap_admin
+            .deployer
             .write(deployer())
             .unwrap();
     });
+    // The deployer enrolled the ICA router of each remote chain.
+    p.stub_sub_call_at_selector(
+        ica_router(),
+        IHyperlaneRouter::routersCall::SELECTOR,
+        Bytes::from(Address::repeat_byte(0xe0).into_word().abi_encode()),
+    );
     p.stub_sub_call_at_selector(
         ica_router(),
         IInterchainAccountRouter::quoteGasPaymentCall::SELECTOR,
