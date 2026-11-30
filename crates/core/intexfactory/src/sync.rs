@@ -46,31 +46,12 @@ pub fn send_series_sync(ctx: &BlockRuntimeContext) -> Result<()> {
         }
         let mut cursor = stored.min(outbe_intex::api::total_series(storage)?);
         while cursor > 0 && budget.fits_writes(1) {
-            let mut series = Vec::new();
-            let mut called_at = Vec::new();
-            while cursor > 0 && series.len() < MAX_SERIES_PER_MESSAGE && budget.visit() {
-                cursor -= 1;
-                let id = outbe_intex::api::series_id_at(storage, cursor)?;
-                let record = outbe_intex::api::get_series(storage, id)?;
-                let stamp = outbe_intex::api::call_stamp(storage, &record)?;
-                match stamp.state(now) {
-                    IntexState::Forfeited => continue,
-                    IntexState::Called => called_at.push(stamp.called_at),
-                    IntexState::Issued => called_at.push(0),
-                }
-                series.push(payload(&record)?);
-            }
-            if series.is_empty() {
+            let batch = next_batch(storage, &mut cursor, now, &mut budget)?;
+            if batch.series.is_empty() {
                 break;
             }
             budget.admit_writes(1);
-            crate::outbox::push_to(
-                storage,
-                &[chain_id],
-                Label::new(MSG_INTEX_SERIES_SYNC, 0, [series.len() as u32, 0, 0]),
-                crate::transport::gas::intex_series_sync(series.len()),
-                &encode_intex_series_sync(&series, &called_at)?,
-            )?;
+            batch.push(storage, chain_id)?;
         }
         if cursor == 0 {
             factory.sync_cursor.clear(&chain_id)?;
@@ -79,6 +60,48 @@ pub fn send_series_sync(ctx: &BlockRuntimeContext) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[derive(Default)]
+struct Batch {
+    series: Vec<IntexSeriesParams>,
+    called_at: Vec<u64>,
+}
+
+impl Batch {
+    fn push(&self, storage: &StorageHandle<'_>, chain_id: u32) -> Result<()> {
+        crate::outbox::push_to(
+            storage,
+            &[chain_id],
+            Label::new(MSG_INTEX_SERIES_SYNC, 0, [self.series.len() as u32, 0, 0]),
+            crate::transport::gas::intex_series_sync(self.series.len()),
+            &encode_intex_series_sync(&self.series, &self.called_at)?,
+        )
+    }
+}
+
+/// The live series below `cursor`, walking down, up to one message and the visits left.
+fn next_batch(
+    storage: &StorageHandle<'_>,
+    cursor: &mut u32,
+    now: u64,
+    budget: &mut PassBudget,
+) -> Result<Batch> {
+    let mut batch = Batch::default();
+    while *cursor > 0 && batch.series.len() < MAX_SERIES_PER_MESSAGE && budget.visit() {
+        *cursor -= 1;
+        let id = outbe_intex::api::series_id_at(storage, *cursor)?;
+        let record = outbe_intex::api::get_series(storage, id)?;
+        let stamp = outbe_intex::api::call_stamp(storage, &record)?;
+        let called_at = match stamp.state(now) {
+            IntexState::Forfeited => continue,
+            IntexState::Called => stamp.called_at,
+            IntexState::Issued => 0,
+        };
+        batch.series.push(payload(&record)?);
+        batch.called_at.push(called_at);
+    }
+    Ok(batch)
 }
 
 fn payload(record: &SeriesRecord) -> Result<IntexSeriesParams> {
