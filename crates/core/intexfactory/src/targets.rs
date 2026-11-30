@@ -63,9 +63,8 @@ pub fn target_mode(storage: &StorageHandle<'_>, chain_id: u32) -> Result<Option<
         .map(|(_, mode)| mode))
 }
 
-/// Sets the mode of `chain_id`: in place for a chain the registry has, appended for a new one.
-/// The registry keeps an Off chain, so its outboxes stay reachable. A chain that leaves Off
-/// gets the live series by sync.
+/// Sets the mode of `chain_id` in place or appends a new chain; an Off chain stays, so its
+/// outboxes stay reachable. A chain that leaves Off gets the live series by sync.
 pub fn set_target_chain(
     storage: &StorageHandle<'_>,
     chain_id: u32,
