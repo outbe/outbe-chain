@@ -1,6 +1,6 @@
 import { ethers, JsonRpcProvider, formatUnits } from 'ethers';
 import { chains, privateKey, ROUTER } from '../../config';
-import { Router__factory, SolverEscrow__factory } from '../../typechain';
+import { IntentRouter__factory, SolverEscrow__factory } from '../../typechain';
 import { getTokenDecimals, getTokenSymbol } from '../../lib/common';
 
 /**
@@ -39,7 +39,7 @@ async function main() {
     process.exit(1);
   }
 
-  const router = Router__factory.connect(ethers.getAddress(ROUTER), provider);
+  const router = IntentRouter__factory.connect(ethers.getAddress(ROUTER), provider);
   const escrowAddress = await router.SOLVER_ESCROW();
   if (escrowAddress === ethers.ZeroAddress) {
     console.error('SolverEscrow not configured on router', ROUTER);
@@ -49,7 +49,7 @@ async function main() {
   const escrow = SolverEscrow__factory.connect(ethers.getAddress(escrowAddress), provider);
   const tokens = tokensArg.split(',').map((t) => t.trim() === 'native' ? ethers.ZeroAddress : ethers.getAddress(t.trim()));
 
-  const balances = await escrow.getBalances(solver, tokens);
+  const balances = await escrow.balances(solver, tokens);
   const collateralBps = await escrow.collateralBps();
 
   console.log(`  Chain:         ${chain.name}`);

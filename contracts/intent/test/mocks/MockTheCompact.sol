@@ -6,7 +6,7 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {AllocatedTransfer, Claim} from "the-compact/src/types/Claims.sol";
 
 /// @notice Mock for The Compact contract.
-/// @dev Supports both Router flows (depositERC20/depositNative/allocatedTransfer)
+/// @dev Supports both IntentRouter flows (depositERC20/depositNative/allocatedTransfer)
 ///      and Escrow flows (depositERC20AndRegisterFor/depositNativeAndRegisterFor/claim/balanceOf).
 ///      Also supports ERC6909 operator approval and transferFrom.
 contract MockTheCompact {
@@ -123,7 +123,7 @@ contract MockTheCompact {
         balanceOf[recipient][id] += msg.value;
     }
 
-    // ============ Escrow-style deposits (with registration - kept for Router tests) ============
+    // ============ Escrow-style deposits (with registration - kept for IntentRouter tests) ============
 
     function depositERC20AndRegisterFor(
         address recipient,
@@ -156,7 +156,7 @@ contract MockTheCompact {
         return (id, bytes32(0));
     }
 
-    // ============ Claim (escrow withdrawal - kept for Router tests) ============
+    // ============ Claim (escrow withdrawal - kept for IntentRouter tests) ============
 
     function claim(Claim calldata claimPayload) external returns (bytes32) {
         require(!nonceConsumed[claimPayload.nonce], "MockTheCompact: nonce already consumed");

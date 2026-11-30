@@ -7,7 +7,7 @@ import {console2} from "forge-std/console2.sol";
 import {Create3Factory} from "@shared/Create3Factory.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
 import {SALT_VERSION} from "@shared/SaltVersion.sol";
-import {Auction} from "../src/Auction.sol";
+import {IntentAuction} from "../src/IntentAuction.sol";
 import {IntentCreate3} from "./IntentCreate3.sol";
 
 /// @dev Deployment script for standalone Auction contract, a UUPS proxy at a CREATE3 address. A
@@ -42,10 +42,11 @@ contract DeployAuction is Script {
             Create3Proxy.deploy(
                 Create3Factory(factory),
                 IntentCreate3.salt(IntentCreate3.AUCTION, salt),
-                address(new Auction()),
-                abi.encodeCall(Auction.initialize, (auctionOwner))
+                // The IntentRouter comes later at its CREATE3 address. The auction takes it now.
+                address(new IntentAuction(IntentCreate3.predict(factory, deployer, IntentCreate3.ROUTER, salt))),
+                abi.encodeCall(IntentAuction.initialize, (auctionOwner))
             );
         }
-        console2.log("  Auction owner:", Auction(auction).owner());
+        console2.log("  Auction owner:", IntentAuction(auction).owner());
     }
 }

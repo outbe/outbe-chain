@@ -43,7 +43,7 @@ contract SolverEscrowHandler is Test {
         deal(address(token), solver, amount);
         vm.startPrank(solver);
         token.approve(address(escrow), amount);
-        escrow.deposit(address(token), amount);
+        escrow.depositCollateral(address(token), amount);
         vm.stopPrank();
     }
 
@@ -77,7 +77,7 @@ contract SolverEscrowHandler is Test {
         orderAmountIn = bound(orderAmountIn, 0, 1e26);
         deal(address(token), address(compact), orderAmountIn); // fund underlying release
         vm.prank(address(this));
-        escrow.distributeReward(address(token), orderAmountIn, makeAddr("rewardReceiver"));
+        escrow.transferSolverReward(keccak256("rewardOrder"), address(token), orderAmountIn, makeAddr("rewardReceiver"));
     }
 
     function withdraw(uint256 actorSeed, uint256 amount) external {
@@ -87,7 +87,7 @@ contract SolverEscrowHandler is Test {
         amount = bound(amount, 1, free);
         deal(address(token), address(compact), amount); // fund underlying release
         vm.prank(solver);
-        escrow.withdraw(address(token), amount);
+        escrow.withdrawCollateral(address(token), amount);
     }
 
     function forcedWithdraw(uint256 actorSeed, uint256 amount) external {

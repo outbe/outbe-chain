@@ -32,19 +32,6 @@
   },
   {
     "type": "function",
-    "name": "AUCTION",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "address",
-        "internalType": "contract IAuction"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
     "name": "CLAIMED",
     "inputs": [],
     "outputs": [
@@ -311,6 +298,19 @@
   },
   {
     "type": "function",
+    "name": "intentAuction",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "contract IIntentAuction"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "isValidNonce",
     "inputs": [
       {
@@ -432,7 +432,7 @@
     "name": "quote",
     "inputs": [
       {
-        "name": "_destinationDomain",
+        "name": "_chainId",
         "type": "uint32",
         "internalType": "uint32"
       },
@@ -456,7 +456,7 @@
     "name": "receiveMessage",
     "inputs": [
       {
-        "name": "",
+        "name": "receiveId",
         "type": "bytes32",
         "internalType": "bytes32"
       },
@@ -512,10 +512,10 @@
   },
   {
     "type": "function",
-    "name": "remoteRouters",
+    "name": "remoteRouter",
     "inputs": [
       {
-        "name": "domain",
+        "name": "chainId",
         "type": "uint32",
         "internalType": "uint32"
       }
@@ -675,7 +675,7 @@
     "name": "setRemoteRouter",
     "inputs": [
       {
-        "name": "domain",
+        "name": "chainId",
         "type": "uint32",
         "internalType": "uint32"
       },
@@ -755,6 +755,19 @@
       }
     ],
     "stateMutability": "view"
+  },
+  {
+    "type": "event",
+    "name": "CollateralSlashFailed",
+    "inputs": [
+      {
+        "name": "orderId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      }
+    ],
+    "anonymous": false
   },
   {
     "type": "event",
@@ -922,16 +935,66 @@
         "internalType": "bytes32"
       },
       {
-        "name": "winner",
+        "name": "solver",
         "type": "address",
         "indexed": true,
         "internalType": "address"
       },
       {
-        "name": "outputAmount",
+        "name": "outputAmountMinor",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "OrderRefundIgnored",
+    "inputs": [
+      {
+        "name": "orderId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "receiveId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "reason",
+        "type": "uint8",
+        "indexed": false,
+        "internalType": "uint8"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "OrderSettlementIgnored",
+    "inputs": [
+      {
+        "name": "orderId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "receiveId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "reason",
+        "type": "uint8",
+        "indexed": false,
+        "internalType": "uint8"
       }
     ],
     "anonymous": false
@@ -970,19 +1033,6 @@
   },
   {
     "type": "event",
-    "name": "RefundSkipped",
-    "inputs": [
-      {
-        "name": "orderId",
-        "type": "bytes32",
-        "indexed": true,
-        "internalType": "bytes32"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
     "name": "Refunded",
     "inputs": [
       {
@@ -1002,16 +1052,16 @@
   },
   {
     "type": "event",
-    "name": "RemoteRouterRegistered",
+    "name": "RemoteRouterSet",
     "inputs": [
       {
-        "name": "domain",
+        "name": "chainId",
         "type": "uint32",
         "indexed": true,
         "internalType": "uint32"
       },
       {
-        "name": "recipient",
+        "name": "interop",
         "type": "bytes",
         "indexed": false,
         "internalType": "bytes"
@@ -1040,19 +1090,6 @@
   },
   {
     "type": "event",
-    "name": "SettleSkipped",
-    "inputs": [
-      {
-        "name": "orderId",
-        "type": "bytes32",
-        "indexed": true,
-        "internalType": "bytes32"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
     "name": "Settled",
     "inputs": [
       {
@@ -1066,19 +1103,6 @@
         "type": "address",
         "indexed": false,
         "internalType": "address"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
-    "name": "SlashSkipped",
-    "inputs": [
-      {
-        "name": "orderId",
-        "type": "bytes32",
-        "indexed": true,
-        "internalType": "bytes32"
       }
     ],
     "anonymous": false
@@ -1340,10 +1364,26 @@
   },
   {
     "type": "error",
+    "name": "RemoteRouterChainMismatch",
+    "inputs": [
+      {
+        "name": "chainId",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "embeddedChainId",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "RemoteRouterNotSet",
     "inputs": [
       {
-        "name": "domain",
+        "name": "chainId",
         "type": "uint32",
         "internalType": "uint32"
       }

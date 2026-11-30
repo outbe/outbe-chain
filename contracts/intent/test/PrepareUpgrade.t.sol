@@ -8,9 +8,9 @@ import {Create3Proxy} from "@shared/Create3Proxy.sol";
 import {UpgradeProposal} from "@shared/UpgradeProposal.sol";
 import {IntentCreate3} from "../script/IntentCreate3.sol";
 import {PrepareUpgrade} from "../script/PrepareUpgrade.s.sol";
-import {Auction} from "../src/Auction.sol";
+import {IntentAuction} from "../src/IntentAuction.sol";
 import {SolverEscrow} from "../src/SolverEscrow.sol";
-import {Router} from "../src/router/Router.sol";
+import {IntentRouter} from "../src/router/IntentRouter.sol";
 import {MockERC7786Bridge} from "./mocks/MockERC7786Bridge.sol";
 import {MockTheCompact} from "./mocks/MockTheCompact.sol";
 
@@ -42,9 +42,9 @@ contract PrepareUpgradeTest is Test {
     address internal deployer;
     address internal compact;
     address internal bridge;
-    Auction internal auction;
+    IntentAuction internal auction;
     SolverEscrow internal escrow;
-    Router internal router;
+    IntentRouter internal router;
 
     function setUp() public {
         script = new PrepareUpgradeHarness();
@@ -56,22 +56,27 @@ contract PrepareUpgradeTest is Test {
         vm.setEnv("CONTRACT_SALT", SALT);
 
         // No allocators here: the script skips a proxy that is not deployed.
+        address routerAddress = IntentCreate3.predict(factory, deployer, IntentCreate3.ROUTER, SALT);
         vm.startPrank(deployer);
-        auction = Auction(
-            _deploy(IntentCreate3.AUCTION, address(new Auction()), abi.encodeCall(Auction.initialize, (deployer)))
+        auction = IntentAuction(
+            _deploy(
+                IntentCreate3.AUCTION,
+                address(new IntentAuction(routerAddress)),
+                abi.encodeCall(IntentAuction.initialize, (deployer))
+            )
         );
         escrow = SolverEscrow(
             _deploy(
                 IntentCreate3.SOLVER_ESCROW,
-                address(new SolverEscrow(compact, LOCK_TAG, address(0))),
+                address(new SolverEscrow(compact, LOCK_TAG, address(0), routerAddress)),
                 abi.encodeCall(SolverEscrow.initialize, (deployer, 1000))
             )
         );
-        router = Router(
+        router = IntentRouter(
             _deploy(
                 IntentCreate3.ROUTER,
-                address(new Router(bridge, compact, LOCK_TAG, address(escrow), address(auction))),
-                abi.encodeCall(Router.initialize, (deployer))
+                address(new IntentRouter(bridge, compact, LOCK_TAG, address(escrow), address(auction))),
+                abi.encodeCall(IntentRouter.initialize, (deployer))
             )
         );
         vm.stopPrank();
@@ -103,6 +108,9 @@ contract PrepareUpgradeTest is Test {
         SolverEscrow escrowImpl = SolverEscrow(vm.parseJsonAddress(payload, ".upgrades[1].implementation"));
         assertEq(address(escrowImpl.COMPACT()), compact, "escrow compact kept");
         assertEq(escrowImpl.LOCK_TAG(), LOCK_TAG, "escrow lock tag kept");
+        assertEq(escrowImpl.intentRouter(), address(router), "escrow router kept");
+        IntentAuction auctionImpl = IntentAuction(vm.parseJsonAddress(payload, ".upgrades[0].implementation"));
+        assertEq(auctionImpl.intentRouter(), address(router), "auction router kept");
         _assertRouterImmutables(vm.parseJsonAddress(payload, ".upgrades[2].implementation"));
     }
 
@@ -133,12 +141,12 @@ contract PrepareUpgradeTest is Test {
     }
 
     function _assertRouterImmutables(address impl) internal view {
-        Router implementation = Router(impl);
+        IntentRouter implementation = IntentRouter(impl);
         assertEq(address(implementation.bridge()), bridge, "hub kept");
         assertEq(address(implementation.COMPACT()), compact, "compact kept");
         assertEq(implementation.LOCK_TAG(), LOCK_TAG, "lock tag kept");
         assertEq(address(implementation.SOLVER_ESCROW()), address(escrow), "escrow kept");
-        assertEq(address(implementation.AUCTION()), address(auction), "auction kept");
+        assertEq(address(implementation.intentAuction()), address(auction), "auction kept");
     }
 
     function _implementation(address proxy) internal view returns (address) {

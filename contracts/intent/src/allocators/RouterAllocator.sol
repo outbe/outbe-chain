@@ -115,7 +115,7 @@ contract RouterAllocator is IAllocator, OwnableUpgradeable, UUPSUpgradeable {
         return IdLib.toLockTag(_s().allocatorId, scope, resetPeriod);
     }
 
-    function getId(bytes12 lockTag, address token) public pure returns (uint256) {
+    function lockId(bytes12 lockTag, address token) public pure returns (uint256) {
         return (uint256(uint96(bytes12(lockTag))) << 160) | uint160(token);
     }
 

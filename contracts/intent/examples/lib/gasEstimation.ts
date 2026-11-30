@@ -3,7 +3,7 @@
  */
 
 import { ethers } from 'ethers';
-import type { Router } from '../typechain';
+import type { IntentRouter as Router } from '../typechain';
 
 /**
  * Estimates gas for a contract call and adds a buffer
@@ -34,9 +34,9 @@ export async function estimateGasWithBuffer(
 }
 
 /**
- * Calculates LayerZero messaging fee for refund operation
- * @param router - Router contract instance
- * @param originChainId - Origin chain domain ID
+ * Calculates the bridge messaging fee for a refund operation
+ * @param router - IntentRouter contract instance
+ * @param originChainId - Origin chain ID
  * @param orderIds - Array of order IDs to refund
  * @returns native messaging fee in wei
  */
@@ -56,9 +56,9 @@ export async function calculateRefundFee(
 }
 
 /**
- * Calculates LayerZero messaging fee for settle operation
- * @param router - Router contract instance
- * @param originChainId - Origin chain domain ID
+ * Calculates the bridge messaging fee for a settle operation
+ * @param router - IntentRouter contract instance
+ * @param originChainId - Origin chain ID
  * @param orderIds - Array of order IDs to settle
  * @param ordersFillerData - Array of filler data for each order
  * @returns native messaging fee in wei

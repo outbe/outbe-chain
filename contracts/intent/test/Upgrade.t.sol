@@ -2,6 +2,7 @@
 pragma solidity 0.8.30;
 
 import {Test} from "forge-std/Test.sol";
+import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
 import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
@@ -9,11 +10,11 @@ import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/U
 import {ResetPeriod} from "the-compact/src/types/ResetPeriod.sol";
 import {Scope} from "the-compact/src/types/Scope.sol";
 
-import {Auction} from "../src/Auction.sol";
+import {IntentAuction} from "../src/IntentAuction.sol";
 import {SolverEscrow} from "../src/SolverEscrow.sol";
 import {RouterAllocator} from "../src/allocators/RouterAllocator.sol";
 import {SolverAllocator} from "../src/allocators/SolverAllocator.sol";
-import {Router} from "../src/router/Router.sol";
+import {IntentRouter} from "../src/router/IntentRouter.sol";
 import {MockERC7786Bridge} from "./mocks/MockERC7786Bridge.sol";
 import {MockTheCompact} from "./mocks/MockTheCompact.sol";
 import {Proxies} from "./utils/Proxies.sol";
@@ -33,15 +34,14 @@ contract UpgradeTest is Test {
     }
 
     function test_Auction_KeepsStateAcrossUpgrade() public {
-        Auction auction = Proxies.auction(owner);
+        IntentAuction auction = Proxies.auction(owner, operator);
         assertEq(auction.commitPeriod(), 5, "default commit period");
-        auction.setRouter(operator);
         auction.setCommitPeriod(30);
 
-        _upgrade(address(auction), address(new Auction()));
+        _upgrade(address(auction), address(new IntentAuction(operator)));
 
         assertEq(auction.owner(), owner, "owner");
-        assertEq(auction.router(), operator, "router");
+        assertEq(auction.intentRouter(), operator, "router");
         assertEq(auction.commitPeriod(), 30, "commit period");
         assertEq(auction.revealPeriod(), 5, "reveal period");
         assertEq(auction.maxQuotesPerOrder(), 10, "max quotes");
@@ -50,13 +50,12 @@ contract UpgradeTest is Test {
     function test_SolverEscrow_KeepsStateAcrossUpgrade() public {
         SolverAllocator allocator = Proxies.solverAllocator(address(compact), owner);
         bytes12 lockTag = allocator.buildLockTag(Scope.ChainSpecific, ResetPeriod.TenMinutes);
-        SolverEscrow escrow = Proxies.solverEscrow(address(compact), lockTag, 1000, owner);
-        escrow.setAuthorizedCaller(operator);
+        SolverEscrow escrow = Proxies.solverEscrow(address(compact), lockTag, 1000, owner, operator);
 
-        _upgrade(address(escrow), address(new SolverEscrow(address(compact), lockTag, address(0))));
+        _upgrade(address(escrow), address(new SolverEscrow(address(compact), lockTag, address(0), operator)));
 
         assertEq(escrow.owner(), owner, "owner");
-        assertEq(escrow.AUTHORIZED_CALLER(), operator, "authorized caller");
+        assertEq(escrow.intentRouter(), operator, "intent router");
         assertEq(escrow.collateralBps(), 1000, "collateral bps");
         assertEq(escrow.LOCK_TAG(), lockTag, "lock tag");
     }
@@ -88,24 +87,28 @@ contract UpgradeTest is Test {
     }
 
     function test_Router_KeepsStateAcrossUpgrade() public {
-        (Router router,) = _router();
-        bytes memory remote = abi.encodePacked("remote router");
+        (IntentRouter router,) = _router();
+        bytes memory remote = InteroperableAddress.formatEvmV1(REMOTE_DOMAIN, address(0xBEEF));
         router.setRemoteRouter(REMOTE_DOMAIN, remote);
         address implementation = address(
-            new Router(
-                address(router.bridge()), address(compact), router.LOCK_TAG(), address(0), address(router.AUCTION())
+            new IntentRouter(
+                address(router.bridge()),
+                address(compact),
+                router.LOCK_TAG(),
+                address(0),
+                address(router.intentAuction())
             )
         );
 
         _upgrade(address(router), implementation);
 
         assertEq(router.owner(), owner, "owner");
-        assertEq(router.remoteRouters(REMOTE_DOMAIN), remote, "remote router");
+        assertEq(router.remoteRouter(REMOTE_DOMAIN), remote, "remote router");
     }
 
     function test_RevertWhen_NotOwnerUpgrades() public {
         address[5] memory proxies = _deployAll();
-        address implementation = address(new Auction());
+        address implementation = address(new IntentAuction(operator));
         for (uint256 i = 0; i < proxies.length; i++) {
             vm.prank(stranger);
             vm.expectRevert(abi.encodeWithSelector(OwnableUpgradeable.OwnableUnauthorizedAccount.selector, stranger));
@@ -120,12 +123,12 @@ contract UpgradeTest is Test {
         for (uint256 i = 0; i < proxies.length; i++) {
             if (i == 1) continue;
             vm.expectRevert(Initializable.InvalidInitialization.selector);
-            Auction(proxies[i]).initialize(stranger);
+            IntentAuction(proxies[i]).initialize(stranger);
         }
     }
 
     function test_RevertWhen_ImplementationInitialized() public {
-        Auction implementation = new Auction();
+        IntentAuction implementation = new IntentAuction(operator);
         vm.expectRevert(Initializable.InvalidInitialization.selector);
         implementation.initialize(stranger);
     }
@@ -133,10 +136,10 @@ contract UpgradeTest is Test {
     function _deployAll() internal returns (address[5] memory) {
         SolverAllocator solverAllocator = Proxies.solverAllocator(address(compact), owner);
         bytes12 lockTag = solverAllocator.buildLockTag(Scope.ChainSpecific, ResetPeriod.TenMinutes);
-        (Router router,) = _router();
+        (IntentRouter router,) = _router();
         return [
-            address(Proxies.auction(owner)),
-            address(Proxies.solverEscrow(address(compact), lockTag, 1000, owner)),
+            address(Proxies.auction(owner, operator)),
+            address(Proxies.solverEscrow(address(compact), lockTag, 1000, owner, operator)),
             address(solverAllocator),
             address(_routerAllocator()),
             address(router)
@@ -151,11 +154,11 @@ contract UpgradeTest is Test {
         );
     }
 
-    function _router() internal returns (Router router, address implementation) {
+    function _router() internal returns (IntentRouter router, address implementation) {
         address bridge = address(new MockERC7786Bridge(block.chainid));
-        address auction = address(Proxies.auction(owner));
-        implementation = address(new Router(bridge, address(compact), bytes12(uint96(1)), address(0), auction));
-        router = Router(Proxies.proxy(implementation, abi.encodeCall(Router.initialize, (owner))));
+        address auction = address(Proxies.auction(owner, operator));
+        implementation = address(new IntentRouter(bridge, address(compact), bytes12(uint96(1)), address(0), auction));
+        router = IntentRouter(Proxies.proxy(implementation, abi.encodeCall(IntentRouter.initialize, (owner))));
     }
 
     function _upgrade(address proxy, address implementation) internal {

@@ -105,7 +105,7 @@ abstract contract DestinationSettlerBase is OrderStatusStorage, RouterAccessors,
             orderIds[i] = orderId;
 
             bytes32 status = _statuses().destinationOrderStatus[orderId];
-            if (!_isNotProcessed(status) && status != CLAIMED) revert InvalidOrderStatus();
+            if (!_isUnknownOrOpened(status) && status != CLAIMED) revert InvalidOrderStatus();
             // The deadline comes from `orderData`, which the order id binds. The caller sets the
             // outer `fillDeadline`, so it proves nothing.
             if (block.timestamp <= OrderEncoder.decode(_orders[i].orderData).fillDeadline) {

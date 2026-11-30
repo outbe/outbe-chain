@@ -1,6 +1,6 @@
 import { ethers, JsonRpcProvider, formatUnits } from 'ethers';
 import { chains, ROUTER, privateKey } from '../config';
-import { Router__factory, Auction__factory } from '../typechain';
+import { IntentRouter__factory, IntentAuction__factory } from '../typechain';
 import { getTokenDecimals, getProviderByDomain, getOrderData } from '../lib/common';
 import Table from 'cli-table3';
 
@@ -28,7 +28,7 @@ async function main() {
 
   const chain = chains[chainName];
   const provider = new JsonRpcProvider(chain.rpc);
-  const router = Router__factory.connect(ROUTER, provider);
+  const router = IntentRouter__factory.connect(ROUTER, provider);
 
   // Read order data from on-chain storage
   const { orderData } = await getOrderData(orderIdHex, router);
@@ -36,7 +36,7 @@ async function main() {
   // Destination chain
   const destProvider = getProviderByDomain(orderData.destinationDomain);
   const destWallet = new ethers.Wallet(privateKey!, destProvider);
-  const destRouter = Router__factory.connect(ROUTER, destWallet);
+  const destRouter = IntentRouter__factory.connect(ROUTER, destWallet);
 
   const inputTokenAddress = ethers.toBeHex(orderData.inputToken);
   const outputTokenAddress = ethers.toBeHex(orderData.outputToken);
@@ -51,11 +51,11 @@ async function main() {
   console.log(`  Amount Out:   ${formatUnits(orderData.amountOut, outputDecimals)} (min)`);
   console.log(`  Deadline:     ${new Date(Number(orderData.fillDeadline) * 1000).toISOString()}`);
 
-  const auction = Auction__factory.connect(await destRouter.AUCTION(), destProvider);
+  const auction = IntentAuction__factory.connect(await destRouter.intentAuction(), destProvider);
 
   const [commitDeadline, revealDeadline, isAuctionEnded] = await Promise.all([
-    auction.getCommitDeadline(orderIdHex),
-    auction.getRevealDeadline(orderIdHex),
+    auction.commitDeadline(orderIdHex),
+    auction.revealDeadline(orderIdHex),
     auction.isAuctionEnded(orderIdHex),
   ]);
 
@@ -63,7 +63,7 @@ async function main() {
   console.log(`  Reveal Deadline: ${formatDeadline(revealDeadline)}`);
   console.log(`  Auction Status:  ${isAuctionEnded ? 'Ended' : 'In progress'}\n`);
 
-  const quotes = await auction.getQuotes(orderIdHex);
+  const quotes = await auction.quotes(orderIdHex);
   if (quotes.length === 0) { console.log('  No quotes revealed yet'); return; }
 
   console.log(`Found ${quotes.length} revealed quote(s)\n`);
@@ -93,7 +93,7 @@ async function main() {
 
   // Winner (Vickrey second-price)
   if (isAuctionEnded) {
-    const [winnerAddress, winnerAmount] = await auction.getWinner(orderIdHex);
+    const [winnerAddress, winnerAmount] = await auction.winner(orderIdHex);
     const improvement = ((Number(winnerAmount - orderData.amountOut) / Number(orderData.amountOut)) * 100).toFixed(2);
     console.log(`\nWinner: ${winnerAddress}`);
     console.log(`  Pays (2nd price): ${formatUnits(winnerAmount, outputDecimals)} (+${improvement}%)`);
