@@ -1,5 +1,5 @@
 //! PayNote claim proof profile: one locked transfer note in, one ordinary note
-//! out. Serves the recipient's claim and decline and the sender's reclaim.
+//! out. Serves the recipient's accept and decline and the sender's refund.
 #[cfg(feature = "alloy")]
 pub use crate::noir::paynote_claim::alloy;
 pub use crate::noir::paynote_claim::{

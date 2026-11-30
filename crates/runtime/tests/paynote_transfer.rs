@@ -3,14 +3,14 @@
 //!
 //! Runs the whole transfer flow through the real EVM with real proofs, on
 //! native COEN notes. Alice deposits for herself, locks part of the note to
-//! Bob's public key, and the locked note is then claimed, declined or
-//! reclaimed. Alice also deposits straight to Bob, with no transfer proof, and
+//! Bob's public key, and the locked note is then accepted, declined or
+//! refunded. Alice also deposits straight to Bob, with no transfer proof, and
 //! Bob withdraws from that deposit with one proof.
 //!
 //! What this pins that unit tests cannot:
-//!   * the note a claim, decline or reclaim creates is an ordinary note: its
+//!   * the note an accept, decline or refund creates is an ordinary note: its
 //!     owner withdraws real value with the frozen spend circuit.
-//!   * the pool clock, not the prover, opens the sender's reclaim.
+//!   * the pool clock, not the prover, opens the sender's refund.
 //!   * a transfer and its resolution move no value out of the pool.
 
 use alloy_primitives::{Address, U256};
@@ -44,7 +44,7 @@ const ALICE_KEY: u64 = 17;
 /// Bob's secret. Alice knows only its `note_sn`.
 const BOB_KEY: u64 = 21;
 const ALICE_REFUND_KEY: u64 = 22;
-/// Key of the note Bob claims into.
+/// Key of the note Bob accepts into.
 const BOB_NOTE_KEY: u64 = 23;
 /// Leaves after the transfer: Alice's deposit, her note, the locked note, her
 /// change.
@@ -104,7 +104,7 @@ fn locked_to_bob() -> LockedNote {
     )
 }
 
-/// Alice deposits `NOTE_AMOUNT` of native COEN for herself, claims it, and
+/// Alice deposits `NOTE_AMOUNT` of native COEN for herself, accepts it, and
 /// locks `SENT` of it to Bob. Returns the world, the pool tree and the locked
 /// note.
 fn transferred() -> (EvmWorld, PayNoteTree, LockedNote) {
@@ -179,7 +179,7 @@ fn withdraw_all(world: &mut EvmWorld, mut tree: PayNoteTree, owned: &Note, recip
 }
 
 #[test]
-fn the_recipient_claims_a_transfer_and_withdraws_it() {
+fn the_recipient_accepts_a_transfer_and_withdraws_it() {
     let (mut world, tree, locked) = transferred();
     let (accepted, claimed) = resolve(&mut world, &tree, &locked, (BOB_KEY, 0), BOB_NOTE_KEY);
     assert!(accepted);
@@ -202,17 +202,17 @@ fn a_declined_transfer_is_the_senders_again_at_once() {
 }
 
 #[test]
-fn the_sender_reclaims_only_after_the_timelock() {
+fn the_sender_refunds_only_after_the_timelock() {
     let (mut world, tree, locked) = transferred();
     // The circuit accepts a sender only with `not_before >= deadline`, and the
     // pool rejects a `not_before` ahead of its clock.
-    let reclaim = (ALICE_REFUND_KEY, DEADLINE);
-    let (accepted, _) = resolve(&mut world, &tree, &locked, reclaim, ALICE_REFUND_KEY);
+    let refund_auth = (ALICE_REFUND_KEY, DEADLINE);
+    let (accepted, _) = resolve(&mut world, &tree, &locked, refund_auth, ALICE_REFUND_KEY);
     assert!(!accepted);
     assert!(!is_spent(&mut world, locked.nullifier));
 
     let mut world = world.at(DEADLINE);
-    let (accepted, refund) = resolve(&mut world, &tree, &locked, reclaim, ALICE_REFUND_KEY);
+    let (accepted, refund) = resolve(&mut world, &tree, &locked, refund_auth, ALICE_REFUND_KEY);
     assert!(accepted);
     // The note has one nullifier, so the recipient is now too late.
     let (accepted, _) = resolve(&mut world, &tree, &locked, (BOB_KEY, 0), BOB_NOTE_KEY);
@@ -221,9 +221,9 @@ fn the_sender_reclaims_only_after_the_timelock() {
 }
 
 /// A deposit names its recipient. Thus Alice pays Bob in one call and with no
-/// proof, and Bob claims the note as he claims a transfer.
+/// proof, and Bob accepts the note as he accepts a transfer.
 #[test]
-fn a_deposit_to_the_recipient_is_claimed_and_withdrawn() {
+fn a_deposit_to_the_recipient_is_accepted_and_withdrawn() {
     let mut world = world();
     let locked = locked_to_bob();
     let deposit = IPayNote::depositCall {
@@ -238,9 +238,9 @@ fn a_deposit_to_the_recipient_is_claimed_and_withdrawn() {
 
     // Alice is the sender, so she cannot take the deposit back before the
     // deadline.
-    let reclaimed = note(CHAIN_ID, ALICE_REFUND_KEY, Address::ZERO, locked.amount);
-    let reclaim = (ALICE_REFUND_KEY, DEADLINE);
-    let proof = claim_proof(CHAIN_ID, &tree, 0, &locked, reclaim, &reclaimed);
+    let refunded = note(CHAIN_ID, ALICE_REFUND_KEY, Address::ZERO, locked.amount);
+    let refund_auth = (ALICE_REFUND_KEY, DEADLINE);
+    let proof = claim_proof(CHAIN_ID, &tree, 0, &locked, refund_auth, &refunded);
     let data = IPayNote::resolveTransferCall {
         proof: proof.into(),
     };
@@ -265,7 +265,7 @@ fn a_deposit_to_the_recipient_is_claimed_and_withdrawn() {
     assert_eq!(native_balance(&mut world, PAYNOTE_ADDRESS), U256::ZERO);
 }
 
-/// Bob withdraws part of Alice's deposit with one proof and no claim first.
+/// Bob withdraws part of Alice's deposit with one proof and no accept first.
 /// The rest stays in the pool as his change note.
 #[test]
 fn the_recipient_withdraws_from_a_deposit_with_one_proof() {

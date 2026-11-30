@@ -1,9 +1,9 @@
 // Resolves one locked transfer note into one ordinary PayNote.
 //
 // One proof shape serves three actions:
-//   * claim: the recipient moves the value to a serial of their own.
+//   * accept: the recipient moves the value to a serial of their own.
 //   * decline: the recipient moves it to the sender's refund serial.
-//   * reclaim: the sender moves it anywhere once the deadline has passed.
+//   * refund: the sender moves it anywhere once the deadline has passed.
 //
 // The recipient may act at any time. The sender may act only when
 // `deadline <= not_before`; the pool checks `not_before` against its clock.
