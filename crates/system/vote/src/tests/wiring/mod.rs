@@ -398,3 +398,30 @@ fn factory_public_admission_atomically_records_reservation_and_bond() {
         .exists(U256::from(1u64))
         .unwrap());
 }
+
+#[test]
+fn the_node_votes_on_these_targets_each_once() {
+    use outbe_system_common::addresses::{
+        CODE_REGISTRY_ADDRESS, DESIS_ADDRESS, HYPERLANE_CONTROLLER_ADDRESS, L2_REGISTRY_ADDRESS,
+        STABLECOIN_FACTORY_ADDRESS, UPDATE_ADDRESS, VAULT_ROUTER_ADDRESS,
+    };
+    let modules: Vec<_> = crate::handlers::ACTIVE_VOTE_TARGETS
+        .iter()
+        .map(|target| target.target_module())
+        .collect();
+    assert_eq!(
+        modules,
+        vec![
+            UPDATE_ADDRESS,
+            L2_REGISTRY_ADDRESS,
+            CODE_REGISTRY_ADDRESS,
+            VAULT_ROUTER_ADDRESS,
+            STABLECOIN_FACTORY_ADDRESS,
+            HYPERLANE_CONTROLLER_ADDRESS,
+            DESIS_ADDRESS,
+        ]
+    );
+    for module in modules {
+        assert_eq!(registry().lookup(module).unwrap().target_module(), module);
+    }
+}

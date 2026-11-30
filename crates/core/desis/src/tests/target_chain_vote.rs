@@ -90,6 +90,15 @@ fn a_chain_leaves_off_only_when_hyperlane_knows_it_and_its_outboxes_are_empty() 
             DesisError::TargetChainOutboxNotEmpty(JOINING),
         );
         crate::outbox::flush(&s).unwrap();
+        let factory = outbe_intexfactory::IntexFactoryContract::new(s.clone()).outbox();
+        factory.push(message(JOINING)).unwrap();
+        refused(
+            set_target_chain(&s, JOINING, TargetMode::Series),
+            DesisError::TargetChainOutboxNotEmpty(JOINING),
+        );
+        factory
+            .drop_messages(&s, &[JOINING], 64, |_, _| Ok(()))
+            .unwrap();
         set_target_chain(&s, JOINING, TargetMode::Auctions).unwrap();
         assert_eq!(
             targets::target_mode(&s, JOINING).unwrap(),
@@ -122,17 +131,23 @@ fn a_chain_goes_to_off_only_from_series_and_with_no_open_day() {
 }
 
 #[test]
-fn a_change_between_series_and_auctions_keeps_the_chains_of_an_open_day() {
+fn a_change_to_series_reaches_the_next_start_and_keeps_the_open_day() {
     with_targets(&[SRC_CHAIN], |s| {
         s.contract::<DesisContract>()
             .push_sched_active(EMISSION_DAY)
             .unwrap();
         set_target_chain(&s, SRC_CHAIN, TargetMode::Series).unwrap();
+        assert!(targets::freeze_day_targets(&s, NEXT_EMISSION_DAY)
+            .unwrap()
+            .is_empty());
         assert_eq!(
             targets::day_targets(&s, EMISSION_DAY).unwrap(),
             vec![SRC_CHAIN]
         );
-        assert!(targets::auction_target_chains(&s).unwrap().is_empty());
+        refused(
+            set_target_chain(&s, SRC_CHAIN, TargetMode::Off),
+            DesisError::TargetChainInOpenDay(SRC_CHAIN, EMISSION_DAY),
+        );
     });
 }
 

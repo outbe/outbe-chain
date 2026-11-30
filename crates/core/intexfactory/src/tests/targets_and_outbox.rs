@@ -449,3 +449,58 @@ fn the_flush_drops_the_messages_of_a_chain_in_off_with_an_event_each() {
         .iter()
         .any(|log| IIntexFactory::IntexSeriesCallNoticeSent::decode_log_data(log).is_ok()));
 }
+
+#[test]
+fn a_long_sync_resumes_next_block_and_two_chains_share_the_budget() {
+    with_factory(|s| {
+        use outbe_system_common::pass_budget::SWEEP_VISITS_PER_BLOCK;
+        let count = SWEEP_VISITS_PER_BLOCK + 20;
+        for day in 1..=count {
+            open_series(&s, 20_260_000 + day, EXPECTED_TRIGGER);
+        }
+        targets::set_target_chain(&s, 97, TargetMode::Series).unwrap();
+        targets::set_target_chain(&s, 98, TargetMode::Series).unwrap();
+        let factory = IntexFactoryContract::new(s.clone());
+
+        crate::sync::send_series_sync(&block(&s)).unwrap();
+        let first: usize = synced(&s, 97).iter().map(|(ids, _)| ids.len()).sum();
+        assert_eq!(first, SWEEP_VISITS_PER_BLOCK as usize, "one block's visits");
+        assert!(
+            synced(&s, 98).is_empty(),
+            "the budget is spent on the first chain"
+        );
+        assert_eq!(factory.sync_cursor.read(&97).unwrap(), 20);
+
+        crate::sync::send_series_sync(&block(&s)).unwrap();
+        crate::sync::send_series_sync(&block(&s)).unwrap();
+        let mut ids: Vec<_> = synced(&s, 97)
+            .into_iter()
+            .flat_map(|(ids, _)| ids)
+            .collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), count as usize, "each series reaches the chain");
+        assert_eq!(factory.sync_cursor.read(&97).unwrap(), 0);
+        assert!(!synced(&s, 98).is_empty());
+    });
+}
+
+#[test]
+fn a_series_cleared_after_the_vote_reaches_the_joining_chain_by_its_issuance() {
+    with_factory(|s| {
+        targets::set_target_chain(&s, 97, TargetMode::Series).unwrap();
+        let mut params = sample(7);
+        params.target_chains = targets::series_target_chains(&s).unwrap();
+        let legs = runtime::open_intex_series(&s, params).unwrap();
+        runtime::send_issuance(&s, legs).unwrap();
+        crate::sync::send_series_sync(&block(&s)).unwrap();
+        let outbox = IntexFactoryContract::new(s.clone()).outbox();
+        let types: Vec<_> = outbox
+            .messages(97)
+            .unwrap()
+            .iter()
+            .map(|message| message.label.msg_type)
+            .collect();
+        assert_eq!(types, vec![MSG_INTEX_SERIES]);
+    });
+}
