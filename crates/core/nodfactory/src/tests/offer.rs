@@ -768,6 +768,49 @@ fn nod_loads_never_exceed_the_metadosis_limit() {
     });
 }
 
+/// The enclave reads only the load sum of the offer's own Worldwide Day.
+#[test]
+fn the_enclave_refuses_the_load_sum_of_another_day() {
+    let _enclave = outbe_nod::test_support::scope();
+    let mut provider = priced_world();
+    StorageHandle::enter(&mut provider, |storage| {
+        at_offer_hour(&storage, (1, 0), Some(100));
+        issue_past_proof(
+            &storage,
+            &offer_of(Address::repeat_byte(0x51), 840, ("100", "0")),
+            None,
+        )
+        .unwrap();
+        let input = offer_of(Address::repeat_byte(0x52), 840, ("100", "0"));
+        let (wwd, pricing) = crate::offer::pricing(&storage, &input).unwrap();
+        let now = storage.now_secs().unwrap();
+        let (_, entry) = crate::offer::offer_terms(&storage, &wwd, &input, now, &pricing).unwrap();
+        let (limit, day_load) =
+            crate::offer::day_load_cap(&storage, &wwd, input.worldwide_day).unwrap();
+        let mut foreign = day_load.unwrap();
+        foreign.scope = outbe_nod::offers::worldwide_day_load_scope(WorldwideDay::new(20_260_801));
+        let request = crate::offer::offer_request(
+            &input,
+            (wwd.emission_day, entry),
+            (limit, Some(foreign)),
+            &pricing,
+            zk_context(),
+        );
+        let Err(error) =
+            crate::offer::issued_nod(nod_api::issue_at_offer(&storage, request).unwrap())
+        else {
+            panic!("a load sum of another day issued a Nod");
+        };
+        assert_eq!(
+            error.to_string(),
+            PrecompileError::from(OfferError::EnclaveRejected(
+                "day load sum belongs to another day".to_string()
+            ))
+            .to_string()
+        );
+    });
+}
+
 /// A Nod that cannot get a load reverts the offer: no VWAP at the hour, or a load below one
 /// minor unit. Nothing is used up, and a later offer of the owner passes.
 #[test]

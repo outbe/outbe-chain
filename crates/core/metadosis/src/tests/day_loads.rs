@@ -273,10 +273,10 @@ fn loads_equal_to_the_limit_complete() {
     run(&mut provider).unwrap();
     assert_eq!(completed(&provider).len(), 1);
     assert!(failed(&provider).is_empty());
-    assert_eq!(
-        record(&mut provider).metadosis_state,
-        metadosis_state::COMPLETED
-    );
+    let record = record(&mut provider);
+    assert_eq!(record.metadosis_state, metadosis_state::COMPLETED);
+    assert_eq!(record.nods, u128::from(load_of(NOMINAL)));
+    assert!(record.nods <= record.lysis_limit);
     assert_eq!(promis_limit(&mut provider), before);
     assert_eq!(pending_desis_limit(&mut provider), U256::ZERO);
 }
