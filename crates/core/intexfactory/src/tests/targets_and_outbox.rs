@@ -315,9 +315,18 @@ fn a_vote_sets_a_mode_in_place_and_appends_a_new_chain() {
 fn the_registry_takes_no_zero_chain_and_no_seventeenth_entry() {
     with_factory(|s| {
         assert!(targets::set_target_chain(&s, 0, TargetMode::Series).is_err());
+        open_series(&s, 7, EXPECTED_TRIGGER);
         for chain in 1..=16 {
             targets::set_target_chain(&s, chain, TargetMode::Off).unwrap();
         }
+        assert_eq!(
+            IntexFactoryContract::new(s.clone())
+                .sync_cursor
+                .read(&1)
+                .unwrap(),
+            0,
+            "a chain written as Off gets no sync"
+        );
         let refused = targets::set_target_chain(&s, 17, TargetMode::Series).unwrap_err();
         assert_eq!(
             refused.to_string(),

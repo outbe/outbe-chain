@@ -92,7 +92,7 @@ pub fn set_target_chain(
     };
     if mode == TargetMode::Off && previous != TargetMode::Off {
         crate::sync::stop(storage, chain_id)?;
-    } else if previous == TargetMode::Off {
+    } else if mode != TargetMode::Off && previous == TargetMode::Off {
         crate::sync::start(storage, chain_id)?;
     }
     crate::runtime::emit_event(
