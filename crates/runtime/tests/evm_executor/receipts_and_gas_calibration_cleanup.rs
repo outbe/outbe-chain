@@ -70,7 +70,7 @@ pub(super) fn verify_accepted_auction_cleanup(
                 storage.clone(),
             );
             let before = storage.gas_used().unwrap();
-            <outbe_desis::DesisOutboxModule as outbe_primitives::block::ProtocolModule>::begin_block(
+            <outbe_desis::DesisModule as outbe_primitives::block::ProtocolModule>::begin_block(
                 &runtime,
             )
             .unwrap();

@@ -123,7 +123,7 @@ pub const BEGIN_BLOCK_ORDER: &[ProtocolStep] = &[
         .soft_fail()
         .with_gas_limit(HYPERLANE_STEP_GAS_LIMIT),
     begin_step::<outbe_cycle::CycleModule>().with_validators(),
-    begin_step::<outbe_desis::DesisOutboxModule>(),
+    begin_step::<outbe_desis::DesisModule>(),
     begin_step::<outbe_intexfactory::IntexFactoryOutboxModule>()
         .soft_fail()
         .with_gas_limit(INTEX_OUTBOX_STEP_GAS_LIMIT),

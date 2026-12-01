@@ -1,13 +1,12 @@
-//! The outbox of Desis and its `flush()`, and the begin-block step of Desis.
+//! The outbox of Desis and its `flush()`, which the block step of Desis calls last.
 
-use alloy_sol_types::{SolCall, SolEvent};
+use alloy_sol_types::SolEvent;
 use outbe_intexfactory::transport::outbox::{Label, Message, Outcome};
 use outbe_intexfactory::transport::wire::{
     MSG_INTEX_AUCTION_CANCEL, MSG_INTEX_AUCTION_CLEARING_START, MSG_INTEX_AUCTION_RESULT,
     MSG_INTEX_AUCTION_START, MSG_INTEX_AUCTION_WINNERS,
 };
-use outbe_primitives::block::BlockRuntimeContext;
-use outbe_primitives::error::{PrecompileError, Result};
+use outbe_primitives::error::Result;
 use outbe_primitives::storage::StorageHandle;
 use outbe_system_common::addresses::DESIS_ADDRESS;
 use outbe_system_common::pass_budget::SWEEP_WRITES_PER_BLOCK;
@@ -191,28 +190,4 @@ pub(crate) fn outbox_head(
         .outbox()
         .head_view(chain_id)?;
     Ok(<(u8, u32, u32, u32, u64)>::from(head).into())
-}
-
-/// Begin-block step of Desis after the Cycle: the auctions with a step due, one cleanup page, then
-/// a sub-call of `flush()`, so Desis is the caller of CrosschainBridge. A failed flush leaves the
-/// messages for the next block.
-pub struct DesisOutboxModule;
-
-impl outbe_primitives::block::ProtocolModule for DesisOutboxModule {
-    const NAME: &'static str = "desis_outbox";
-
-    fn begin_block(ctx: &BlockRuntimeContext<'_>) -> Result<()> {
-        crate::step::run(ctx)?;
-        match outbe_intexfactory::transport::outbox::run_flush_step(
-            &ctx.storage,
-            DESIS_ADDRESS,
-            IDesis::flushCall {}.abi_encode().into(),
-        ) {
-            Err(error @ PrecompileError::Fatal(_)) => {
-                tracing::warn!(target: "outbe::desis", %error, "outbox flush skipped");
-                Ok(())
-            }
-            result => result,
-        }
-    }
 }

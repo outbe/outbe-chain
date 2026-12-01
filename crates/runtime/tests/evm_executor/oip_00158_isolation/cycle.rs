@@ -30,7 +30,7 @@ fn desis_cleanup_runs_in_a_success_receipt_but_corrupt_cleanup_rejects_block() {
         );
         for tx in begin {
             let phase = SystemTx::decode(tx.tx().input().as_ref()).unwrap();
-            let desis = outbe_runtime::BLOCK_ORDER.step_name_or_stage(&phase) == "desis_outbox";
+            let desis = outbe_runtime::BLOCK_ORDER.step_name_or_stage(&phase) == "desis";
             let before = executor.receipts().len();
             let outcome = executor.execute_transaction(tx);
             if desis && corrupt {
