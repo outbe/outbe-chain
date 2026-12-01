@@ -60,6 +60,16 @@ enum Outcome {
     Drop(String),
 }
 
+/// What all looks of one tick share.
+struct Round<'a> {
+    now: u64,
+    /// The active validators: they give the delivery order.
+    active: &'a [Address],
+    /// The sender whose messages need no payment: the ICA router of Outbe
+    /// sends the messages of the controller.
+    free_sender: Option<B256>,
+}
+
 fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -135,19 +145,7 @@ impl Relayer {
             Ok(wei) => self.health.set_balance(domain, wei),
             Err(error) => debug!(domain, %error, "balance read failed"),
         }
-        // A transaction that stays in the pool stops every later transaction
-        // of `H` on its chain, so this runs also with no message to send.
-        for dest in self.chains.all() {
-            if let Err(error) = cancel_stuck(&dest, &self.wallet).await {
-                warn!(
-                    domain,
-                    chain = dest.origin.domain,
-                    error = format!("{error:#}"),
-                    "check of the transactions in the pool failed"
-                );
-                dest.rotate();
-            }
-        }
+        self.cancel_stuck_all().await;
         // A take-in error must not stop the rows that are already in the queue.
         let endpoint = (chain.endpoint(), chain.providers.len());
         if let Err(error) = take_in
@@ -173,27 +171,15 @@ impl Relayer {
             )
             .await?;
             let active = IValidatorSet::getActiveValidatorsCall::abi_decode_returns(&out)?;
-            // The messages of the ICA router of Outbe are the messages of
-            // the controller. They need no payment.
-            let free_sender = match chain.outbe {
-                true => {
-                    let out = eth_call(
-                        &self.outbe,
-                        HYPERLANE_CONTROLLER_ADDRESS,
-                        IHyperlaneController::icaRouterCall {}.abi_encode(),
-                        BlockId::latest(),
-                    )
-                    .await?;
-                    let router = IHyperlaneController::icaRouterCall::abi_decode_returns(&out)?;
-                    Some(router.into_word())
-                }
-                false => None,
+            let round = &Round {
+                now,
+                active: &active,
+                free_sender: self.free_sender(&chain).await?,
             };
             // The looks run at the same time: the reads of one message do
             // not delay the next one. The sends to one chain go one at a
             // time (`send_lock`), in the order in which the looks get there.
             // The results come back in the queue order.
-            let active = &active;
             let looks =
                 rows.into_iter()
                     .filter(|(_, row)| due(row))
@@ -205,8 +191,7 @@ impl Relayer {
                         }
                         // As upstream, every error counts as a failed attempt,
                         // also an RPC error: the relayer does not sort the errors.
-                        let look = self.look(index, &row, id, now, active, free_sender);
-                        let outcome = match look.await {
+                        let outcome = match self.look(index, &row, id, round).await {
                             Ok(outcome) => outcome,
                             Err(error) => Outcome::Retry {
                                 fast: false,
@@ -323,9 +308,7 @@ impl Relayer {
         index: u32,
         row: &RelayRow,
         id: B256,
-        now: u64,
-        active: &[Address],
-        free_sender: Option<B256>,
+        round: &Round<'_>,
     ) -> Result<Outcome> {
         let message = Message::decode(&row.message)?;
         // As upstream, a message to a chain that does not run is no failed
@@ -341,12 +324,12 @@ impl Relayer {
             dest.rotate();
             error
         };
-        let my_turn = self.my_turn(&dest, row, id, now, active);
+        let my_turn = self.my_turn(&dest, row, id, round.now, round.active);
         if let ControlFlow::Break(outcome) = my_turn.await.map_err(rotate)? {
             return Ok(outcome);
         }
         // Before the other reads: a message with no payment costs one read.
-        let paid = match free_sender == Some(message.sender) {
+        let paid = match round.free_sender == Some(message.sender) {
             true => None,
             false => Some(self.paid(index, id, message.destination).await?),
         };
@@ -368,20 +351,72 @@ impl Relayer {
             ControlFlow::Break(outcome) => return Ok(outcome),
         };
         let metadata = metadata(self.origin.hook, root, index, &signatures);
-        let sent = process(&dest, &self.wallet, metadata, &row.message, paid);
-        let hash = match sent.await {
-            Ok(Some(hash)) => hash,
-            Ok(None) => return Ok(Outcome::Wait),
+        self.send(&dest, index, row, metadata, paid).await
+    }
+
+    /// Sends the `process` transaction of the message of `row` to `dest`.
+    async fn send(
+        &self,
+        dest: &Chain,
+        index: u32,
+        row: &RelayRow,
+        metadata: Vec<u8>,
+        paid: Option<U256>,
+    ) -> Result<Outcome> {
+        let (domain, destination) = (self.origin.domain, dest.origin.domain);
+        let id = message_id(&row.message);
+        match process(dest, &self.wallet, metadata, &row.message, paid).await {
+            Ok(Some(hash)) => {
+                self.health
+                    .record_delivery(domain, index, destination, hash);
+                info!(domain, index, %id, destination, %hash, "delivery sent");
+                Ok(Outcome::Sent)
+            }
+            Ok(None) => Ok(Outcome::Wait),
             Err(error) if matches!(error.downcast_ref(), Some(RelayError::Underpaid { .. })) => {
                 self.health.record_underpaid();
-                return Ok(Outcome::Drop(format!("{error:#}")));
+                Ok(Outcome::Drop(format!("{error:#}")))
             }
-            Err(error) => return Err(rotate(error)),
-        };
-        self.health
-            .record_delivery(self.origin.domain, index, message.destination, hash);
-        info!(domain = self.origin.domain, index, %id, destination = message.destination, %hash, "delivery sent");
-        Ok(Outcome::Sent)
+            // After an error the next look reads from the next endpoint.
+            Err(error) => {
+                dest.rotate();
+                Err(error)
+            }
+        }
+    }
+
+    /// Cancels on every chain a transaction of `H` that stays in the pool.
+    /// Such a transaction stops every later transaction of `H` on its chain,
+    /// so this runs also with no message to send.
+    async fn cancel_stuck_all(&self) {
+        for dest in self.chains.all() {
+            if let Err(error) = cancel_stuck(&dest, &self.wallet).await {
+                warn!(
+                    domain = self.origin.domain,
+                    chain = dest.origin.domain,
+                    error = format!("{error:#}"),
+                    "check of the transactions in the pool failed"
+                );
+                dest.rotate();
+            }
+        }
+    }
+
+    /// The sender whose messages from `origin` need no payment: the ICA
+    /// router of Outbe. It sends the messages of the controller.
+    async fn free_sender(&self, origin: &Chain) -> Result<Option<B256>> {
+        if !origin.outbe {
+            return Ok(None);
+        }
+        let call = IHyperlaneController::icaRouterCall {}.abi_encode();
+        let out = eth_call(
+            &self.outbe,
+            HYPERLANE_CONTROLLER_ADDRESS,
+            call,
+            BlockId::latest(),
+        );
+        let router = IHyperlaneController::icaRouterCall::abi_decode_returns(&out.await?)?;
+        Ok(Some(router.into_word()))
     }
 
     /// The destination gas that the sender of the message at `index` paid to

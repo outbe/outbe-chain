@@ -141,11 +141,7 @@ impl DomainSigner {
         while !self.halted() {
             // Before each read: every stored leaf has a checkpoint. This
             // covers a start, a key rotation and an earlier failed write.
-            if let Err(error) = self.sign_stored().await {
-                warn!(domain, %error, "signing of the stored leaves failed");
-                if !self.halted() {
-                    tokio::time::sleep(RETRY_INTERVAL).await;
-                }
+            if !self.stored_leaves_signed().await {
                 continue;
             }
             if sync.is_none() {
@@ -159,26 +155,8 @@ impl DomainSigner {
                 let (head, scanned) = s.progress();
                 self.head.store(head, Ordering::Relaxed);
                 self.scanned.store(scanned, Ordering::Relaxed);
-                match tick {
-                    Ok(Tick::Batch(batch)) => {
-                        if let Err(error) = self.commit(&batch).await {
-                            // The sync state may be ahead of the store.
-                            warn!(domain, %error, "commit failed; the sync starts again from the store");
-                            sync = None;
-                        }
-                    }
-                    Ok(Tick::Idle) => {}
-                    Ok(Tick::Reorg {
-                        index,
-                        local,
-                        observed,
-                    }) => {
-                        self.halt(format!(
-                            "index {index}: the origin chain has {observed}, the local history has {local}"
-                        ))
-                        .await
-                    }
-                    Err(error) => warn!(domain, %error, "sync tick failed"),
+                if !self.apply(tick).await {
+                    sync = None;
                 }
             }
             // After the commit: the leaves of the batch are in the store.
@@ -248,6 +226,45 @@ impl DomainSigner {
             return Err(error);
         }
         self.sign_stored().await
+    }
+
+    /// Uses the result of one sync tick: commits a batch, halts on a reorg.
+    /// False: the commit failed. The sync state may be ahead of the store, so
+    /// the sync must start again from the store.
+    async fn apply(&self, tick: Result<Tick>) -> bool {
+        let domain = self.domain();
+        match tick {
+            Ok(Tick::Batch(batch)) => {
+                if let Err(error) = self.commit(&batch).await {
+                    warn!(domain, %error, "commit failed; the sync starts again from the store");
+                    return false;
+                }
+            }
+            Ok(Tick::Idle) => {}
+            Ok(Tick::Reorg {
+                index,
+                local,
+                observed,
+            }) => {
+                self.halt(format!(
+                    "index {index}: the origin chain has {observed}, the local history has {local}"
+                ))
+                .await
+            }
+            Err(error) => warn!(domain, %error, "sync tick failed"),
+        }
+        true
+    }
+
+    /// Signs the stored leaves. False after an error: it waits, and the
+    /// caller tries again.
+    async fn stored_leaves_signed(&self) -> bool {
+        let Err(error) = self.sign_stored().await else {
+            return true;
+        };
+        warn!(domain = self.domain(), %error, "signing of the stored leaves failed");
+        tokio::time::sleep(RETRY_INTERVAL).await;
+        false
     }
 
     /// Signs every stored leaf without a checkpoint, in index order. A

@@ -115,9 +115,7 @@ interface IAggregationHook {
 
 /// @dev The payment event of the InterchainGasPaymaster.
 interface IInterchainGasPaymaster {
-    event GasPayment(
-        bytes32 indexed messageId, uint32 indexed destinationDomain, uint256 gasAmount, uint256 payment
-    );
+    event GasPayment(bytes32 indexed messageId, uint32 indexed destinationDomain, uint256 gasAmount, uint256 payment);
 }
 
 /// @dev The ISM views that a relayer reads on the destination chain.

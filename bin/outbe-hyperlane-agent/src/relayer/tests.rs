@@ -389,6 +389,7 @@ async fn a_message_goes_from_the_leaf_to_a_final_delivery() {
     second.tick(&mut take_in, 1_039).await.unwrap();
     assert_eq!(seen.lock().unwrap().sent, 0);
 
+    let before_send = unix_now();
     first.tick(&mut take_in, 1_001).await.unwrap();
     {
         let seen = seen.lock().unwrap();
@@ -406,8 +407,8 @@ async fn a_message_goes_from_the_leaf_to_a_final_delivery() {
     let rows = store.relay_rows(5).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].1.attempts, 1);
-    let after_turn = unix_now() + RELAY_TURN_SECS;
-    assert!(rows[0].1.next_attempt >= after_turn);
+    let after_turn = rows[0].1.next_attempt;
+    assert!(after_turn >= before_send + RELAY_TURN_SECS);
     let status = health.status_json();
     assert_eq!(status["relayer"]["delivered"], 1);
     assert_eq!(status["relayer"]["last_delivery"]["destination"], 97);
