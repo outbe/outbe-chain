@@ -51,10 +51,10 @@ pub struct DesisLimit {
     pub has_limit: bool,
 }
 
-/// Cancel Desis of a day whose Metadosis failed. The next schedule step carries the cancel out.
-/// A day with a result, or with none to wait for, does not change.
+/// Cancel Desis of a day whose Metadosis failed: a started auction in this call, one not started
+/// at its start. A day with a result, or with none to wait for, does not change.
 pub fn cancel_desis(storage: StorageHandle<'_>, emission_day: EmissionDate) -> Result<()> {
-    runtime::request_cancel(&storage, emission_day, CANCELED_NO_LIMIT)
+    runtime::cancel_auction(&storage, emission_day, CANCELED_NO_LIMIT)
 }
 
 /// Sets the Desis limit of the day (raw PROMIS, has-limit flag). A limit outside
@@ -86,7 +86,7 @@ pub fn set_desis_limit(storage: StorageHandle<'_>, limit: DesisLimit) -> Result<
         })?;
         let Ok(desis_limit_u128) = u128::try_from(desis_limit_minor) else {
             runtime::record_desis_limit(&storage, limit, 0)?;
-            runtime::request_cancel(&storage, emission_day, CANCELED_LIMIT_OVERFLOW)?;
+            runtime::cancel_auction(&storage, emission_day, CANCELED_LIMIT_OVERFLOW)?;
             return Ok(returned(
                 DesisLimitRejectionReason::DesisLimitExceedsAuctionDomain,
                 desis_limit_minor,
@@ -94,6 +94,7 @@ pub fn set_desis_limit(storage: StorageHandle<'_>, limit: DesisLimit) -> Result<
             ));
         };
         runtime::record_desis_limit(&storage, limit, desis_limit_u128)?;
+        runtime::cancel_unsellable_limit(&storage, emission_day)?;
         Ok(DesisLimitReceipt::Accepted)
     })
 }

@@ -262,6 +262,17 @@ fn pending_cancel(
     desis_limit_cancel_reason(contract, emission_day, promis_load_minor)
 }
 
+/// Cancels a started day that has no result yet, in the call that asks for it.
+pub(super) fn cancel_started_auction(
+    storage: &StorageHandle<'_>,
+    emission_day: EmissionDate,
+    reason: u8,
+) -> Result<()> {
+    let mut contract = storage.contract::<DesisContract>();
+    let stage = contract.read_stage(emission_day)?;
+    cancel_intex_auction(storage, &mut contract, emission_day, stage, reason)
+}
+
 /// Cancel a day before its result. A started day sends the cancel to every chain it started on.
 /// A day that never started is canceled with no message.
 fn cancel_intex_auction(

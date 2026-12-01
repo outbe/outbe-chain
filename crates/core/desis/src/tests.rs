@@ -1037,15 +1037,13 @@ fn a_failed_metadosis_cancels_the_started_auction() {
     let mut provider = started_without_brief();
     StorageHandle::enter(&mut provider, |s| {
         crate::api::cancel_desis(s.clone(), EMISSION_DAY).unwrap();
-        assert_eq!(stage_of(&s), AuctionStage::CommittingBids);
+        assert_eq!(stage_of(&s), AuctionStage::Canceled);
         let limit = U256::from(7 * LOAD_MINOR);
         assert_eq!(
             crate::api::set_desis_limit(s.clone(), live_brief(limit, true)).unwrap(),
             closed(limit),
-            "a day that waits for its cancel takes no brief"
+            "a canceled day takes no Desis limit"
         );
-        runtime::advance_intex_auctions_at(&s, NOW + 3_600).unwrap();
-        assert_eq!(stage_of(&s), AuctionStage::Canceled);
     });
     assert_eq!(
         sent_cancels(&mut provider),

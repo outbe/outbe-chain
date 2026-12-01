@@ -90,6 +90,36 @@ pub(crate) fn record_desis_limit(
     contract.desis_limit_set.write(&emission_day, 1)
 }
 
+/// Cancels a day that has no result yet. A started day is canceled in this call. A day that has
+/// not started keeps the reason, and its start cancels it. A cancel that reverts keeps the reason
+/// too, and the next block step of Desis carries it out.
+pub(crate) fn cancel_auction(
+    storage: &StorageHandle<'_>,
+    emission_day: EmissionDate,
+    reason: u8,
+) -> Result<()> {
+    let contract = storage.contract::<DesisContract>();
+    if !matches!(
+        contract.read_stage(emission_day)?,
+        AuctionStage::CommittingBids | AuctionStage::RevealingBids
+    ) {
+        return request_cancel(storage, emission_day, reason);
+    }
+    match storage
+        .with_checkpoint(|| schedule::cancel_started_auction(storage, emission_day, reason))
+    {
+        Err(
+            error @ (outbe_primitives::error::PrecompileError::Revert(_)
+            | outbe_primitives::error::PrecompileError::RevertBytes(_)),
+        ) => {
+            tracing::warn!(target: "outbe::desis", %emission_day, error = ?error, "cancel deferred to the block step");
+            request_cancel(storage, emission_day, reason)?;
+            wake_now(&contract, storage.now_secs()?)
+        }
+        result => result,
+    }
+}
+
 /// Ask the next schedule step of a day that has no result yet to cancel it.
 pub(crate) fn request_cancel(
     storage: &StorageHandle<'_>,
@@ -101,6 +131,27 @@ pub(crate) fn request_cancel(
         contract.cancel_reason.write(&emission_day, reason)?;
     }
     Ok(())
+}
+
+/// Cancels a started auction whose Desis limit cannot hold one: no limit, or below one Intex unit.
+/// A day that has not started checks its limit at its start.
+pub(crate) fn cancel_unsellable_limit(
+    storage: &StorageHandle<'_>,
+    emission_day: EmissionDate,
+) -> Result<()> {
+    let contract = storage.contract::<DesisContract>();
+    if !matches!(
+        contract.read_stage(emission_day)?,
+        AuctionStage::CommittingBids | AuctionStage::RevealingBids
+    ) {
+        return Ok(());
+    }
+    let promis_load_minor = u128::try_from(contract.config_promis_load_minor.read(&emission_day)?)
+        .map_err(|_| DesisError::InvalidEmissionDay(emission_day))?;
+    match desis_limit_cancel_reason(&contract, emission_day, promis_load_minor)? {
+        Some(reason) => cancel_auction(storage, emission_day, reason),
+        None => Ok(()),
+    }
 }
 
 /// The cancel reason of the day's Desis limit at `promis_load_minor`, if it cannot hold an auction.
