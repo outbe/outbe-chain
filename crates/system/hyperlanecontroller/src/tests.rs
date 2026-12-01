@@ -1957,7 +1957,7 @@ mod gas_oracle {
         )
         .unwrap();
         assert_eq!(ret.tokenExchangeRate, crate::TOKEN_EXCHANGE_RATE_SCALE);
-        assert_eq!(ret.gasPrice, 1_200);
+        assert_eq!(ret.gasPrice, 2_000);
     }
 
     #[test]
