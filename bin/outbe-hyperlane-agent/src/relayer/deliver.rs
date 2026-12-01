@@ -9,16 +9,19 @@
 //! - Only the message-id multisig ISM, also behind routing ISMs.
 //! - No cache of the contract reads.
 //! - One transaction at a time for each chain, no batch.
-//! - No gas price escalation and no gas payment check.
+//! - No gas price escalation of a delivery. A delivery that is not in a
+//!   block after one turn is cancelled: the next relayer has the turn, and
+//!   the nonce of the key must be free. See [`process`].
+//! - No gas payment check.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use alloy_eips::{BlockId, BlockNumberOrTag};
 use alloy_network::EthereumWallet;
-use alloy_primitives::{keccak256, Address, Bytes, B256};
+use alloy_primitives::{keccak256, Address, Bytes, B256, U256};
 use alloy_provider::{DynProvider, Provider, ProviderBuilder};
 use alloy_rpc_types::TransactionRequest;
 use alloy_sol_types::SolCall;
@@ -40,7 +43,13 @@ const ISM_MAX_DEPTH: usize = 13;
 const MAX_VALIDATOR_SET_SIZE: usize = 50;
 /// Gas on top of the estimate, as upstream `GAS_LIMIT_BUFFER`.
 const GAS_LIMIT_BUFFER: u64 = 75_000;
-const RECEIPT_TIMEOUT: Duration = Duration::from_secs(90);
+/// The wait for the receipt of a delivery, and the time in the pool after
+/// which the relayer cancels a transaction: one turn. After it the next
+/// relayer delivers the message.
+const RECEIPT_TIMEOUT: Duration = Duration::from_secs(RELAY_TURN_SECS);
+/// The fee limit of a cancel, in estimates of the node. As upstream Lander,
+/// `GAS_PRICE_CAP_MULTIPLIER`.
+const CANCEL_FEE_CAP: u128 = 3;
 /// The largest gas estimate of one delivery. The relayer has no gas payment
 /// check yet, so `H` pays each delivery. Without a limit, a recipient that
 /// uses all the gas of a block makes `H` pay for it, and `H` also pays the
@@ -68,6 +77,106 @@ fn fee_cap(estimate: u128, base_fee: u128, priority_fee: u128, outbe: bool) -> u
     }
 }
 
+/// The fee of try number `bumps`: 12.5% more for each try, as the upstream
+/// gas escalator, and at most [`CANCEL_FEE_CAP`] times `fee`. A node accepts
+/// a transaction with a nonce of the pool only with 10% more than the fee in
+/// the pool.
+fn bumped(fee: u128, bumps: u32) -> u128 {
+    let cap = fee.saturating_mul(CANCEL_FEE_CAP);
+    (0..bumps).fold(fee, |fee, _| fee.saturating_add(fee.div_ceil(8)).min(cap))
+}
+
+/// The fee fields of a transaction. `tip` is `None` for a legacy
+/// transaction: `cap` is then its gas price.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Fees {
+    cap: u128,
+    tip: Option<u128>,
+}
+
+impl Fees {
+    /// As upstream: a chain with no base fee or a zero base fee gets a legacy
+    /// transaction with the gas price of the node.
+    async fn estimate(dest: &Chain) -> Result<Self> {
+        let provider = dest.provider();
+        let base_fee = provider
+            .get_fee_history(1, BlockNumberOrTag::Latest, &[])
+            .await?
+            .latest_block_base_fee();
+        Ok(match base_fee {
+            None | Some(0) => Self {
+                cap: provider.get_gas_price().await?,
+                tip: None,
+            },
+            Some(base_fee) => {
+                let fees = provider.estimate_eip1559_fees().await?;
+                let tip = fees.max_priority_fee_per_gas;
+                Self {
+                    cap: fee_cap(fees.max_fee_per_gas, base_fee, tip, dest.outbe),
+                    tip: Some(tip),
+                }
+            }
+        })
+    }
+
+    fn apply(self, tx: TransactionRequest) -> TransactionRequest {
+        match self.tip {
+            None => tx.gas_price(self.cap),
+            Some(tip) => tx.max_fee_per_gas(self.cap).max_priority_fee_per_gas(tip),
+        }
+    }
+
+    /// The fees of cancel number `bumps`: this estimate with its bumps, and
+    /// not less than one bump above `in_pool`, the known fees of the
+    /// transaction in the pool.
+    fn for_cancel(self, bumps: u32, in_pool: Option<Fees>) -> Self {
+        let floor = in_pool.filter(|f| f.tip.is_some() == self.tip.is_some());
+        Self {
+            cap: bumped(self.cap, bumps).max(floor.map_or(0, |f| bumped(f.cap, 1))),
+            tip: self.tip.map(|tip| {
+                bumped(tip, bumps).max(floor.and_then(|f| f.tip).map_or(0, |t| bumped(t, 1)))
+            }),
+        }
+    }
+}
+
+/// The first transaction of the key that is not in a block.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Stuck {
+    nonce: u64,
+    /// The last send with this nonce, or the first time the relayer saw it.
+    since: Instant,
+    /// Cancels that the relayer tried for this nonce.
+    bumps: u32,
+    /// The fees of the last send. `None`: this process did not send it.
+    fees: Option<Fees>,
+}
+
+/// Decides what to do while the pool holds a transaction at `nonce`. `None`:
+/// wait. `Some(bumps)`: the transaction is in the pool for
+/// [`RECEIPT_TIMEOUT`] or longer, send cancel number `bumps` now.
+fn cancel_now(stuck: &mut Option<Stuck>, nonce: u64, now: Instant) -> Option<u32> {
+    match stuck {
+        Some(s) if s.nonce == nonce => {
+            (now.duration_since(s.since) >= RECEIPT_TIMEOUT).then(|| {
+                s.bumps += 1;
+                s.bumps
+            })
+        }
+        // A transaction that this process did not send, for example a
+        // `submitReport` or a delivery before a restart: the time starts now.
+        _ => {
+            *stuck = Some(Stuck {
+                nonce,
+                since: now,
+                bumps: 0,
+                fees: None,
+            });
+            None
+        }
+    }
+}
+
 /// Length of one turn of the delivery order, in seconds: each next relayer
 /// of a message waits one more turn before it sends. It is the same value for
 /// every validator and every chain: a validator also uses it to decide if
@@ -92,6 +201,8 @@ pub struct Chain {
     /// One `process` transaction at a time: the relayers of all origins send
     /// with the same key.
     send: tokio::sync::Mutex<()>,
+    /// The first transaction of the key that is not in a block yet.
+    stuck: Mutex<Option<Stuck>>,
 }
 
 impl Chain {
@@ -110,6 +221,7 @@ impl Chain {
             outbe,
             current: AtomicUsize::new(0),
             send: tokio::sync::Mutex::new(()),
+            stuck: Mutex::new(None),
         }
     }
 
@@ -308,6 +420,11 @@ pub fn metadata(hook: Address, root: B256, index: u32, signatures: &[[u8; 65]]) 
 /// still in the pool or the receipt does not come in time: the caller looks
 /// again on its next tick. An error means that the destination rejects the
 /// message now.
+///
+/// A delivery that is not in a block after [`RECEIPT_TIMEOUT`] is cancelled
+/// at once. The turn is over and the next relayer delivers the message, but
+/// the transaction in the pool stops every later transaction of the key: the
+/// deliveries and, on Outbe, the liveness reports.
 pub async fn process(
     dest: &Chain,
     wallet: &EthereumWallet,
@@ -335,53 +452,92 @@ pub async fn process(
         }
         .into());
     }
-    let mut tx = tx.gas_limit(gas.saturating_add(GAS_LIMIT_BUFFER));
-    // As upstream: a chain with no base fee or a zero base fee gets a legacy
-    // transaction with the gas price of the node.
     // An RPC error here is an error of the attempt: a legacy transaction
     // has no fee cap.
-    let base_fee = provider
-        .get_fee_history(1, BlockNumberOrTag::Latest, &[])
-        .await?
-        .latest_block_base_fee();
-    match base_fee {
-        None | Some(0) => tx = tx.gas_price(provider.get_gas_price().await?),
-        Some(base_fee) => {
-            let fees = provider.estimate_eip1559_fees().await?;
-            let priority = fees.max_priority_fee_per_gas;
-            tx = tx
-                .max_priority_fee_per_gas(priority)
-                .max_fee_per_gas(fee_cap(
-                    fees.max_fee_per_gas,
-                    base_fee,
-                    priority,
-                    dest.outbe,
-                ));
-        }
-    }
+    let fees = Fees::estimate(dest).await?;
+    let mut tx = fees.apply(tx.gas_limit(gas.saturating_add(GAS_LIMIT_BUFFER)));
     let lock = send_lock(provider.get_chain_id().await?);
-    let sent = {
+    let (sent, nonce) = {
         let _one_at_a_time = lock.lock().await;
-        // ponytail: no gas price escalation; a transaction that stays in the pool stops the deliveries to this chain until a block includes it
-        let pending = provider.get_transaction_count(from).pending().await?;
-        if pending > provider.get_transaction_count(from).await? {
-            debug!(domain = dest.origin.domain, %from, "an earlier transaction is still in the pool; the delivery waits");
+        let nonce = provider.get_transaction_count(from).await?;
+        if provider.get_transaction_count(from).pending().await? > nonce {
+            debug!(domain = dest.origin.domain, %from, nonce, "an earlier transaction is still in the pool; the delivery waits");
+            cancel(dest, wallet, nonce).await?;
             return Ok(None);
         }
-        ProviderBuilder::new()
+        tx.nonce = Some(nonce);
+        let sent = ProviderBuilder::new()
             .wallet(wallet.clone())
             .connect_provider(provider.clone())
             .send_transaction(tx)
-            .await?
+            .await?;
+        *dest.stuck.lock().expect("stuck lock") = Some(Stuck {
+            nonce,
+            since: Instant::now(),
+            bumps: 0,
+            fees: Some(fees),
+        });
+        (sent, nonce)
     };
     let hash = *sent.tx_hash();
     match wait_receipt(provider, hash, RECEIPT_TIMEOUT).await {
         Ok(receipt) if receipt.status() => Ok(Some(hash)),
         Ok(_) => Err(RelayError::Reverted(hash).into()),
         Err(error) => {
-            warn!(domain = dest.origin.domain, %hash, %error, "no receipt yet");
+            warn!(domain = dest.origin.domain, %hash, %error, "no receipt in the turn");
+            let _one_at_a_time = lock.lock().await;
+            cancel(dest, wallet, nonce).await?;
             Ok(None)
         }
+    }
+}
+
+/// Cancels the transaction of the key at `nonce` when it is in the pool for
+/// [`RECEIPT_TIMEOUT`] or longer: sends an empty transaction of the key to
+/// itself with the same nonce and higher fees. The caller holds the send
+/// lock of the chain. When the pool refuses the cancel, the next call sends
+/// one with higher fees.
+async fn cancel(dest: &Chain, wallet: &EthereumWallet, nonce: u64) -> Result<()> {
+    let (bumps, in_pool) = {
+        let mut stuck = dest.stuck.lock().expect("stuck lock");
+        let Some(bumps) = cancel_now(&mut stuck, nonce, Instant::now()) else {
+            return Ok(());
+        };
+        (bumps, stuck.and_then(|s| s.fees))
+    };
+    let provider = dest.provider();
+    let from = wallet.default_signer().address();
+    let fees = Fees::estimate(dest).await?.for_cancel(bumps, in_pool);
+    let tx = TransactionRequest::default()
+        .from(from)
+        .to(from)
+        .value(U256::ZERO);
+    let gas = provider.estimate_gas(tx.clone()).await?;
+    let mut tx = fees.apply(tx.gas_limit(gas));
+    tx.nonce = Some(nonce);
+    let sent = ProviderBuilder::new()
+        .wallet(wallet.clone())
+        .connect_provider(provider.clone())
+        .send_transaction(tx)
+        .await;
+    match sent {
+        Ok(sent) => {
+            warn!(domain = dest.origin.domain, %from, nonce, cancel = bumps, hash = %sent.tx_hash(), "a transaction stays in the pool; cancel sent");
+            *dest.stuck.lock().expect("stuck lock") = Some(Stuck {
+                nonce,
+                since: Instant::now(),
+                bumps,
+                fees: Some(fees),
+            });
+            Ok(())
+        }
+        // The fees are not 10% above the fees in the pool. The time of the
+        // nonce does not start again: the next call sends the next cancel.
+        Err(error) if error.to_string().contains("underpriced") => {
+            debug!(domain = dest.origin.domain, nonce, %error, "the pool refused the cancel");
+            Ok(())
+        }
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -428,6 +584,79 @@ mod tests {
         assert_eq!(fee_cap(21, 10, 1, true), 101);
         // A higher estimate stays.
         assert_eq!(fee_cap(500, 10, 1, true), 500);
+    }
+
+    #[test]
+    fn a_cancel_fee_grows_to_three_estimates() {
+        assert_eq!(bumped(800, 0), 800);
+        // 12.5% for each try: above the 10% that a node needs.
+        assert_eq!(bumped(800, 1), 900);
+        assert_eq!(bumped(800, 2), 1013);
+        assert_eq!(bumped(800, 50), 2400);
+        // A small fee also grows. A zero tip stays zero.
+        assert_eq!(bumped(1, 1), 2);
+        assert_eq!(bumped(0, 5), 0);
+        assert_eq!(bumped(u128::MAX, 3), u128::MAX);
+    }
+
+    #[test]
+    fn a_cancel_is_above_the_estimate_and_above_the_fees_in_the_pool() {
+        let estimate = Fees {
+            cap: 800,
+            tip: Some(80),
+        };
+        // The transaction in the pool is not known: only the estimate.
+        let fees = estimate.for_cancel(1, None);
+        assert_eq!((fees.cap, fees.tip), (900, Some(90)));
+        // The market fell: the cancel is still one bump above the pool.
+        let in_pool = Fees {
+            cap: 4000,
+            tip: Some(8),
+        };
+        let fees = estimate.for_cancel(1, Some(in_pool));
+        assert_eq!((fees.cap, fees.tip), (4500, Some(90)));
+        // Fees of another transaction type are not a floor.
+        let legacy = Fees {
+            cap: 4000,
+            tip: None,
+        };
+        assert_eq!(estimate.for_cancel(1, Some(legacy)).cap, 900);
+        assert_eq!(
+            legacy.for_cancel(1, Some(estimate)),
+            Fees {
+                cap: 4500,
+                tip: None
+            }
+        );
+    }
+
+    #[test]
+    fn a_transaction_in_the_pool_waits_one_turn_then_gets_cancels() {
+        let start = Instant::now();
+        let late = start + RECEIPT_TIMEOUT;
+        let mut stuck = None;
+        // A transaction that this process did not send: the time starts now.
+        assert_eq!(cancel_now(&mut stuck, 5, start), None);
+        assert_eq!(
+            cancel_now(&mut stuck, 5, late - Duration::from_secs(1)),
+            None
+        );
+        // After the turn: cancel 1. A refused cancel does not start the time
+        // again, so the next call sends cancel 2.
+        assert_eq!(cancel_now(&mut stuck, 5, late), Some(1));
+        assert_eq!(cancel_now(&mut stuck, 5, late), Some(2));
+        // A block took the transaction: the next nonce starts from zero.
+        assert_eq!(cancel_now(&mut stuck, 6, late), None);
+        assert_eq!(stuck.unwrap().bumps, 0);
+        // `process` stores each send, so the wait for the receipt is the
+        // wait before the first cancel.
+        let mut stuck = Some(Stuck {
+            nonce: 7,
+            since: start,
+            bumps: 0,
+            fees: None,
+        });
+        assert_eq!(cancel_now(&mut stuck, 7, late), Some(1));
     }
 
     #[test]
