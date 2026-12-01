@@ -74,7 +74,14 @@ fn digest_matches_bdp_parity_vectors() {
         let members = B256::from_slice(&hex::decode(members_hex).unwrap());
         let prev = B256::from_slice(&hex::decode(prev_hex).unwrap());
         let expected = B256::from_slice(&hex::decode(expected_hex).unwrap());
-        let actual = digest_of(*epoch, &pk, &dst, *start_wwd, members, prev).unwrap();
+        let entry = IFsEpochRegistry::Epoch {
+            pkAtt: Bytes::from(pk),
+            dst: Bytes::from(dst),
+            startWwd: *start_wwd,
+            membersHash: members,
+            prevHash: prev,
+        };
+        let actual = digest_of(*epoch, &entry).unwrap();
         assert_eq!(actual, expected, "epoch {epoch} parity mismatch");
     }
 }
@@ -109,7 +116,7 @@ fn anchor_advance_truncate_and_head_info() {
             membersHash: B256::repeat_byte(0x01),
             prevHash: B256::ZERO,
         };
-        let d0 = digest_of(0, &pk0, &dst0, ep0.startWwd, ep0.membersHash, ep0.prevHash).unwrap();
+        let d0 = digest_of(0, &ep0).unwrap();
 
         // Non-admin anchor fails.
         let err = dispatch(
@@ -156,7 +163,7 @@ fn anchor_advance_truncate_and_head_info() {
             membersHash: B256::repeat_byte(0x02),
             prevHash: d0,
         };
-        let d1 = digest_of(1, &pk1, &dst1, ep1.startWwd, ep1.membersHash, ep1.prevHash).unwrap();
+        let d1 = digest_of(1, &ep1).unwrap();
         let sig1 = sign(&sk0, d1.as_slice(), &dst0);
 
         let (_sk2, pk2) = keypair(12);
@@ -168,7 +175,7 @@ fn anchor_advance_truncate_and_head_info() {
             membersHash: B256::repeat_byte(0x03),
             prevHash: d1,
         };
-        let d2 = digest_of(2, &pk2, &dst2, ep2.startWwd, ep2.membersHash, ep2.prevHash).unwrap();
+        let d2 = digest_of(2, &ep2).unwrap();
         let sig2 = sign(&sk1, d2.as_slice(), &dst1);
 
         dispatch(

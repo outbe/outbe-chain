@@ -62,16 +62,7 @@ pub fn dispatch(
                     })
                 }),
                 digestAt(c) => view(c, |c| registry.digest_at(c.e)),
-                digestOf(c) => view(c, |c| {
-                    digest_of(
-                        c.e,
-                        c.entry.pkAtt.as_ref(),
-                        c.entry.dst.as_ref(),
-                        c.entry.startWwd,
-                        c.entry.membersHash,
-                        c.entry.prevHash,
-                    )
-                }),
+                digestOf(c) => view(c, |c| digest_of(c.e, &c.entry)),
             }
         },
     )

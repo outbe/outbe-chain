@@ -42,51 +42,49 @@ impl AttestersRegistryContract<'_> {
     pub fn register(
         &mut self,
         caller: Address,
-        attester: Address,
-        permission_mask: u32,
-        is_rotation_candidate: bool,
-        consensus_key: B256,
-        p2p_addr: U256,
+        call: &IAttestersRegistry::registerCall,
     ) -> Result<()> {
         self.require_admin(caller)?;
-        if attester == Address::ZERO {
+        if call.attester == Address::ZERO {
             return Err(AttestersRegistryError::ZeroAddress.into());
         }
-        if permission_mask == 0 {
+        if call.permissionMask == 0 {
             return Err(AttestersRegistryError::InvalidMask.into());
         }
-        if is_rotation_candidate && consensus_key == B256::ZERO {
+        if call.isRotationCandidate && call.consensusKey == B256::ZERO {
             return Err(AttestersRegistryError::RotationCandidateNeedsConsensusKey.into());
         }
 
         let block_number = self.storage.block_number()?;
         let storage = self.storage.clone();
         storage.with_checkpoint(|| {
-            let entry = self.records.entry(attester);
+            let entry = self.records.entry(call.attester);
             let prev_active = entry.active().read()?;
             let prev_registered_at = entry.registered_at().read()?;
 
             if !prev_active && prev_registered_at == 0 {
-                self.all_actors.push(attester)?;
+                self.all_actors.push(call.attester)?;
             }
 
             entry.active().write(true)?;
-            entry.permission_mask().write(permission_mask)?;
+            entry.permission_mask().write(call.permissionMask)?;
             entry.registered_at().write(block_number)?;
-            entry.is_rotation_candidate().write(is_rotation_candidate)?;
-            entry.consensus_key().write(consensus_key)?;
-            entry.p2p_addr().write(p2p_addr)?;
+            entry
+                .is_rotation_candidate()
+                .write(call.isRotationCandidate)?;
+            entry.consensus_key().write(call.consensusKey)?;
+            entry.p2p_addr().write(call.p2pAddr)?;
 
             self.emit(IAttestersRegistry::AttesterRegistered {
-                attester,
-                permissionMask: permission_mask,
+                attester: call.attester,
+                permissionMask: call.permissionMask,
                 registeredAt: block_number,
-                isRotationCandidate: is_rotation_candidate,
+                isRotationCandidate: call.isRotationCandidate,
             })?;
             self.emit(IAttestersRegistry::AttesterConsensusIdentitySet {
-                attester,
-                consensusKey: consensus_key,
-                p2pAddr: p2p_addr,
+                attester: call.attester,
+                consensusKey: call.consensusKey,
+                p2pAddr: call.p2pAddr,
             })?;
 
             self.try_activate(block_number)?;
@@ -225,13 +223,7 @@ impl AttestersRegistryContract<'_> {
         })
     }
 
-    /// Records a committee member's attestation for a requested reshare generation.
-    pub fn attest_generation(
-        &mut self,
-        caller: Address,
-        generation: u64,
-        output_hash: B256,
-    ) -> Result<()> {
+    fn validate_attestation_caller(&self, caller: Address, output_hash: B256) -> Result<()> {
         let rec = self.read_record(caller)?;
         if rec.registered_at == 0 {
             return Err(AttestersRegistryError::NotRegistered { attester: caller }.into());
@@ -242,6 +234,10 @@ impl AttestersRegistryContract<'_> {
         if output_hash == B256::ZERO {
             return Err(AttestersRegistryError::ZeroOutputHash.into());
         }
+        Ok(())
+    }
+
+    fn validate_attestation_generation(&self, caller: Address, generation: u64) -> Result<()> {
         let requested = self.reshare_generation.read()?;
         if generation != requested {
             return Err(AttestersRegistryError::WrongGeneration {
@@ -260,7 +256,18 @@ impl AttestersRegistryContract<'_> {
             }
             .into());
         }
+        Ok(())
+    }
 
+    /// Records a committee member's attestation for a requested reshare generation.
+    pub fn attest_generation(
+        &mut self,
+        caller: Address,
+        generation: u64,
+        output_hash: B256,
+    ) -> Result<()> {
+        self.validate_attestation_caller(caller, output_hash)?;
+        self.validate_attestation_generation(caller, generation)?;
         let block_number = self.storage.block_number()?;
         let storage = self.storage.clone();
         storage.with_checkpoint(|| {
@@ -322,38 +329,12 @@ impl AttestersRegistryContract<'_> {
         Ok(())
     }
 
-    /// Initiates a two-step admin transfer.
-    pub fn initiate_admin_transfer(&mut self, caller: Address, new_admin: Address) -> Result<()> {
-        self.require_admin(caller)?;
-        if new_admin == Address::ZERO {
-            return Err(AttestersRegistryError::ZeroAddress.into());
-        }
-        let current = self.admin.read()?;
-        let storage = self.storage.clone();
-        storage.with_checkpoint(|| {
-            self.pending_admin.write(new_admin)?;
-            self.emit(IAttestersRegistry::AdminTransferInitiated {
-                from: current,
-                to: new_admin,
-            })?;
-            Ok(())
-        })
-    }
-
-    /// Completes a two-step admin transfer.
-    pub fn accept_admin_transfer(&mut self, caller: Address) -> Result<()> {
-        let pending = self.pending_admin.read()?;
-        if pending == Address::ZERO || caller != pending {
-            return Err(AttestersRegistryError::NotAdmin.into());
-        }
-        let storage = self.storage.clone();
-        storage.with_checkpoint(|| {
-            self.admin.write(pending)?;
-            self.pending_admin.write(Address::ZERO)?;
-            self.emit(IAttestersRegistry::AdminTransferCompleted { newAdmin: pending })?;
-            Ok(())
-        })
-    }
+    outbe_system_common::impl_two_step_admin_transfer!(
+        not_admin: AttestersRegistryError::NotAdmin,
+        zero_address: AttestersRegistryError::ZeroAddress,
+        initiated_event: IAttestersRegistry::AdminTransferInitiated,
+        completed_event: IAttestersRegistry::AdminTransferCompleted,
+    );
 
     // -----------------------------------------------------------------------
     // Views

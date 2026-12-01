@@ -1,4 +1,4 @@
-use alloy_primitives::{keccak256, Address, B256, U256};
+use alloy_primitives::{keccak256, Address, Bytes, B256, U256};
 use alloy_sol_types::{SolCall, SolError};
 use ed25519_dalek::{Signer as _, SigningKey as Ed25519SigningKey};
 use k256::ecdsa::SigningKey as K256SigningKey;
@@ -147,7 +147,16 @@ fn admin_register_live_checks_retire_and_revoke() {
         let mut attesters = AttestersRegistryContract::new(storage.clone());
         attesters.bootstrap_admin(ADMIN).unwrap();
         attesters
-            .register(ADMIN, ATTESTER, 1 << 0, false, B256::ZERO, U256::ZERO)
+            .register(
+                ADMIN,
+                &outbe_attestersregistry::IAttestersRegistry::registerCall {
+                    attester: ATTESTER,
+                    permissionMask: 1 << 0,
+                    isRotationCandidate: false,
+                    consensusKey: B256::ZERO,
+                    p2pAddr: U256::ZERO,
+                },
+            )
             .unwrap();
 
         let mut reg = EnclaveRegistryContract::new(storage.clone());
@@ -243,23 +252,33 @@ fn register_checks_attester_and_reaches_hardware_step_in_order() {
         let mut attesters = AttestersRegistryContract::new(storage.clone());
         attesters.bootstrap_admin(ADMIN).unwrap();
         attesters
-            .register(ADMIN, attester, 1 << 0, false, B256::ZERO, U256::ZERO)
+            .register(
+                ADMIN,
+                &outbe_attestersregistry::IAttestersRegistry::registerCall {
+                    attester,
+                    permissionMask: 1 << 0,
+                    isRotationCandidate: false,
+                    consensusKey: B256::ZERO,
+                    p2pAddr: U256::ZERO,
+                },
+            )
             .unwrap();
 
         let mut reg = EnclaveRegistryContract::new(storage.clone());
         reg.bootstrap(ADMIN, ATTESTERS_REGISTRY_ADDRESS, false)
             .unwrap();
 
+        let reg_call = IEnclaveRegistry::registerCall {
+            registration: Bytes::from(registration),
+            report: Bytes::from(vec![0u8; 1184]),
+            vcek: Bytes::from(vec![0u8; 64]),
+            product: PRODUCT_MILAN,
+            manifest: Bytes::from(manifest),
+        };
+
         // Wrong caller triggers NotTheAttester before hardware verification.
         let err = reg
-            .register(
-                Address::repeat_byte(0xFE),
-                &registration,
-                &[0u8; 1184],
-                &[0u8; 64],
-                PRODUCT_MILAN,
-                &manifest,
-            )
+            .register(Address::repeat_byte(0xFE), &reg_call)
             .unwrap_err();
         assert_eq!(
             revert_selector(err),
@@ -268,16 +287,7 @@ fn register_checks_attester_and_reaches_hardware_step_in_order() {
 
         // Right caller passes Check 1 (attester + Ed25519 binding) and Check 2,
         // failing at Check 3 with ReportRefused on dummy report bytes.
-        let err = reg
-            .register(
-                attester,
-                &registration,
-                &[0u8; 1184],
-                &[0u8; 64],
-                PRODUCT_MILAN,
-                &manifest,
-            )
-            .unwrap_err();
+        let err = reg.register(attester, &reg_call).unwrap_err();
         assert_eq!(
             revert_selector(err),
             IEnclaveRegistry::ReportRefused::SELECTOR

@@ -31,14 +31,9 @@ pub struct FsEpochHead {
 
 /// Computes the canonical epoch digest:
 /// `keccak256(u8(1) || u32be(epoch) || pkAtt(256) || u8(len(dst)) || dst || u32be(startWwd) || membersHash(32) || prevHash(32))`.
-pub fn digest_of(
-    epoch: u32,
-    pk_att: &[u8],
-    dst: &[u8],
-    start_wwd: u32,
-    members_hash: B256,
-    prev_hash: B256,
-) -> Result<B256> {
+pub fn digest_of(epoch: u32, entry: &IFsEpochRegistry::Epoch) -> Result<B256> {
+    let pk_att = entry.pkAtt.as_ref();
+    let dst = entry.dst.as_ref();
     require_lengths(pk_att.len(), dst.len())?;
     let mut buf = Vec::with_capacity(1 + 4 + EIP2537_G2_LEN + 1 + dst.len() + 4 + 32 + 32);
     buf.push(ENCODING_VERSION);
@@ -46,9 +41,9 @@ pub fn digest_of(
     buf.extend_from_slice(pk_att);
     buf.push(dst.len() as u8);
     buf.extend_from_slice(dst);
-    buf.extend_from_slice(&start_wwd.to_be_bytes());
-    buf.extend_from_slice(members_hash.as_slice());
-    buf.extend_from_slice(prev_hash.as_slice());
+    buf.extend_from_slice(&entry.startWwd.to_be_bytes());
+    buf.extend_from_slice(entry.membersHash.as_slice());
+    buf.extend_from_slice(entry.prevHash.as_slice());
     Ok(keccak256(&buf))
 }
 
@@ -125,14 +120,7 @@ impl FsEpochRegistryContract<'_> {
         if epoch0.prevHash != B256::ZERO {
             return Err(FsEpochRegistryError::BadPrevHash { epoch: 0 }.into());
         }
-        let digest = digest_of(
-            0,
-            epoch0.pkAtt.as_ref(),
-            epoch0.dst.as_ref(),
-            epoch0.startWwd,
-            epoch0.membersHash,
-            epoch0.prevHash,
-        )?;
+        let digest = digest_of(0, epoch0)?;
 
         let storage = self.storage.clone();
         storage.with_checkpoint(|| {
@@ -165,36 +153,76 @@ impl FsEpochRegistryContract<'_> {
         })
     }
 
-    /// Initiates a two-step admin transfer.
-    pub fn initiate_admin_transfer(&mut self, caller: Address, new_admin: Address) -> Result<()> {
-        self.require_admin(caller)?;
-        if new_admin == Address::ZERO {
-            return Err(FsEpochRegistryError::ZeroAddress.into());
+    outbe_system_common::impl_two_step_admin_transfer!(
+        not_admin: FsEpochRegistryError::NotAdmin,
+        zero_address: FsEpochRegistryError::ZeroAddress,
+        initiated_event: IFsEpochRegistry::AdminTransferInitiated,
+        completed_event: IFsEpochRegistry::AdminTransferCompleted,
+    );
+
+    fn verify_next_epoch(
+        &self,
+        signed: &IFsEpochRegistry::SignedEpoch,
+        prev_epoch: u32,
+        digest: B256,
+    ) -> Result<()> {
+        let e = signed.epoch;
+        let entry = &signed.entry;
+        let prev = self.read_stored_epoch(prev_epoch)?;
+        require_well_formed(entry.pkAtt.as_ref(), entry.dst.as_ref())?;
+        if entry.prevHash != digest_of(prev_epoch, &prev)? {
+            return Err(FsEpochRegistryError::BadPrevHash { epoch: e }.into());
         }
-        let current = self.admin.read()?;
-        let storage = self.storage.clone();
-        storage.with_checkpoint(|| {
-            self.pending_admin.write(new_admin)?;
-            self.emit(IFsEpochRegistry::AdminTransferInitiated {
-                from: current,
-                to: new_admin,
-            })?;
-            Ok(())
-        })
+        if entry.startWwd <= prev.startWwd {
+            return Err(FsEpochRegistryError::StartWwdNotIncreasing { epoch: e }.into());
+        }
+        if signed.sigPrev.len() != EIP2537_G1_LEN
+            || !verify_eip2537_min_sig(
+                prev.pkAtt.as_ref(),
+                digest.as_slice(),
+                signed.sigPrev.as_ref(),
+                prev.dst.as_ref(),
+            )
+        {
+            return Err(FsEpochRegistryError::BadEpochSignature { epoch: e }.into());
+        }
+        Ok(())
     }
 
-    /// Completes a two-step admin transfer.
-    pub fn accept_admin_transfer(&mut self, caller: Address) -> Result<()> {
-        let pending = self.pending_admin.read()?;
-        if pending == Address::ZERO || caller != pending {
-            return Err(FsEpochRegistryError::NotAdmin.into());
+    fn advance_one(
+        &mut self,
+        caller: Address,
+        signed: &IFsEpochRegistry::SignedEpoch,
+    ) -> Result<()> {
+        let e = signed.epoch;
+        let entry = &signed.entry;
+        let digest = digest_of(e, entry)?;
+        let current_head = self.head.read()?;
+        if e <= current_head {
+            let stored = self.read_stored_epoch(e)?;
+            if digest != digest_of(e, &stored)? {
+                return Err(FsEpochRegistryError::EpochMismatch { epoch: e }.into());
+            }
+            return Ok(());
         }
-        let storage = self.storage.clone();
-        storage.with_checkpoint(|| {
-            self.admin.write(pending)?;
-            self.pending_admin.write(Address::ZERO)?;
-            self.emit(IFsEpochRegistry::AdminTransferCompleted { newAdmin: pending })?;
-            Ok(())
+        if e != current_head.saturating_add(1) {
+            return Err(FsEpochRegistryError::EpochGap {
+                epoch: e,
+                head: current_head,
+            }
+            .into());
+        }
+        if self.admin_next.read()? {
+            self.require_admin(caller)?;
+            self.admin_next.write(false)?;
+        }
+        self.verify_next_epoch(signed, current_head, digest)?;
+        self.store_epoch(e, entry)?;
+        self.head.write(e)?;
+        self.emit(IFsEpochRegistry::EpochAdvanced {
+            epoch: e,
+            startWwd: entry.startWwd,
+            digest,
         })
     }
 
@@ -210,76 +238,7 @@ impl FsEpochRegistryContract<'_> {
         let storage = self.storage.clone();
         storage.with_checkpoint(|| {
             for signed in chain {
-                let e = signed.epoch;
-                let entry = &signed.entry;
-                let digest = digest_of(
-                    e,
-                    entry.pkAtt.as_ref(),
-                    entry.dst.as_ref(),
-                    entry.startWwd,
-                    entry.membersHash,
-                    entry.prevHash,
-                )?;
-                let current_head = self.head.read()?;
-                if e <= current_head {
-                    let stored = self.read_stored_epoch(e)?;
-                    let stored_digest = digest_of(
-                        e,
-                        stored.pkAtt.as_ref(),
-                        stored.dst.as_ref(),
-                        stored.startWwd,
-                        stored.membersHash,
-                        stored.prevHash,
-                    )?;
-                    if digest != stored_digest {
-                        return Err(FsEpochRegistryError::EpochMismatch { epoch: e }.into());
-                    }
-                    continue;
-                }
-                if e != current_head.saturating_add(1) {
-                    return Err(FsEpochRegistryError::EpochGap {
-                        epoch: e,
-                        head: current_head,
-                    }
-                    .into());
-                }
-                if self.admin_next.read()? {
-                    self.require_admin(caller)?;
-                    self.admin_next.write(false)?;
-                }
-                let prev = self.read_stored_epoch(current_head)?;
-                require_well_formed(entry.pkAtt.as_ref(), entry.dst.as_ref())?;
-                let prev_digest = digest_of(
-                    current_head,
-                    prev.pkAtt.as_ref(),
-                    prev.dst.as_ref(),
-                    prev.startWwd,
-                    prev.membersHash,
-                    prev.prevHash,
-                )?;
-                if entry.prevHash != prev_digest {
-                    return Err(FsEpochRegistryError::BadPrevHash { epoch: e }.into());
-                }
-                if entry.startWwd <= prev.startWwd {
-                    return Err(FsEpochRegistryError::StartWwdNotIncreasing { epoch: e }.into());
-                }
-                if signed.sigPrev.len() != EIP2537_G1_LEN
-                    || !verify_eip2537_min_sig(
-                        prev.pkAtt.as_ref(),
-                        digest.as_slice(),
-                        signed.sigPrev.as_ref(),
-                        prev.dst.as_ref(),
-                    )
-                {
-                    return Err(FsEpochRegistryError::BadEpochSignature { epoch: e }.into());
-                }
-                self.store_epoch(e, entry)?;
-                self.head.write(e)?;
-                self.emit(IFsEpochRegistry::EpochAdvanced {
-                    epoch: e,
-                    startWwd: entry.startWwd,
-                    digest,
-                })?;
+                self.advance_one(caller, signed)?;
             }
             Ok(())
         })
@@ -313,14 +272,7 @@ impl FsEpochRegistryContract<'_> {
     pub fn digest_at(&self, epoch: u32) -> Result<B256> {
         self.require_known(epoch)?;
         let stored = self.read_stored_epoch(epoch)?;
-        digest_of(
-            epoch,
-            stored.pkAtt.as_ref(),
-            stored.dst.as_ref(),
-            stored.startWwd,
-            stored.membersHash,
-            stored.prevHash,
-        )
+        digest_of(epoch, &stored)
     }
 
     /// Reads the head summary served by the `outbe_fsEpochHead` RPC method.

@@ -120,31 +120,26 @@ pub fn verify_snp_report(
     .unwrap_or(Err(SnpVerifyError::Malformed("panic")))
 }
 
-fn verify_unguarded(
-    report: &[u8],
-    vcek_der: &[u8],
-    product_id: u8,
-) -> Result<VerifiedSnpReport, SnpVerifyError> {
-    let product = Product::from_id(product_id).ok_or(SnpVerifyError::UnknownProduct(product_id))?;
-    let report: &[u8; REPORT_LEN] = report
-        .try_into()
-        .map_err(|_| SnpVerifyError::Malformed("report is not 1184 bytes"))?;
-    if vcek_der.len() > MAX_CERT_LEN {
-        return Err(SnpVerifyError::InputTooLarge);
-    }
-
+fn validate_report_header(report: &[u8; REPORT_LEN]) -> Result<u32, SnpVerifyError> {
     let version = read_u32(report, 0);
     if !(2..=5).contains(&version) {
         return Err(SnpVerifyError::UnsupportedVersion(version));
     }
     check_signature_padding(report)?;
-
     match (read_u32(report, KEY_INFO_OFFSET) >> 2) & 0b111 {
-        0 => {}
-        1 => return Err(SnpVerifyError::VlekRefused),
-        _ => return Err(SnpVerifyError::Malformed("KEY_INFO.SIGNING_KEY invalid")),
+        0 => Ok(version),
+        1 => Err(SnpVerifyError::VlekRefused),
+        _ => Err(SnpVerifyError::Malformed("KEY_INFO.SIGNING_KEY invalid")),
     }
+}
 
+fn verify_vcek_chain(
+    product: Product,
+    vcek_der: &[u8],
+) -> Result<(x509_cert::Certificate, p384::ecdsa::VerifyingKey), SnpVerifyError> {
+    if vcek_der.len() > MAX_CERT_LEN {
+        return Err(SnpVerifyError::InputTooLarge);
+    }
     let (ask, ark) = pinned_pair(product)?;
     (&ark, &ask)
         .verify()
@@ -166,9 +161,22 @@ fn verify_unguarded(
     (&ask, &vcek)
         .verify()
         .map_err(|_| SnpVerifyError::ChainInvalid("ASK does not sign VCEK"))?;
-
     let key = p384::ecdsa::VerifyingKey::from_sec1_bytes(vcek.public_key_sec1())
         .map_err(|_| SnpVerifyError::ChainInvalid("VCEK public key is not a P-384 point"))?;
+    Ok((vcek_x509, key))
+}
+
+fn verify_unguarded(
+    report: &[u8],
+    vcek_der: &[u8],
+    product_id: u8,
+) -> Result<VerifiedSnpReport, SnpVerifyError> {
+    let product = Product::from_id(product_id).ok_or(SnpVerifyError::UnknownProduct(product_id))?;
+    let report: &[u8; REPORT_LEN] = report
+        .try_into()
+        .map_err(|_| SnpVerifyError::Malformed("report is not 1184 bytes"))?;
+    let version = validate_report_header(report)?;
+    let (vcek_x509, key) = verify_vcek_chain(product, vcek_der)?;
     let signature = report_signature(report)?;
     key.verify_digest(Sha384::new_with_prefix(&report[..SIGNED_LEN]), &signature)
         .map_err(|_| SnpVerifyError::SignatureInvalid)?;

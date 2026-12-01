@@ -34,14 +34,7 @@ pub fn dispatch(
                 admin(c) => view(c, |_| registry.admin.read()),
                 pendingAdmin(c) => view(c, |_| registry.pending_admin.read()),
                 register(c) => mutate_void(&storage, c, caller, |sender, c| {
-                    registry.register(
-                        sender,
-                        c.attester,
-                        c.permissionMask,
-                        c.isRotationCandidate,
-                        c.consensusKey,
-                        c.p2pAddr,
-                    )
+                    registry.register(sender, &c)
                 }),
                 revoke(c) => mutate_void(&storage, c, caller, |sender, c| {
                     registry.revoke(sender, c.attester)

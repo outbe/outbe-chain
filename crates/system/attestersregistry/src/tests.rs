@@ -95,8 +95,17 @@ fn register_permissions_revoke_and_reregister() {
         assert_eq!(reg.actor_count().unwrap(), U256::from(1u64));
 
         // Re-register does not duplicate actor in all_actors.
-        reg.register(ADMIN, ATT1, 1 << 0, false, B256::ZERO, U256::ZERO)
-            .unwrap();
+        reg.register(
+            ADMIN,
+            &IAttestersRegistry::registerCall {
+                attester: ATT1,
+                permissionMask: 1 << 0,
+                isRotationCandidate: false,
+                consensusKey: B256::ZERO,
+                p2pAddr: U256::ZERO,
+            },
+        )
+        .unwrap();
         assert!(reg.is_active(ATT1).unwrap());
         assert_eq!(reg.all_actors().unwrap(), vec![ATT1]);
     });
@@ -112,11 +121,13 @@ fn force_reshare_and_quorum_activation() {
         for (addr, key_byte) in [(ATT3, 3u8), (ATT1, 1), (ATT4, 4), (ATT2, 2)] {
             reg.register(
                 ADMIN,
-                addr,
-                0xF,
-                true,
-                B256::repeat_byte(key_byte),
-                U256::from(key_byte),
+                &IAttestersRegistry::registerCall {
+                    attester: addr,
+                    permissionMask: 0xF,
+                    isRotationCandidate: true,
+                    consensusKey: B256::repeat_byte(key_byte),
+                    p2pAddr: U256::from(key_byte),
+                },
             )
             .unwrap();
         }

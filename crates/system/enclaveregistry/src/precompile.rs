@@ -32,14 +32,7 @@ pub fn dispatch(
             let mut registry = EnclaveRegistryContract::new(storage.clone());
             match call {
                 register(c) => mutate_void(&storage, c, caller, |sender, c| {
-                    registry.register(
-                        sender,
-                        c.registration.as_ref(),
-                        c.report.as_ref(),
-                        c.vcek.as_ref(),
-                        c.product,
-                        c.manifest.as_ref(),
-                    )
+                    registry.register(sender, &c)
                 }),
                 addMeasurement(c) => mutate_void(&storage, c, caller, |sender, c| {
                     registry.add_measurement(
@@ -66,15 +59,7 @@ pub fn dispatch(
                     registry.revoke(sender, c.enclavePk)
                 }),
                 adminRegister(c) => mutate_void(&storage, c, caller, |sender, c| {
-                    registry.admin_register(
-                        sender,
-                        c.enclavePk,
-                        c.attester,
-                        c.rmDigest,
-                        c.providerId,
-                        c.baseUrlHash,
-                        c.measurementHash,
-                    )
+                    registry.admin_register(sender, &c)
                 }),
                 admin(c) => view(c, |_| registry.admin.read()),
                 pendingAdmin(c) => view(c, |_| registry.pending_admin.read()),

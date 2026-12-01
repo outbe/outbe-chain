@@ -5,6 +5,8 @@ pub mod precompile;
 pub mod runtime;
 pub mod schema;
 pub mod snp;
+mod verification;
+mod views;
 
 pub use errors::EnclaveRegistryError;
 pub use precompile::IEnclaveRegistry;

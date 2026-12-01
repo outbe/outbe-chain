@@ -4,6 +4,7 @@ pub mod errors;
 pub mod precompile;
 pub mod runtime;
 pub mod schema;
+mod settlement;
 pub mod worldwide_day;
 
 pub use errors::SpendingUnitV2Error;

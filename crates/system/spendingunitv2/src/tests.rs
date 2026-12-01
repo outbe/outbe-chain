@@ -152,7 +152,16 @@ fn end_to_end_two_pool_settlement_and_multicall_atomicity() {
         let mut attesters = AttestersRegistryContract::new(storage.clone());
         attesters.bootstrap_admin(ADMIN).unwrap();
         attesters
-            .register(ADMIN, ATTESTER, 1 << 0, false, B256::ZERO, U256::ZERO)
+            .register(
+                ADMIN,
+                &outbe_attestersregistry::IAttestersRegistry::registerCall {
+                    attester: ATTESTER,
+                    permissionMask: 1 << 0,
+                    isRotationCandidate: false,
+                    consensusKey: B256::ZERO,
+                    p2pAddr: U256::ZERO,
+                },
+            )
             .unwrap();
 
         // 2. Setup EnclaveRegistry with devnet adminRegister.
@@ -183,12 +192,14 @@ fn end_to_end_two_pool_settlement_and_multicall_atomicity() {
         enclaves
             .admin_register(
                 ADMIN,
-                enclave_pk,
-                ATTESTER,
-                rm_digest,
-                provider_id,
-                base_url_hash,
-                mh,
+                &IEnclaveRegistry::adminRegisterCall {
+                    enclavePk: enclave_pk,
+                    attester: ATTESTER,
+                    rmDigest: rm_digest,
+                    providerId: provider_id,
+                    baseUrlHash: base_url_hash,
+                    measurementHash: mh,
+                },
             )
             .unwrap();
 
@@ -202,7 +213,7 @@ fn end_to_end_two_pool_settlement_and_multicall_atomicity() {
             membersHash: B256::repeat_byte(0x01),
             prevHash: B256::ZERO,
         };
-        let d0 = digest_of(0, &pk0, &dst0, ep0.startWwd, ep0.membersHash, ep0.prevHash).unwrap();
+        let d0 = digest_of(0, &ep0).unwrap();
 
         let (sk1, pk1) = bls_keypair(21);
         let dst1 = Bytes::from_static(b"PSO-FS-ATT-E1");
@@ -213,7 +224,7 @@ fn end_to_end_two_pool_settlement_and_multicall_atomicity() {
             membersHash: B256::repeat_byte(0x02),
             prevHash: d0,
         };
-        let d1 = digest_of(1, &pk1, &dst1, ep1.startWwd, ep1.membersHash, ep1.prevHash).unwrap();
+        let d1 = digest_of(1, &ep1).unwrap();
         let sig1 = bls_sign(&sk0, d1.as_slice(), &dst0);
 
         let mut fs = FsEpochRegistryContract::new(storage.clone());
