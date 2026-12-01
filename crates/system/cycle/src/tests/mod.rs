@@ -239,7 +239,6 @@ mod emission_day;
 mod genesis_nod;
 mod hourly;
 mod schedule;
-mod worker_isolation;
 
 pub(super) fn seed_reward_cca(storage: &outbe_primitives::storage::StorageHandle<'_>) {
     let cca = Address::repeat_byte(0xc1);
@@ -289,6 +288,12 @@ pub(super) fn dispatch_at(
     account_parent(&ctx, block_number);
     run_due_tasks(&ctx).unwrap();
     ctx
+}
+
+/// The auction work of the block step of Desis, which runs after the Cycle in each block.
+pub(super) fn run_desis(ctx: &BlockRuntimeContext<'_>) {
+    outbe_desis::advance_intex_auctions(ctx).unwrap();
+    outbe_desis::complete_intex_auctions(ctx).unwrap();
 }
 
 /// The limits of the parts of the genesis day.

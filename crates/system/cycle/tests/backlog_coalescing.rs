@@ -1,7 +1,6 @@
 //! Slot bookkeeping for poll-style tasks.
 
 use outbe_cycle::tasks::{active_tasks, last_fire_at, next_fire_at, TaskId, ACTIVE_TASKS};
-use outbe_primitives::time::SECONDS_PER_DAY;
 
 const PERIOD: u64 = 600;
 const OFFSET: u64 = 0;
@@ -67,9 +66,7 @@ fn a_timestamp_before_the_first_slot_yields_the_offset() {
 
 #[test]
 fn only_current_state_scans_and_calendar_owned_process_emission_day_coalesce() {
-    const COALESCING: [TaskId; 7] = [
-        TaskId::CompleteAuctions,
-        TaskId::AdvanceAuctions,
+    const COALESCING: [TaskId; 5] = [
         TaskId::ProcessEmissionDay,
         TaskId::ScheduleNodCallPass,
         TaskId::ScheduleCredisCallPass,
@@ -86,59 +83,10 @@ fn only_current_state_scans_and_calendar_owned_process_emission_day_coalesce() {
     }
 }
 
-/// Position of task `id` in the dispatch order.
-fn dispatch_position(id: TaskId) -> usize {
-    ACTIVE_TASKS
-        .iter()
-        .position(|spec| spec.id == id.as_u32())
-        .expect("task registered")
-}
-
-#[test]
-fn advance_auctions_runs_after_emission_limit_1() {
-    assert!(
-        dispatch_position(TaskId::AdvanceAuctions) > dispatch_position(TaskId::ProcessEmissionDay),
-        "advance_auctions must dispatch after emission_limit_1 so the same-slot brief starts the auction"
-    );
-}
-
-#[test]
-fn the_clearing_poll_runs_after_the_stage_schedule() {
-    assert!(
-        dispatch_position(TaskId::CompleteAuctions)
-            > dispatch_position(TaskId::AdvanceAuctions),
-        "complete_auctions must dispatch after advance_auctions so a day armed this slot can clear in it"
-    );
-}
-
-#[test]
-fn the_genesis_interval_leaves_the_clearing_poll_alone() {
-    for _interval in [10_u64, 600, SECONDS_PER_DAY] {
-        let configured = active_tasks().expect("nonzero interval");
-        let find = |id: TaskId| {
-            configured
-                .iter()
-                .find(|spec| spec.id == id.as_u32())
-                .expect("task registered")
-        };
-        let clearing = find(TaskId::CompleteAuctions);
-        assert_eq!(
-            clearing.period_seconds(),
-            find(TaskId::AdvanceAuctions).period_seconds()
-        );
-        assert_eq!(clearing.period_seconds(), 3_600);
-        assert_eq!(
-            clearing.start_offset_seconds,
-            outbe_cycle::tasks::PROCESS_EMISSION_DAY_START_OFFSET_SECONDS
-        );
-        assert!(!clearing.requires_accounting_window);
-    }
-}
-
 #[test]
 fn registry_ids_are_unique_and_traversed_in_id_order() {
     let ids = ACTIVE_TASKS.iter().map(|spec| spec.id).collect::<Vec<_>>();
-    assert_eq!(ids, vec![0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(ids, vec![0, 1, 2, 3, 4]);
 
     let mut unique = ids.clone();
     unique.sort_unstable();

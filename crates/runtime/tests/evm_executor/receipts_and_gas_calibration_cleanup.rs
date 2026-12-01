@@ -41,7 +41,6 @@ pub(super) fn verify_accepted_auction_cleanup(
                 U256::ZERO
             );
             assert_eq!(auction.clearing_initiated.read(&day).unwrap(), 0);
-            assert_eq!(auction.gate_active_count.read().unwrap(), 0);
             assert_eq!(auction.sched_active_count.read().unwrap(), 0);
             assert!(remaining < previous || remaining == 0);
             if block == 2 {

@@ -10,20 +10,6 @@ use outbe_primitives::{block::BlockRuntimeContext, error::Result};
 
 use crate::errors::CycleError;
 
-/// Stable identifier for Cycle tail-worker failure events.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum CycleWorkerId {
-    DesisCleanup = 1,
-}
-
-impl CycleWorkerId {
-    #[must_use]
-    pub const fn as_u8(self) -> u8 {
-        self as u8
-    }
-}
-
 /// Stable on-chain identifier for each task. The module emits it as the indexed
 /// `task` of [`crate::ICycle::CycleTaskCompleted`] and persists it in the
 /// [`crate::schema::Cycle`] mappings.
@@ -32,11 +18,9 @@ impl CycleWorkerId {
 pub enum TaskId {
     ProcessEmissionDay = 0,
     ScheduleIntexCallPass = 1,
-    AdvanceAuctions = 2,
-    ScheduleGemCallPass = 3,
-    CompleteAuctions = 4,
-    ScheduleCredisCallPass = 5,
-    ScheduleNodCallPass = 6,
+    ScheduleGemCallPass = 2,
+    ScheduleCredisCallPass = 3,
+    ScheduleNodCallPass = 4,
 }
 
 impl TaskId {
@@ -103,9 +87,7 @@ pub enum TaskHandler {
     Test(fn(&BlockRuntimeContext<'_>) -> Result<()>),
     ProcessEmissionDay,
     ScheduleIntexCallPass,
-    AdvanceAuctions,
     ScheduleGemCallPass,
-    CompleteAuctions,
     ScheduleCredisCallPass,
     ScheduleNodCallPass,
 }
@@ -162,21 +144,13 @@ impl TaskHandler {
             Self::Test(handler) => handler(ctx),
             Self::ProcessEmissionDay => return crate::handler::process_emission_day(ctx),
             Self::ScheduleIntexCallPass => outbe_intexfactory::call::schedule_call_pass(ctx),
-            Self::AdvanceAuctions => outbe_desis::advance_intex_auctions(ctx),
             Self::ScheduleGemCallPass => outbe_gemfactory::call::schedule_call_pass(ctx),
-            Self::CompleteAuctions => outbe_desis::complete_intex_auctions(ctx),
             Self::ScheduleCredisCallPass => outbe_credisfactory::call::schedule_call_pass(ctx),
             Self::ScheduleNodCallPass => outbe_nodfactory::call::schedule_call_pass(ctx),
         };
         done.map(|()| Readiness::Done)
     }
 }
-
-/// Each tick advances every scheduled day that has a due step. So the days due at the
-/// same midnight all move on the first tick after it. A started day only becomes a live auction
-/// on this tick: a slower cadence would spend the commit window on waiting for the start.
-/// `complete_auctions` uses the same cadence.
-const ADVANCE_AUCTIONS_PERIOD_SECONDS: u64 = 3_600;
 
 /// Every right's call sweep schedules a closed day, once a day.
 const CALL_SWEEP_PERIOD_SECONDS: u64 = outbe_primitives::time::SECONDS_PER_DAY;
@@ -195,12 +169,8 @@ macro_rules! const_spec {
 /// Hourly cadence of `process_emission_day`.
 pub const PROCESS_EMISSION_DAY_PERIOD_SECONDS: u64 = 3_600;
 /// `process_emission_day` runs from one second into each hour, so Metadosis of E runs in the
-/// slot at 12:00:01 of E+1. The auction tasks share the offset to land in the slot of the day start.
+/// slot at 12:00:01 of E+1.
 pub const PROCESS_EMISSION_DAY_START_OFFSET_SECONDS: u64 = 1;
-
-/// Desis cleanup: 2,880,000 worst-case gas for four headers and 256 bid clears,
-/// multiplied by four and rounded up to 1,000 gas.
-pub const DESIS_CLEANUP_WORKER_BUDGET_GAS: u64 = 11_520_000;
 
 /// Active task table in permanent numeric-id order.
 /// The dispatcher walks this array in order inside one block.
@@ -208,16 +178,11 @@ pub const DESIS_CLEANUP_WORKER_BUDGET_GAS: u64 = 11_520_000;
 /// Any other handler error stops the walk.
 /// A due task whose dependency failed in this walk records its slot
 /// and does not run.
-/// AdvanceAuctions must stay after ProcessEmissionDay.
-/// The auction of a day starts in the slot that starts the day only in that order.
 ///
 /// Budgets use measured successful gross maxima, multiplied by four and rounded up to 1,000 gas.
-/// In stable-id order those maxima are [720000, 50300, 991492, 50300, 2583089, 50300, 50300].
+/// In stable-id order those maxima are [720000, 50300, 50300, 50300, 50300].
 /// `an_emission_day_run_stays_within_its_measured_maximum` pins the first one.
-/// The supported nested bridge profile performs calldata copy/hash, persistent
-/// reads/writes, logs, and a real relay call. It is not a universal contract bound.
-/// `advance_auctions` takes the step bounds of Desis, measured on the deployed bridge.
-pub const fn active_tasks() -> core::result::Result<[TaskSpec; 7], CycleError> {
+pub const fn active_tasks() -> core::result::Result<[TaskSpec; 5], CycleError> {
     Ok([
         // ProcessEmissionDay settles a contiguous completed UTC day. It MUST
         // observe the parent block's Phase 1 accounting before it fires.
@@ -257,30 +222,6 @@ pub const fn active_tasks() -> core::result::Result<[TaskSpec; 7], CycleError> {
             spec.isolates_panic = true;
             spec
         },
-        // Gated like `process_emission_day`, so the day it starts and this auction start
-        // land in the same slot.
-        // A poll, not a calendar slot. The handler reads the block clock and
-        // sweeps every scheduled day. So replaying a missed slot does nothing
-        // that the next firing would not already do.
-        // The handler stops before a day whose due steps the rest cannot pay for,
-        // and the next run starts with that day.
-        {
-            let mut spec = const_spec!(TaskSpec::new(
-                TaskId::AdvanceAuctions.as_u32(),
-                "advance_auctions",
-                (
-                    ADVANCE_AUCTIONS_PERIOD_SECONDS,
-                    PROCESS_EMISSION_DAY_START_OFFSET_SECONDS
-                ),
-                outbe_desis::constants::ADVANCE_AUCTIONS_BUDGET_GAS,
-                TaskHandler::AdvanceAuctions,
-            ));
-            spec.requires_accounting_window = true;
-            spec.coalesces_backlog = true;
-            spec.isolates_panic = true;
-            spec.depends_on = &[TaskId::ProcessEmissionDay];
-            spec
-        },
         // Reads finalized oracle VWAP history to force-call gems. It has
         // no dependency on the parent block's settlement accounting.
         // The sweeps take their day from the block clock, so a missed slot
@@ -296,28 +237,6 @@ pub const fn active_tasks() -> core::result::Result<[TaskSpec; 7], CycleError> {
             spec.requires_accounting_window = false;
             spec.coalesces_backlog = true;
             spec.isolates_panic = true;
-            spec
-        },
-        // Polls the fan-in gate that `advance_auctions` arms, on the same cadence.
-        // Each firing completes one waiting day.
-        // Clears from bids already ingested and the router's frozen target
-        // list. It has no dependency on the parent block's settlement accounting.
-        // A poll has nothing to replay: a gap collapses to one clearing sweep.
-        {
-            let mut spec = const_spec!(TaskSpec::new(
-                TaskId::CompleteAuctions.as_u32(),
-                "complete_auctions",
-                (
-                    ADVANCE_AUCTIONS_PERIOD_SECONDS,
-                    PROCESS_EMISSION_DAY_START_OFFSET_SECONDS
-                ),
-                10_333_000,
-                TaskHandler::CompleteAuctions,
-            ));
-            spec.requires_accounting_window = false;
-            spec.coalesces_backlog = true;
-            spec.isolates_panic = true;
-            spec.depends_on = &[TaskId::AdvanceAuctions];
             spec
         },
         // Reads finalized oracle VWAP history to call credis
@@ -356,7 +275,7 @@ pub const fn active_tasks() -> core::result::Result<[TaskSpec; 7], CycleError> {
     ])
 }
 
-pub const ACTIVE_TASK_ARRAY: [TaskSpec; 7] = match active_tasks() {
+pub const ACTIVE_TASK_ARRAY: [TaskSpec; 5] = match active_tasks() {
     Ok(specs) => specs,
     Err(_) => panic!("task periods and calibrated work budgets must be nonzero"),
 };
@@ -433,16 +352,13 @@ mod protocol_parameter_tests {
         use crate::ICycle::{CycleTask, CycleTaskCompleted};
         use alloy_sol_types::SolEvent;
 
-        assert_eq!(CycleWorkerId::DesisCleanup.as_u8(), 1);
         for (id, task) in [
             (TaskId::ProcessEmissionDay, CycleTask::ProcessEmissionDay),
             (
                 TaskId::ScheduleIntexCallPass,
                 CycleTask::ScheduleIntexCallPass,
             ),
-            (TaskId::AdvanceAuctions, CycleTask::AdvanceAuctions),
             (TaskId::ScheduleGemCallPass, CycleTask::ScheduleGemCallPass),
-            (TaskId::CompleteAuctions, CycleTask::CompleteAuctions),
             (
                 TaskId::ScheduleCredisCallPass,
                 CycleTask::ScheduleCredisCallPass,
@@ -451,7 +367,7 @@ mod protocol_parameter_tests {
         ] {
             assert_eq!(id.as_u32(), u32::from(task as u8));
         }
-        assert!(CycleTask::try_from(7u8).is_err());
+        assert!(CycleTask::try_from(5u8).is_err());
         let log = CycleTaskCompleted {
             task: CycleTask::ScheduleGemCallPass,
         }
@@ -461,13 +377,13 @@ mod protocol_parameter_tests {
         assert_eq!(log.topics()[0], CycleTaskCompleted::SIGNATURE_HASH);
         assert_eq!(
             log.topics()[1],
-            alloy_primitives::B256::from(alloy_primitives::U256::from(3))
+            alloy_primitives::B256::from(alloy_primitives::U256::from(2))
         );
         assert!(log.data.is_empty());
     }
 
     #[test]
-    fn only_economic_cycle_tasks_enable_panic_isolation_and_worker_budgets_follow_headroom_rule() {
+    fn only_economic_cycle_tasks_enable_panic_isolation() {
         assert!(!ACTIVE_TASKS[0].isolates_panic);
         assert!(ACTIVE_TASKS[1..].iter().all(|spec| spec.isolates_panic));
         assert!(
@@ -475,18 +391,11 @@ mod protocol_parameter_tests {
                 .unwrap()
                 .isolates_panic
         );
-        assert_eq!(DESIS_CLEANUP_WORKER_BUDGET_GAS, 11_520_000);
-        assert_eq!(
-            DESIS_CLEANUP_WORKER_BUDGET_GAS,
-            (2_880_000u64 * 4).div_ceil(1_000) * 1_000
-        );
     }
 
     #[test]
     fn calibrated_budgets_are_nonzero_and_follow_checked_headroom_rule() {
-        let maxima = [
-            720_000u64, 50_300, 991_492, 50_300, 2_583_089, 50_300, 50_300,
-        ];
+        let maxima = [720_000u64, 50_300, 50_300, 50_300, 50_300];
         let tasks = active_tasks().expect("calibrated task table");
         let mut total = 0u64;
         for (spec, measured) in tasks.iter().zip(maxima) {
@@ -497,13 +406,11 @@ mod protocol_parameter_tests {
                 .and_then(|units| units.checked_mul(1_000))
                 .expect("measured handler headroom fits u64");
             assert!(spec.work_budget_gas() > 0);
-            if spec.id != TaskId::AdvanceAuctions.as_u32() {
-                assert_eq!(spec.work_budget_gas(), rounded, "task {}", spec.id);
-            }
+            assert_eq!(spec.work_budget_gas(), rounded, "task {}", spec.id);
             total = total
                 .checked_add(spec.work_budget_gas())
                 .expect("combined allowances fit u64");
         }
-        assert_eq!(total, 23_447_000);
+        assert_eq!(total, 3_688_000);
     }
 }

@@ -1,7 +1,9 @@
 use super::algorithm::{compute_clearing, sort_bids};
 use super::*;
+use crate::constants::CLEARING_RETRY_SECONDS;
+use outbe_primitives::error::PrecompileError;
 
-/// Tick entry for the fan-in gate: clear once every snapshot chain has finalized,
+/// Clear once every snapshot chain has finalized,
 /// or once the deadline passes (missing chains are excluded and reported via
 /// `BidsExpired`). Returns `None` while the gate is not ready, and past the day's
 /// last clearing time, which leaves the day to fail.
@@ -25,47 +27,73 @@ pub fn force_clear(
     clear_inner(storage, emission_day, &snapshot, &included, &skipped).map(Some)
 }
 
-/// Poll one fan-in gate per invocation, rotating through the active set. A day
-/// runs in its own checkpoint; ordinary reverts do not block other days.
+/// Clears one auction whose target chains all sent their bids, or whose fan-in deadline passed.
+/// A clearing that reverts is tried again an hour later, until the last clearing time of its day.
 pub fn complete_intex_auctions(ctx: &BlockRuntimeContext) -> Result<()> {
-    ctx.storage.with_checkpoint(|| poll_gate(ctx))
+    complete_one(ctx, None)
 }
 
-fn poll_gate(ctx: &BlockRuntimeContext) -> Result<()> {
-    let storage = ctx.storage.clone();
-    let count = {
-        let contract = storage.contract::<DesisContract>();
-        contract.gate_active_count.read()?
-    };
-    if count == 0 {
+/// As [`complete_intex_auctions`], under a work budget of `budget_gas` when it is given. A
+/// clearing that runs over it is tried again an hour later too.
+pub(crate) fn complete_one(ctx: &BlockRuntimeContext, budget_gas: Option<u64>) -> Result<()> {
+    let storage = &ctx.storage;
+    let now = ctx.block.timestamp;
+    let Some(day) = ready_day(storage, now)? else {
         return Ok(());
-    }
-    let contract = storage.contract::<DesisContract>();
-    let index = contract.gate_poll_cursor.read()? % count;
-    let day = contract.gate_active_at.read(&index)?.into();
-    let res = storage.with_checkpoint(|| force_clear(storage.clone(), day, ctx.block.timestamp));
-    match res {
-        Ok(_) => {}
-        Err(
-            error @ (outbe_primitives::error::PrecompileError::Revert(_)
-            | outbe_primitives::error::PrecompileError::RevertBytes(_)),
-        ) => {
-            tracing::warn!(target: "outbe::desis", %day, error = ?error, "clearing gate: skipping day");
-        }
-        Err(error) => return Err(error),
-    }
-    let remaining = contract.gate_active_count.read()?;
-    // Removal swap-pops a new day into this slot. Otherwise move past the day
-    // just polled, including one whose fan-in is not ready yet.
-    let next = if remaining == 0 {
-        0
-    } else if contract.gate_active_slot.read(&day)? == 0 {
-        index % remaining
-    } else {
-        (index + 1) % remaining
     };
-    contract.gate_poll_cursor.write(next)?;
-    Ok(())
+    let clear = || force_clear(storage.clone(), day, now);
+    let result = match budget_gas {
+        Some(gas) => storage.with_trigger_budget(gas, clear),
+        None => storage.with_checkpoint(clear),
+    };
+    match result {
+        Ok(_) => Ok(()),
+        Err(
+            error @ (PrecompileError::Revert(_)
+            | PrecompileError::RevertBytes(_)
+            | PrecompileError::TriggerBudgetExceeded { .. }),
+        ) => {
+            tracing::warn!(target: "outbe::desis", %day, error = ?error, "clearing failed; tried again in an hour");
+            storage
+                .contract::<DesisContract>()
+                .clearing_retry_at
+                .write(&day, now.saturating_add(CLEARING_RETRY_SECONDS))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn ready_day(storage: &StorageHandle<'_>, now: u64) -> Result<Option<EmissionDate>> {
+    let contract = storage.contract::<DesisContract>();
+    for day in contract.sched_active_days()? {
+        if clearing_due(storage, &contract, day, now)? {
+            return Ok(Some(day));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether a day that collects bids can clear at `now`: before its last clearing time and its
+/// next try, with every target chain done or past the fan-in deadline.
+pub(super) fn clearing_due(
+    storage: &StorageHandle<'_>,
+    contract: &DesisContract<'_>,
+    emission_day: EmissionDate,
+    now: u64,
+) -> Result<bool> {
+    if contract.read_stage(emission_day)? != AuctionStage::CollectingBids
+        || now >= super::schedule::last_clearing(emission_day)?
+        || now < contract.clearing_retry_at.read(&emission_day)?
+    {
+        return Ok(false);
+    }
+    if now >= contract.clearing_deadline.read(&emission_day)? {
+        return Ok(true);
+    }
+    let snapshot = fetch_targets(storage, emission_day)?;
+    Ok(partition_chains(contract, emission_day, &snapshot)?
+        .1
+        .is_empty())
 }
 
 /// Gas one COLLECTING_BIDS round asks of `chain_id`, from the busiest of its last
@@ -181,7 +209,8 @@ fn clear_inner(
         .write(&emission_day, U256::ZERO)?;
     contract.clearing_initiated.write(&emission_day, 0u8)?;
     contract.clearing_deadline.clear(&emission_day)?;
-    contract.remove_gate_active(emission_day)?;
+    contract.clearing_retry_at.clear(&emission_day)?;
+    contract.remove_sched_active(emission_day)?;
     contract.queue_intake_cleanup(emission_day)?;
 
     for &chain_id in skipped {

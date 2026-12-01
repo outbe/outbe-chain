@@ -8,8 +8,8 @@ address constant DESIS = 0x0000000000000000000000000000000000001016;
 /// @notice Inbound call surface for the Desis runtime precompile.
 ///         The Desis runtime starts the auction of each emission day by its date and takes
 ///         the Desis limit of the day from Metadosis.
-///         The ERC-7786 hub delivers the bids. Clearing runs from the Desis
-///         begin-block gate.
+///         The ERC-7786 hub delivers the bids. The begin-block step of Desis moves each auction
+///         at its times and clears it once its bids are complete.
 interface IDesis {
     error InvalidEmissionDay(uint32 emissionDay);
     error InvalidStageTransition();

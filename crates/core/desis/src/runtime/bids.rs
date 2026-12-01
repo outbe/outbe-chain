@@ -190,10 +190,10 @@ fn check_page_shape(page_index: u16, total_pages: u16, bids: &[IntexAuctionBidDa
     Ok(())
 }
 
-/// Mark the chain done once its BIDS_TOTALS marker and every batch have arrived with matching totals.
-/// Invoked from both arrival paths. Either side may land last over the unordered bridge. An
-/// integrity mismatch (batch totals vs marker claims) keeps the chain not-done, so the deadline
-/// skip excludes it.
+/// Mark the chain done once its BIDS_TOTALS marker and every batch have arrived with matching totals,
+/// and wake the block step of Desis for a day that collects bids. Invoked from both arrival
+/// paths. Either side may land last over the unordered bridge. An integrity mismatch (batch
+/// totals vs marker claims) keeps the chain not-done, so the deadline skip excludes it.
 fn try_complete_intex_auction_bids(
     contract: &mut DesisContract<'_>,
     emission_day: EmissionDate,
@@ -222,7 +222,11 @@ fn try_complete_intex_auction_bids(
         srcChainId: chain_id,
         totalPages: total,
         totalBids: bid_count,
-    })
+    })?;
+    if contract.read_stage(emission_day)? == AuctionStage::CollectingBids {
+        super::wake_now(contract, contract.storage.now_secs()?)?;
+    }
+    Ok(())
 }
 
 fn require_nonzero_emission_day(emission_day: EmissionDate) -> Result<()> {

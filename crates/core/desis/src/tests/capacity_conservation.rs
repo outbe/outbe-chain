@@ -158,7 +158,7 @@ fn ledger_selling(p: &mut HashMapStorageProvider, sold: u32, terminal: bool) {
             assert_eq!(issued, sold);
             assert_eq!(pending, U256::ZERO);
             assert_eq!(returned, U256::from(LIMIT - u128::from(sold) * LOAD));
-            assert_eq!(day.gate_active_count.read().unwrap(), 0);
+            assert_eq!(day.sched_active_slot.read(&DAY).unwrap(), 0);
         } else {
             assert_eq!(day.read_stage(DAY).unwrap(), AuctionStage::CollectingBids);
             assert_eq!(pending, U256::from(LIMIT));

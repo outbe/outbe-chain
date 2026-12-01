@@ -23,6 +23,15 @@ fn record_started_day(storage: &StorageHandle<'_>, day: EmissionDate) {
     outbe_emission::api::put_emission_day(storage.clone(), &record).unwrap();
 }
 
+/// Gross gas of one part of the block step of Desis in the last block.
+fn desis_part_gas(part: &str) -> u64 {
+    outbe_desis::take_step_gas_samples()
+        .into_iter()
+        .find(|(name, _)| *name == part)
+        .unwrap()
+        .1
+}
+
 /// Takes `day` into the Desis schedule after its record started.
 fn take_day(storage: &StorageHandle<'_>, day: EmissionDate) {
     record_started_day(storage, day);
@@ -32,7 +41,7 @@ fn take_day(storage: &StorageHandle<'_>, day: EmissionDate) {
 #[test]
 fn calibration_populated_auction_handlers() {
     let (_, samples, logs, _) = populated_auction(16);
-    assert_eq!(samples.len(), 7);
+    assert_eq!(samples.len(), 5);
     assert!(logs.iter().any(|log| log.data.topics().first()
         == Some(&keccak256("DesisCompleted(uint32,uint32,uint64,uint64)"))));
 }
@@ -71,9 +80,9 @@ fn populated_auction(chain_count: u32) -> Calibration {
                 .auction_stage
                 .write(&day, outbe_desis::AuctionStage::CollectingBids as u8)
                 .unwrap();
-            auction.gate_active_count.write(1).unwrap();
-            auction.gate_active_at.write(&0, day.value()).unwrap();
-            auction.gate_active_slot.write(&day, 1).unwrap();
+            auction.sched_active_count.write(1).unwrap();
+            auction.sched_active_at.write(&0, day.value()).unwrap();
+            auction.sched_active_slot.write(&day, 1).unwrap();
             auction.clearing_initiated.write(&day, 1).unwrap();
             auction
                 .config_promis_load_minor
@@ -182,7 +191,7 @@ fn calibration_live_auction_start() {
     ));
 }
 
-/// A scheduled day at 00:00, in the step that the `advance_auctions` run makes for it.
+/// A scheduled day at 00:00, in the step that the `advance_intex_auctions` run makes for it.
 #[derive(Clone, Copy, Debug)]
 enum DueStep {
     /// A briefed day starts and sends START to every target chain.
@@ -240,6 +249,13 @@ impl DueStep {
             .unwrap();
         auction.has_desis_limit.write(&day, 1).unwrap();
         auction.desis_limit_set.write(&day, 1).unwrap();
+        if matches!(self, Self::Waiting) {
+            auction.clearing_initiated.write(&day, 1).unwrap();
+            auction
+                .clearing_deadline
+                .write(&day, GENESIS + SECONDS_PER_DAY + 8 * 3_600)
+                .unwrap();
+        }
         let count = auction.sched_active_count.read().unwrap();
         auction.sched_active_at.write(&count, day.value()).unwrap();
         auction.sched_active_slot.write(&day, count + 1).unwrap();
@@ -251,13 +267,13 @@ fn max_targets() -> Vec<u32> {
     (1..=outbe_desis::constants::MAX_TARGET_CHAINS as u32).collect()
 }
 
-/// One `advance_auctions` run at 00:00 over `steps`, with the most target chains Desis takes.
+/// One `advance_intex_auctions` run at 00:00 over `steps`, with the most target chains Desis takes.
 /// Returns the gross gas of the run and the logs of the block.
 fn due_auctions(steps: &[DueStep]) -> (u64, Vec<Log>) {
     let proposer = test_evm_signer().address();
     let midnight = GENESIS + SECONDS_PER_DAY;
     let timestamp = midnight + 60;
-    let (_, samples, logs, _) = run_prefix_checked(
+    let (_, _, logs, _) = run_prefix_checked(
         (
             &format!("due auctions {steps:?} {} chains", max_targets().len()),
             &[(proposer, dummy_pubkey(0xa2))],
@@ -346,21 +362,13 @@ fn due_auctions(steps: &[DueStep]) -> (u64, Vec<Log>) {
             });
         }),
     );
-    assert!(cycle_task_completed(
-        &logs,
-        outbe_cycle::tasks::TaskId::AdvanceAuctions
-    ));
-    let gross = samples
-        .iter()
-        .find(|(id, _)| *id == outbe_cycle::tasks::TaskId::AdvanceAuctions.as_u32())
-        .unwrap()
-        .1;
+    let gross = desis_part_gas("advance");
     eprintln!("DUE AUCTIONS {steps:?}: advance gross={gross}");
     (gross, logs)
 }
 
 /// The steps that send nothing stay inside the Desis base bound, and one run moves all four days
-/// that are due at 00:00 inside the `advance_auctions` budget.
+/// that are due at 00:00 inside the `advance_intex_auctions` budget.
 #[test]
 fn calibration_four_due_auctions_at_midnight() {
     use outbe_desis::constants::ADVANCE_DAY_BASE_GAS;
@@ -372,11 +380,7 @@ fn calibration_four_due_auctions_at_midnight() {
         assert!(gross <= bound, "{step:?} gross={gross}, bound={bound}");
     }
     let (gross, logs) = due_auctions(&DueStep::ALL);
-    let budget = outbe_cycle::tasks::ACTIVE_TASKS
-        .iter()
-        .find(|spec| spec.id == outbe_cycle::tasks::TaskId::AdvanceAuctions.as_u32())
-        .unwrap()
-        .work_budget_gas();
+    let budget = outbe_desis::constants::ADVANCE_AUCTIONS_BUDGET_GAS;
     assert!(gross <= budget, "gross={gross}, budget={budget}");
     let created = logs
         .iter()
@@ -400,9 +404,9 @@ fn seed_accepted_auction(storage: StorageHandle<'_>, timestamp: u64, batches: u1
         .auction_stage
         .write(&day, outbe_desis::AuctionStage::CollectingBids as u8)
         .unwrap();
-    auction.gate_active_count.write(1).unwrap();
-    auction.gate_active_at.write(&0, day.value()).unwrap();
-    auction.gate_active_slot.write(&day, 1).unwrap();
+    auction.sched_active_count.write(1).unwrap();
+    auction.sched_active_at.write(&0, day.value()).unwrap();
+    auction.sched_active_slot.write(&day, 1).unwrap();
     auction.clearing_initiated.write(&day, 1).unwrap();
     auction
         .config_promis_load_minor
@@ -443,10 +447,10 @@ fn seed_accepted_auction(storage: StorageHandle<'_>, timestamp: u64, batches: u1
 }
 
 #[test]
-fn accepted_1088_bid_auction_completes_before_incremental_cycle_cleanup() {
+fn accepted_1088_bid_auction_completes_before_incremental_cleanup() {
     let proposer = test_evm_signer().address();
     let timestamp = GENESIS + SECONDS_PER_DAY + 60;
-    let (_, samples, logs, _) = run_prefix_checked(
+    let (_, _, logs, _) = run_prefix_checked(
         (
             "accepted1088 valid bids/1chain + incremental GC",
             &[(proposer, dummy_pubkey(0xa2))],
@@ -464,10 +468,6 @@ fn accepted_1088_bid_auction_completes_before_incremental_cycle_cleanup() {
             )
         }),
     );
-    assert!(cycle_task_completed(
-        &logs,
-        outbe_cycle::tasks::TaskId::CompleteAuctions
-    ));
     assert!(logs.iter().any(|log| {
         outbe_desis::precompile::IDesis::DesisCompleted::decode_log(log)
             .is_ok_and(|event| event.data.quantity == 3 && event.data.totalDemand == 1088)
@@ -493,9 +493,10 @@ fn accepted_1088_bid_auction_completes_before_incremental_cycle_cleanup() {
             .count(),
         1
     );
-    let cost = samples.iter().find(|(id, _)| *id == 4).unwrap().1;
-    assert!(cost <= 10_333_000);
-    eprintln!("ACCEPTED1088 clearing gross={cost}, limit=10333000");
+    let cost = desis_part_gas("complete");
+    let limit = outbe_desis::constants::CLEARING_BUDGET_GAS;
+    assert!(cost <= limit);
+    eprintln!("ACCEPTED1088 clearing gross={cost}, limit={limit}");
 }
 
 #[test]
@@ -505,7 +506,7 @@ fn accepted_bid_deadlines_retire_within_advance_budget() {
     // clearing ends 8 hours before its issuance window ends three days later.
     let timestamp = GENESIS + 3 * SECONDS_PER_DAY + 16 * 3_600 + 60;
     for batches in [1, 17] {
-        let (_, samples, logs, _) = run_prefix_checked(
+        let (_, _, logs, _) = run_prefix_checked(
             (
                 &format!("deadline accepted{} bids", u32::from(batches) * 64),
                 &[(proposer, dummy_pubkey(0xa2))],
@@ -554,11 +555,7 @@ fn accepted_bid_deadlines_retire_within_advance_budget() {
                 .count(),
             1
         );
-        assert!(cycle_task_completed(
-            &logs,
-            outbe_cycle::tasks::TaskId::AdvanceAuctions
-        ));
-        let cost = samples.iter().find(|(id, _)| *id == 2).unwrap().1;
+        let cost = desis_part_gas("advance");
         let bound =
             outbe_desis::constants::ADVANCE_DAY_BASE_GAS + outbe_desis::constants::ADVANCE_FAIL_GAS;
         assert!(cost <= bound);

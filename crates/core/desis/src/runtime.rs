@@ -433,6 +433,7 @@ mod algorithm;
 mod bids;
 mod clearing;
 mod schedule;
+mod wake;
 
 #[cfg(test)]
 pub(crate) use algorithm::rate_lock;
@@ -440,6 +441,7 @@ pub use bids::receive_bids_message;
 #[cfg(test)]
 pub(crate) use bids::{collect_intex_auction_bids, complete_intex_auction_bids, Inbound};
 pub use clearing::complete_intex_auctions;
+pub(crate) use clearing::complete_one;
 #[cfg(test)]
 pub(crate) use clearing::force_clear;
 #[cfg(test)]
@@ -452,3 +454,4 @@ pub use schedule::advance_intex_auctions;
 pub(crate) use schedule::advance_intex_auctions_at;
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) use schedule::take_due_days;
+pub(crate) use wake::{set_next_wake, wake_due, wake_now};

@@ -71,7 +71,7 @@ fn over_budget_rolls_back_and_propagates_pending_then_retries_once_next_block() 
     let mut advance = spec(2, 100, independent);
     advance.depends_on = &[TaskId::ProcessEmissionDay];
     let mut clearing = spec(4, 100, independent);
-    clearing.depends_on = &[TaskId::AdvanceAuctions];
+    clearing.depends_on = &[TaskId::ScheduleGemCallPass];
     let mut specs = [
         spec(0, 50, write_then_spend),
         spec(1, 100, independent),
@@ -309,7 +309,7 @@ fn canonical_body_observers_keep_every_scoped_handler_sample_without_prefix() {
         let handlers = crate::runtime::take_task_gas_samples();
         assert_eq!(
             handlers.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
-            vec![0, 1, 2, 3, 4, 5, 6]
+            vec![0, 1, 2, 3, 4]
         );
         assert!(handlers.iter().all(|(_, gas)| *gas > 0));
         let handler_gas = handlers
@@ -361,7 +361,7 @@ fn isolated_economic_task_panic_and_halt_roll_back_slot_and_continue_walk() {
     for task in &mut specs {
         task.isolates_panic = true;
     }
-    specs[3].depends_on = &[TaskId::AdvanceAuctions];
+    specs[3].depends_on = &[TaskId::ScheduleGemCallPass];
     storage.enter(|handle| {
         let ctx = runtime_context(block_ctx(2, GENESIS_TS + 61), handle);
         dispatch(&ctx, &specs).unwrap();

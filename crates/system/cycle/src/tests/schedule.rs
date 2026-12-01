@@ -129,17 +129,9 @@ fn dispatch_propagates_schedule_overflow_instead_of_skipping_the_task() {
 }
 
 #[test]
-fn only_the_two_auction_edges_declare_a_dependency() {
-    use crate::tasks::{active_tasks, TaskId};
-
-    let specs = active_tasks().expect("nonzero interval");
-    assert!(specs[0].depends_on.is_empty());
-    assert!(specs[1].depends_on.is_empty());
-    assert_eq!(specs[2].depends_on, &[TaskId::ProcessEmissionDay]);
-    assert!(specs[3].depends_on.is_empty());
-    assert_eq!(specs[4].depends_on, &[TaskId::AdvanceAuctions]);
-    assert!(specs[5].depends_on.is_empty());
-    assert!(specs[6].depends_on.is_empty());
+fn no_task_declares_a_dependency() {
+    let specs = crate::tasks::active_tasks().expect("nonzero interval");
+    assert!(specs.iter().all(|spec| spec.depends_on.is_empty()));
 }
 
 #[test]

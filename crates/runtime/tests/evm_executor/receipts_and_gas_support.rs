@@ -263,6 +263,7 @@ pub(super) fn run_prefix_checked(
     let (block, timestamp) = clock;
     outbe_cycle::runtime::take_task_gas_samples();
     outbe_cycle::runtime::take_cycle_gas_samples();
+    outbe_desis::take_step_gas_samples();
     let signer = test_evm_signer();
     let proposer = signer.address();
     let user_tx = test_regular_tx().try_into_recovered().unwrap();
@@ -415,7 +416,11 @@ pub(super) fn run_prefix_checked(
         .flat_map(|receipt| receipt.logs.clone())
         .collect();
     if verify_deferred {
-        assert_deferred_task_logs(&logs, &samples, executor.system_tx_gross_gas);
+        assert_deferred_task_logs(
+            &logs,
+            &outbe_desis::take_step_gas_samples(),
+            executor.system_tx_gross_gas,
+        );
         let receipts_before = executor.receipts().len();
         let gross_before = executor.system_tx_gross_gas;
         executor
@@ -630,17 +635,19 @@ pub(super) fn cycle_task_completed(logs: &[Log], task: outbe_cycle::tasks::TaskI
     })
 }
 
-fn assert_deferred_task_logs(logs: &[Log], samples: &[(u32, u64)], system_gross_gas: u64) {
+fn assert_deferred_task_logs(logs: &[Log], desis: &[(&str, u64)], system_gross_gas: u64) {
     use outbe_cycle::tasks::TaskId;
-    let budget = outbe_cycle::tasks::ACTIVE_TASKS
+    let budget = outbe_desis::constants::CLEARING_BUDGET_GAS;
+    let consumed = desis
         .iter()
-        .find(|spec| spec.id == 4)
+        .find(|(part, _)| *part == "complete")
         .unwrap()
-        .work_budget_gas();
-    let consumed = samples.iter().find(|(id, _)| *id == 4).unwrap().1;
-    assert!(consumed > budget / 2 && consumed <= budget);
+        .1;
+    assert!(consumed > budget / 2);
     assert!(system_gross_gas > consumed);
-    assert!(!cycle_task_completed(logs, TaskId::CompleteAuctions));
+    assert!(!logs
+        .iter()
+        .any(|log| outbe_desis::precompile::IDesis::DesisCompleted::decode_log(log).is_ok()));
     for task in [TaskId::ScheduleCredisCallPass, TaskId::ScheduleNodCallPass] {
         assert!(cycle_task_completed(logs, task));
     }
@@ -657,9 +664,7 @@ fn assert_deferred_state(
         outbe_primitives::storage::direct::DirectStorageProvider::new(state, read_ctx);
     StorageHandle::enter(&mut provider, |storage| {
         let cycle = outbe_cycle::schema::Cycle::new(storage.clone());
-        assert_eq!(cycle.last_executed_at.read(&4).unwrap(), GENESIS + 60);
-        assert_eq!(cycle.last_executed_block_number.read(&4).unwrap(), 0);
-        for id in [5, 6] {
+        for id in [3, 4] {
             let spec = outbe_cycle::tasks::ACTIVE_TASKS
                 .iter()
                 .find(|spec| spec.id == id)
@@ -693,7 +698,11 @@ fn assert_deferred_state(
             outbe_desis::AuctionStage::CollectingBids as u8
         );
         assert_eq!(auction.day_bid_count.read(&day).unwrap(), 256);
-        assert_eq!(auction.gate_active_count.read().unwrap(), 1);
+        assert_ne!(auction.sched_active_slot.read(&day).unwrap(), 0);
+        assert_eq!(
+            auction.clearing_retry_at.read(&day).unwrap(),
+            timestamp + outbe_desis::constants::CLEARING_RETRY_SECONDS
+        );
         for chain in 1..=128 {
             assert_eq!(
                 auction

@@ -4,6 +4,7 @@ mod advance_sweep;
 mod clearing_cleanup;
 mod deadline_cleanup;
 mod hub_and_outbox;
+mod step;
 mod target_chain_vote;
 
 use alloy_primitives::{Address, Bytes, U256};
@@ -1398,7 +1399,7 @@ fn schedule_arms_the_clearing_gate_at_reveal_end() {
                 .unwrap(),
             10
         );
-        assert_eq!(contract.gate_active_count.read().unwrap(), 1);
+        assert_ne!(contract.sched_active_slot.read(&EMISSION_DAY).unwrap(), 0);
         assert_eq!(
             contract.clearing_deadline.read(&EMISSION_DAY).unwrap(),
             ANCHOR + 2 * SECONDS_PER_DAY + crate::constants::BIDS_FANIN_TIMEOUT_SECS
@@ -1447,7 +1448,6 @@ fn schedule_cancels_a_missed_start() {
             AuctionStage::Canceled
         );
         assert_eq!(contract.sched_active_count.read().unwrap(), 0);
-        assert_eq!(contract.gate_active_count.read().unwrap(), 0);
         assert_eq!(
             PromisLimitContract::new(s.clone()).promis_limit().unwrap(),
             U256::from(10 * LOAD_MINOR)
@@ -1500,7 +1500,6 @@ fn a_started_day_with_no_result_fails_at_its_last_clearing_time_without_a_messag
             AuctionStage::Failed
         );
         assert_eq!(contract.sched_active_count.read().unwrap(), 0);
-        assert_eq!(contract.gate_active_count.read().unwrap(), 0);
         assert_eq!(
             PromisLimitContract::new(s.clone()).promis_limit().unwrap(),
             U256::from(10 * LOAD_MINOR)
@@ -2051,8 +2050,8 @@ fn clearing_transitions_to_cleared() {
             contract.read_stage(EMISSION_DAY).unwrap(),
             AuctionStage::Completed
         );
-        // The gate is released once the day clears.
-        assert_eq!(contract.gate_active_count.read().unwrap(), 0);
+        // The day leaves the schedule once it clears.
+        assert_eq!(contract.sched_active_slot.read(&EMISSION_DAY).unwrap(), 0);
     });
 }
 
@@ -2752,7 +2751,7 @@ fn complete_auctions_clears_a_ready_day() {
             contract.read_stage(EMISSION_DAY).unwrap(),
             AuctionStage::Completed
         );
-        assert_eq!(contract.gate_active_count.read().unwrap(), 0);
+        assert_eq!(contract.sched_active_slot.read(&EMISSION_DAY).unwrap(), 0);
     });
 }
 

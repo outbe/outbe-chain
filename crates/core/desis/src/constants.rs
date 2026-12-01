@@ -11,7 +11,7 @@ pub const BIDS_FANIN_TIMEOUT_SECS: u64 = 8 * 3600;
 /// targets, so a longer snapshot fails the day instead of the run.
 pub const MAX_TARGET_CHAINS: usize = 16;
 
-/// Work bounds of the `advance_auctions` steps at `MAX_TARGET_CHAINS`: the sends measured on the
+/// Work bounds of the `advance_intex_auctions` steps at `MAX_TARGET_CHAINS`: the sends measured on the
 /// deployed testnet stack × 1.2 (`OriginStageSendGas.t.sol`) plus the Desis side (`calibration.rs`).
 pub const ADVANCE_START_GAS: u64 = 4_224_000;
 pub const ADVANCE_REVEAL_END_GAS: u64 = 5_102_000;
@@ -22,6 +22,15 @@ pub const ADVANCE_DAY_BASE_GAS: u64 = 20_000;
 /// The steps due at one midnight: a start, a commit end, a reveal end and a day that waits.
 pub const ADVANCE_AUCTIONS_BUDGET_GAS: u64 =
     ADVANCE_START_GAS + ADVANCE_REVEAL_END_GAS + 5 * ADVANCE_DAY_BASE_GAS;
+
+/// Work budget of one clearing: 2,583,089 measured gas, multiplied by four and rounded up to
+/// 1,000 gas.
+pub const CLEARING_BUDGET_GAS: u64 = 10_333_000;
+/// A clearing that reverted or ran over its budget waits this long before its next try.
+pub const CLEARING_RETRY_SECONDS: u64 = 3600;
+/// Work budget of one cleanup page: 2,880,000 worst-case gas for four headers and 256 bid clears,
+/// multiplied by four and rounded up to 1,000 gas.
+pub const CLEANUP_BUDGET_GAS: u64 = 11_520_000;
 
 /// Midnight-anchored schedule: the commit, reveal and Intex issuance windows each span one day.
 pub const COMMIT_WINDOW_SECONDS: u64 = outbe_primitives::time::SECONDS_PER_DAY;
@@ -86,7 +95,7 @@ pub const CLEARING_BID_GAS: u64 = 10_000;
 pub const CLEARING_HISTORY_DAYS: u32 = 7;
 pub const CLEARING_MIN_BIDS: u64 = 32;
 
-/// Cleanup work per Cycle body, independent of auction trigger budgets.
+/// Cleanup work per block step of Desis, independent of the auction budgets.
 pub const CLEANUP_WORK_UNITS: u32 = 256;
 /// Bounds empty chains and empty days as well as populated chain headers.
 pub const CLEANUP_MAX_HEADERS: u32 = 4;

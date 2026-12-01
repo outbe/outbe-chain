@@ -65,18 +65,7 @@ fn a_waiting_gate_does_not_starve_another_ready_auction() {
             .bids_completed
             .write(&DesisContract::chain_key(NEXT_EMISSION_DAY, SRC_CHAIN), 1)
             .unwrap();
-        contract.push_gate_active(NEXT_EMISSION_DAY).unwrap();
-
-        poll(&s);
-        assert_eq!(
-            contract.read_stage(EMISSION_DAY).unwrap(),
-            AuctionStage::CollectingBids
-        );
-        assert_eq!(
-            contract.read_stage(NEXT_EMISSION_DAY).unwrap(),
-            AuctionStage::CollectingBids
-        );
-        assert_eq!(contract.gate_poll_cursor.read().unwrap(), 1);
+        contract.push_sched_active(NEXT_EMISSION_DAY).unwrap();
 
         poll(&s);
         assert_eq!(
@@ -87,7 +76,10 @@ fn a_waiting_gate_does_not_starve_another_ready_auction() {
             contract.read_stage(EMISSION_DAY).unwrap(),
             AuctionStage::CollectingBids
         );
-        assert_eq!(contract.gate_active_count.read().unwrap(), 1);
-        assert_eq!(contract.gate_poll_cursor.read().unwrap(), 0);
+        assert_eq!(
+            contract.sched_active_slot.read(&NEXT_EMISSION_DAY).unwrap(),
+            0
+        );
+        assert_ne!(contract.sched_active_slot.read(&EMISSION_DAY).unwrap(), 0);
     });
 }

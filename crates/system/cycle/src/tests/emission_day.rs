@@ -62,6 +62,7 @@ fn every_utc_day_is_an_emission_day() {
             let ctx = runtime_context(block, handle);
             account_parent(&ctx, block_number);
             run_due_tasks(&ctx).unwrap();
+            run_desis(&ctx);
         });
         block_number += 1;
         ts += 3_600;
@@ -571,7 +572,7 @@ fn the_auction_starts_live_at_00_00_and_takes_its_brief_at_12_00() {
     storage.set_block_number(2);
     storage.enable_scoped_mutation_frames(MutationPurposeTag::CycleLifecycle, 16);
     storage.enter(|handle| {
-        dispatch_at(handle.clone(), 2, jan(2, 0));
+        run_desis(&dispatch_at(handle.clone(), 2, jan(2, 0)));
         let desis = DesisContract::new(handle);
         assert_eq!(
             desis.auction_stage.read(&day).unwrap(),
@@ -586,7 +587,7 @@ fn the_auction_starts_live_at_00_00_and_takes_its_brief_at_12_00() {
     storage.set_block_number(3);
     storage.enable_scoped_mutation_frames(MutationPurposeTag::CycleLifecycle, 16);
     storage.enter(|handle| {
-        dispatch_at(handle.clone(), 3, jan(2, 12));
+        run_desis(&dispatch_at(handle.clone(), 3, jan(2, 12)));
         assert_eq!(
             DesisContract::new(handle).auction_stage.read(&day).unwrap(),
             AuctionStage::Canceled as u8

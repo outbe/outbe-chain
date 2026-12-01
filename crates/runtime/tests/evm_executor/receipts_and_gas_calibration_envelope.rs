@@ -58,12 +58,12 @@ fn calibrated_canonical_envelope_fits_artifact_limit() {
         .iter()
         .try_fold(0u64, |sum, spec| sum.checked_add(spec.work_budget_gas()))
         .unwrap();
-    let envelope = handlers
-        .checked_add(outbe_cycle::tasks::DESIS_CLEANUP_WORKER_BUDGET_GAS)
-        .unwrap();
+    let desis = outbe_desis::constants::ADVANCE_AUCTIONS_BUDGET_GAS
+        + outbe_desis::constants::CLEARING_BUDGET_GAS
+        + outbe_desis::constants::CLEANUP_BUDGET_GAS;
     let artifact_limit = outbe_primitives::system_tx::SYSTEM_TX_ARTIFACT_GAS_LIMIT;
-    assert!(handlers < artifact_limit);
-    assert!(envelope < artifact_limit / 2);
+    assert!(handlers < artifact_limit / 2);
+    assert!(desis < artifact_limit / 2);
     for limit in [
         outbe_runtime::ORACLE_SLASH_STEP_GAS_LIMIT,
         outbe_runtime::HYPERLANE_STEP_GAS_LIMIT,

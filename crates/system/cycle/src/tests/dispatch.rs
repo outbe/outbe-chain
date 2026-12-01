@@ -23,33 +23,6 @@ fn cycle_tick_runs_dispatcher() {
 }
 
 // ---------------------------------------------------------------------------
-// advance_auctions task
-// ---------------------------------------------------------------------------
-
-#[test]
-fn dispatcher_fires_advance_auctions_at_its_slot() {
-    with_anchored_cycle(|handle| {
-        let fire_ts = GENESIS_TS + SECONDS_PER_DAY + 5;
-        let ctx_fire = dispatch_at(handle, 2, fire_ts);
-
-        let advance_auctions_id = TaskId::AdvanceAuctions.as_u32();
-        let cycle: Cycle<'_> = ctx_fire.storage.contract::<Cycle<'_>>();
-        assert_eq!(
-            cycle.last_executed_at.read(&advance_auctions_id).unwrap(),
-            GENESIS_TS + SECONDS_PER_DAY + PROCESS_EMISSION_DAY_START_OFFSET_SECONDS,
-            "coalesces the backlog to the latest slot at or before the block"
-        );
-        assert_eq!(
-            cycle
-                .last_executed_block_number
-                .read(&advance_auctions_id)
-                .unwrap(),
-            2
-        );
-    });
-}
-
-// ---------------------------------------------------------------------------
 // End-to-end: handler effects on Rewards, AgentReward, Metadosis
 // ---------------------------------------------------------------------------
 
@@ -101,15 +74,6 @@ fn process_emission_day_keeps_midnight_slot_pending_until_late_reward_window_clo
         let ctx = runtime_context(block_ctx(11, GENESIS_TS + SECONDS_PER_DAY), handle);
         record_parent_with_late_voter(&ctx, hash, early, late);
     });
-    let advance_auctions = TaskId::AdvanceAuctions.as_u32();
-    let advance_slot = |handle: &outbe_primitives::storage::StorageHandle<'_>| {
-        handle
-            .contract::<Cycle<'_>>()
-            .last_executed_at
-            .read(&advance_auctions)
-            .unwrap()
-    };
-    let advance_before = storage.enter(|handle| advance_slot(&handle));
     for height in 11..=13 {
         storage.set_block_number(height);
         storage.enter(|handle| {
@@ -126,7 +90,6 @@ fn process_emission_day_keeps_midnight_slot_pending_until_late_reward_window_clo
                 GENESIS_TS + 60
             );
             assert!(!is_day_allocated(&ctx, 20240101));
-            assert_eq!(advance_slot(&ctx.storage), advance_before);
             if height == 13 {
                 // Real phase order: Cycle first, then final-slot credit and GC.
                 outbe_rewards::block_fees::record_late_vote(&ctx, hash, late, 3).unwrap();
@@ -147,13 +110,6 @@ fn process_emission_day_keeps_midnight_slot_pending_until_late_reward_window_clo
             cycle
                 .last_executed_block_number
                 .read(&EMISSION_LIMIT_1_ID)
-                .unwrap(),
-            14
-        );
-        assert_eq!(
-            cycle
-                .last_executed_block_number
-                .read(&advance_auctions)
                 .unwrap(),
             14
         );

@@ -436,7 +436,7 @@ fn block_order_preserves_hard_criticality_and_pins_calibrated_soft_step_gas_limi
             ("oracle_slash", false, 701_035_000),
             ("hyperlane_slash", false, 1_362_315_000),
             ("cycle_tick", true, hard),
-            ("desis_outbox", false, 200_000_000),
+            ("desis_outbox", true, hard),
             ("intexfactory_outbox", false, 200_000_000),
             ("nod_factory", false, 500_000_000),
             ("gem_factory", false, 500_000_000),

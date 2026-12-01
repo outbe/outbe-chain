@@ -204,7 +204,7 @@ pub const TEST_BLOCK_ORDER: BlockOrder = BlockOrder {
         begin_step::<TestBeginStep6>().soft_fail(),
         begin_step::<TestBeginStep7>().soft_fail(),
         begin_step::<CycleTick>().with_validators(),
-        begin_step::<TestBeginStep9>().soft_fail(),
+        begin_step::<TestBeginStep9>(),
         begin_step::<TestBeginStep10>().soft_fail(),
     ],
     end_block: &[

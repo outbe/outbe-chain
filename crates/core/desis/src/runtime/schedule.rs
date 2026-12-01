@@ -10,8 +10,8 @@ use sweep::Sweep;
 
 mod sweep;
 
-/// Cycle `advance_intex_auctions` trigger: takes the emission days whose auction is due, then
-/// advances every scheduled day that has a due step.
+/// The block step of Desis takes the emission days whose auction is due, then advances every
+/// scheduled day that has a due step.
 /// Each day runs in its own checkpoint. A day that reverts is retried on a later pass.
 /// The sweep stops before a day whose due steps the rest of the trigger budget cannot pay for.
 pub fn advance_intex_auctions(ctx: &BlockRuntimeContext) -> Result<()> {
@@ -22,7 +22,7 @@ pub fn advance_intex_auctions(ctx: &BlockRuntimeContext) -> Result<()> {
 }
 
 pub(crate) fn advance_intex_auctions_at(storage: &StorageHandle<'_>, now: u64) -> Result<()> {
-    storage.with_checkpoint(|| poll_schedule(storage, now))
+    storage.with_checkpoint(|| advance_due_days(storage, now))
 }
 
 /// Takes each emission day, in order, whose auction start has come and whose step of 00:00
@@ -30,14 +30,8 @@ pub(crate) fn advance_intex_auctions_at(storage: &StorageHandle<'_>, now: u64) -
 pub(crate) fn take_due_days(storage: &StorageHandle<'_>, genesis_day: u32, now: u64) -> Result<()> {
     let mut contract = storage.contract::<DesisContract>();
     let today = timestamp_to_date_key(now);
-    let floor = timestamp_to_date_key(
-        date_key_to_utc_timestamp(today)
-            .map_err(crate::errors::date_step_error)?
-            .saturating_sub(u64::from(MAX_CATCH_UP_DAYS) * SECONDS_PER_DAY),
-    )
-    .max(genesis_day);
     let stored = contract.next_auction_day.read()?;
-    let mut day = stored.max(floor);
+    let mut day = first_untaken_day(&contract, genesis_day, now)?;
     while day < today {
         let started = outbe_emission::api::get_emission_day(storage.clone(), day)?
             .is_some_and(|record| record.state != emission_day_state::PENDING);
@@ -58,7 +52,23 @@ pub(crate) fn take_due_days(storage: &StorageHandle<'_>, genesis_day: u32, now: 
     Ok(())
 }
 
-fn poll_schedule(storage: &StorageHandle<'_>, now: u64) -> Result<()> {
+/// The oldest emission day that Desis has not taken yet and still takes: none older than the
+/// catch-up window and none before the genesis day.
+pub(super) fn first_untaken_day(
+    contract: &DesisContract<'_>,
+    genesis_day: u32,
+    now: u64,
+) -> Result<u32> {
+    let floor = timestamp_to_date_key(
+        date_key_to_utc_timestamp(timestamp_to_date_key(now))
+            .map_err(crate::errors::date_step_error)?
+            .saturating_sub(u64::from(MAX_CATCH_UP_DAYS) * SECONDS_PER_DAY),
+    )
+    .max(genesis_day);
+    Ok(contract.next_auction_day.read()?.max(floor))
+}
+
+fn advance_due_days(storage: &StorageHandle<'_>, now: u64) -> Result<()> {
     let contract = storage.contract::<DesisContract>();
     let count = contract.sched_active_count.read()?;
     if count == 0 {
@@ -77,7 +87,7 @@ fn poll_schedule(storage: &StorageHandle<'_>, now: u64) -> Result<()> {
         match storage.with_checkpoint(|| advance_day(storage, day, now)) {
             Ok(()) => {}
             Err(e @ (PrecompileError::Revert(_) | PrecompileError::RevertBytes(_))) => {
-                tracing::warn!(target: "outbe::desis", %day, error = ?e, "schedule tick: skipping day");
+                tracing::warn!(target: "outbe::desis", %day, error = ?e, "advance: skipping day");
             }
             Err(e) => return Err(e),
         }
@@ -101,7 +111,7 @@ fn budget_pays_for(storage: &StorageHandle<'_>, gas: u64) -> Result<bool> {
 }
 
 /// The anchor and the windows of a day: its schedule starts at 00:00 UTC of the next day.
-fn day_windows(emission_day: EmissionDate) -> Result<(u64, Windows)> {
+pub(super) fn day_windows(emission_day: EmissionDate) -> Result<(u64, Windows)> {
     let anchor = u64::from(super::auction_anchor(emission_day)?);
     Ok((anchor, Windows::from_anchor(anchor)))
 }
@@ -214,7 +224,7 @@ fn end_reveal(
 
 /// The cancel due now. Past its last clearing time a started day fails instead, so a cancel that
 /// cannot be sent does not hold the day.
-fn due_cancel(
+pub(super) fn due_cancel(
     contract: &DesisContract<'_>,
     emission_day: EmissionDate,
     stage: AuctionStage,
@@ -292,7 +302,7 @@ fn fail_intex_auction(
         stage: IDesis::AuctionStage::try_from(stage as u8)
             .map_err(|_| DesisError::InvalidStageTransition)?,
     })?;
-    contract.remove_gate_active(emission_day)?;
+    contract.clearing_retry_at.clear(&emission_day)?;
     contract.clearing_initiated.write(&emission_day, 0u8)?;
     contract.pending_desis_limit_units.write(&emission_day, 0)?;
     contract.clearing_deadline.clear(&emission_day)?;
@@ -317,11 +327,11 @@ fn ts32(ts: u64) -> Result<u32> {
 
 /// The ends of a day's commit, reveal and issuance windows, and its last clearing time.
 #[derive(Clone, Copy)]
-struct Windows {
-    commit_end: u64,
-    reveal_end: u64,
+pub(super) struct Windows {
+    pub(super) commit_end: u64,
+    pub(super) reveal_end: u64,
     issuance_end: u64,
-    last_clearing: u64,
+    pub(super) last_clearing: u64,
 }
 
 impl Windows {
@@ -453,9 +463,9 @@ fn return_unused_desis_limit(
 }
 
 /// Arm the clearing from the Desis Limit: convert raw PROMIS to whole Intex
-/// units, start the fan-in gate and broadcast the collecting-bids stage.
+/// units, set the fan-in deadline and broadcast the collecting-bids stage.
 fn arm_clearing(storage: &StorageHandle<'_>, emission_day: EmissionDate, now: u64) -> Result<()> {
-    let mut contract = storage.contract::<DesisContract>();
+    let contract = storage.contract::<DesisContract>();
     let config = contract.read_auction_config(emission_day)?;
     if config.promis_load_minor == 0 {
         return Err(DesisError::InvalidEmissionDay(emission_day).into());
@@ -472,7 +482,6 @@ fn arm_clearing(storage: &StorageHandle<'_>, emission_day: EmissionDate, now: u6
     contract
         .clearing_deadline
         .write(&emission_day, now.saturating_add(BIDS_FANIN_TIMEOUT_SECS))?;
-    contract.push_gate_active(emission_day)?;
     contract.write_stage(emission_day, AuctionStage::CollectingBids)?;
 
     let targets = fetch_targets(storage, emission_day)?;

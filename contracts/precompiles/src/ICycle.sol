@@ -19,9 +19,7 @@ interface ICycle {
     enum CycleTask {
         ProcessEmissionDay,
         ScheduleIntexCallPass,
-        AdvanceAuctions,
         ScheduleGemCallPass,
-        CompleteAuctions,
         ScheduleCredisCallPass,
         ScheduleNodCallPass
     }
