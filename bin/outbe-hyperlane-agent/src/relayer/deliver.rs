@@ -11,7 +11,9 @@
 //! - No batch: one `process` call in each transaction. The relayer sends
 //!   and does not wait for the receipt, so more than one transaction of the
 //!   key can be in the pool. The next look reads `delivered`. The nonce
-//!   comes from the node: there is no local nonce state.
+//!   comes from the node: there is no local nonce state. The relayer reads
+//!   for more than one message at the same time, so the order of the sends
+//!   is not always the order of the messages.
 //! - No gas price escalation of a delivery. A delivery that is not in a
 //!   block after one turn is cancelled: the next relayer has the turn, and
 //!   the nonce of the key must be free. See [`cancel_stuck`].
@@ -51,8 +53,9 @@ const GAS_LIMIT_BUFFER: u64 = 75_000;
 /// delivers the message.
 const CANCEL_AFTER: Duration = Duration::from_secs(RELAY_TURN_SECS);
 /// The most transactions of the key in the pool of one chain. A node keeps
-/// 16 transactions of one account that a block can take, by default.
-const MAX_IN_POOL: u64 = 16;
+/// 16 transactions of one account that a block can take, by default. It is
+/// also the number of messages that the relayer looks at at the same time.
+pub const MAX_IN_POOL: u64 = 16;
 /// The fee limit of a cancel, in estimates of the node. As upstream Lander,
 /// `GAS_PRICE_CAP_MULTIPLIER`.
 const CANCEL_FEE_CAP: u128 = 3;

@@ -18,6 +18,7 @@ use alloy_primitives::{Address, B256};
 use alloy_provider::{DynProvider, Provider};
 use alloy_sol_types::SolCall;
 use eyre::Result;
+use futures::stream::{self, StreamExt};
 use tracing::{debug, error, info, warn};
 
 use crate::abi::IValidatorSet;
@@ -31,7 +32,7 @@ use crate::validator::signer::DomainSigner;
 
 use deliver::{
     announced, cancel_stuck, delivered, is_contract, metadata, multisig_ism, process,
-    turn_position, Chain, Chains, RELAY_TURN_SECS,
+    turn_position, Chain, Chains, MAX_IN_POOL, RELAY_TURN_SECS,
 };
 use fetch::{Fetcher, Quorum, Want};
 use message::{message_id, Message};
@@ -172,25 +173,36 @@ impl Relayer {
             )
             .await?;
             let active = IValidatorSet::getActiveValidatorsCall::abi_decode_returns(&out)?;
-            for (index, row) in rows {
-                if !due(&row) {
-                    continue;
+            // The looks run at the same time: the reads of one message do
+            // not delay the next one. The sends to one chain go one at a
+            // time (`send_lock`), in the order in which the looks get there.
+            // The results come back in the queue order.
+            let active = &active;
+            let looks =
+                rows.into_iter()
+                    .filter(|(_, row)| due(row))
+                    .map(|(index, row)| async move {
+                        let id = message_id(&row.message);
+                        if row.dropped {
+                            self.look_at_dropped(index, row, id, now).await;
+                            return None;
+                        }
+                        // As upstream, every error counts as a failed attempt,
+                        // also an RPC error: the relayer does not sort the errors.
+                        let outcome = match self.look(index, &row, id, now, active).await {
+                            Ok(outcome) => outcome,
+                            Err(error) => Outcome::Retry {
+                                fast: false,
+                                reason: format!("{error:#}"),
+                            },
+                        };
+                        Some((index, row, id, outcome))
+                    });
+            let mut looks = stream::iter(looks).buffered(MAX_IN_POOL as usize);
+            while let Some(look) = looks.next().await {
+                if let Some((index, row, id, outcome)) = look {
+                    self.record(index, row, id, outcome)?;
                 }
-                let id = message_id(&row.message);
-                if row.dropped {
-                    self.look_at_dropped(index, row, id, now).await;
-                    continue;
-                }
-                // As upstream, every error counts as a failed attempt, also
-                // an RPC error: the relayer does not sort the errors.
-                let outcome = match self.look(index, &row, id, now, &active).await {
-                    Ok(outcome) => outcome,
-                    Err(error) => Outcome::Retry {
-                        fast: false,
-                        reason: format!("{error:#}"),
-                    },
-                };
-                self.record(index, row, id, outcome)?;
             }
         }
         let now = unix_now();
