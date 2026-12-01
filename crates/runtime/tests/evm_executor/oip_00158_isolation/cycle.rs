@@ -3,7 +3,7 @@ use outbe_desis::{AuctionStage, DesisContract};
 use outbe_system_common::time::EmissionDate;
 
 #[test]
-fn cycle_worker_runs_in_a_success_receipt_but_corrupt_cleanup_rejects_block() {
+fn desis_cleanup_runs_in_a_success_receipt_but_corrupt_cleanup_rejects_block() {
     let day = EmissionDate::new(20_231_113);
     for corrupt in [false, true] {
         let config = config(Failure::None);
@@ -29,15 +29,11 @@ fn cycle_worker_runs_in_a_success_receipt_but_corrupt_cleanup_rejects_block() {
             test_evm_signer().address(),
         );
         for tx in begin {
-            let cycle = outbe_evm::EvmRuntimeHost::is_protocol_cycle_call(
-                &outbe_runtime::OutbeRuntime::new(),
-                OUTBE_SYSTEM_TX_ADDRESS,
-                outbe_system_common::addresses::SYSTEM_ADDRESS,
-                tx.tx().input(),
-            );
+            let phase = SystemTx::decode(tx.tx().input().as_ref()).unwrap();
+            let desis = outbe_runtime::BLOCK_ORDER.step_name_or_stage(&phase) == "desis_outbox";
             let before = executor.receipts().len();
             let outcome = executor.execute_transaction(tx);
-            if cycle && corrupt {
+            if desis && corrupt {
                 let error = outcome.expect_err("InvalidCleanupState must reject block");
                 assert!(
                     error.to_string().contains("invalid intake cleanup state"),
@@ -47,12 +43,10 @@ fn cycle_worker_runs_in_a_success_receipt_but_corrupt_cleanup_rejects_block() {
                 break;
             }
             outcome.unwrap();
-            if cycle {
+            if desis {
                 let receipt = &executor.receipts()[before];
                 assert!(receipt.success);
                 assert_eq!(receipt.cumulative_gas_used, 0);
-                assert!(receipt.logs.iter().all(|log| log.address != CYCLE_ADDRESS
-                    || outbe_cycle::ICycle::CycleTaskCompleted::decode_log(log).is_ok()));
             }
         }
         if !corrupt {
