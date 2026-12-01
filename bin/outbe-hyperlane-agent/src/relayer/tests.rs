@@ -358,8 +358,13 @@ async fn a_message_goes_from_the_leaf_to_a_final_delivery() {
         assert_eq!(&call.metadata[32..64], &[0x44; 32]);
         assert_eq!(&call.metadata[64..68], &[0; 4]);
     }
-    // The row stays until the delivery is in a final block.
-    assert_eq!(store.relay_rows(5).unwrap().len(), 1);
+    // The row stays until the delivery is in a final block. The send is an
+    // attempt, and the next look comes after the turn.
+    let rows = store.relay_rows(5).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].1.attempts, 1);
+    let after_turn = unix_now() + RELAY_TURN_SECS;
+    assert!(rows[0].1.next_attempt >= after_turn);
     let status = health.status_json();
     assert_eq!(status["relayer"]["delivered"], 1);
     assert_eq!(status["relayer"]["last_delivery"]["destination"], 97);
@@ -369,9 +374,12 @@ async fn a_message_goes_from_the_leaf_to_a_final_delivery() {
         "no started domain in this test"
     );
 
-    // The next tick sees the final delivery: the row goes away. The
-    // second relayer does not send a transaction after its wait.
+    // Before the end of the turn no relayer looks at the row again.
     second.tick(&mut take_in, 1_050).await.unwrap();
+    assert_eq!(store.relay_rows(5).unwrap().len(), 1);
+    // The tick after the turn sees the final delivery: the row goes away.
+    // The second relayer does not send a transaction after its wait.
+    second.tick(&mut take_in, after_turn + 60).await.unwrap();
     assert!(store.relay_rows(5).unwrap().is_empty());
     assert_eq!(seen.lock().unwrap().sent, 1);
 

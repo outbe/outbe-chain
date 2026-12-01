@@ -36,9 +36,6 @@ pub(crate) enum RelayError {
     /// The delivery needs more gas than the relayer pays for one message.
     #[error("the delivery needs {gas} gas, the relayer pays at most {limit}")]
     GasAboveLimit { gas: u64, limit: u64 },
-    /// The `process` transaction is in a block but reverted.
-    #[error("process transaction {0} reverted")]
-    Reverted(alloy_primitives::B256),
     /// The domain of a relayer task is not in the running domains.
     #[error("domain {0} is not a running domain")]
     NoChain(u32),

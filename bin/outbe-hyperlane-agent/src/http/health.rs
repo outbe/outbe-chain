@@ -93,7 +93,7 @@ impl ValidatorHealth {
         self.state().submit_error = Some(redact_urls(&error));
     }
 
-    /// Records a `process` transaction of this relayer that a block included.
+    /// Records a `process` transaction that this relayer sent.
     pub fn record_delivery(
         &self,
         origin: u32,

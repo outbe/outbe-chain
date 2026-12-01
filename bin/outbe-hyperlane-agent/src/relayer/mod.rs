@@ -30,8 +30,8 @@ use crate::validator::liveness::VALIDATOR_SET_ADDRESS;
 use crate::validator::signer::DomainSigner;
 
 use deliver::{
-    announced, delivered, is_contract, metadata, multisig_ism, process, turn_position, Chain,
-    Chains, RELAY_TURN_SECS,
+    announced, cancel_stuck, delivered, is_contract, metadata, multisig_ism, process,
+    turn_position, Chain, Chains, RELAY_TURN_SECS,
 };
 use fetch::{Fetcher, Quorum, Want};
 use message::{message_id, Message};
@@ -50,6 +50,9 @@ enum Outcome {
     /// Nothing to do now: another relayer has the turn, or the delivery
     /// waits for a final block.
     Wait,
+    /// The relayer sent the `process` transaction. The send is an attempt:
+    /// the next look comes after the turn and reads `delivered`.
+    Sent,
     /// The attempt failed. `fast`: only the validator signatures are missing.
     Retry { fast: bool, reason: String },
     /// The message can never be delivered: no more attempts.
@@ -130,6 +133,19 @@ impl Relayer {
         match chain.provider().get_balance(signer).await {
             Ok(wei) => self.health.set_balance(domain, wei),
             Err(error) => debug!(domain, %error, "balance read failed"),
+        }
+        // A transaction that stays in the pool stops every later transaction
+        // of `H` on its chain, so this runs also with no message to send.
+        for dest in self.chains.all() {
+            if let Err(error) = cancel_stuck(&dest, &self.wallet).await {
+                warn!(
+                    domain,
+                    chain = dest.origin.domain,
+                    error = format!("{error:#}"),
+                    "check of the transactions in the pool failed"
+                );
+                dest.rotate();
+            }
         }
         // A take-in error must not stop the rows that are already in the queue.
         let endpoint = (chain.endpoint(), chain.providers.len());
@@ -225,6 +241,21 @@ impl Relayer {
                 self.store.delete_relay(domain, index)
             }
             Outcome::Wait => Ok(()),
+            Outcome::Sent => {
+                row.attempts += 1;
+                match backoff(row.attempts, false, id) {
+                    // Not before the end of the turn: the transaction may
+                    // still be in the pool.
+                    Some(pause) => {
+                        row.next_attempt = unix_now() + pause.as_secs().max(RELAY_TURN_SECS)
+                    }
+                    None => {
+                        row.dropped = true;
+                        error!(domain, index, %id, attempts = row.attempts, "message dropped after the last send; anyone can still deliver it by hand");
+                    }
+                }
+                self.store.put_relay(domain, index, &row)
+            }
             Outcome::Retry { fast, reason } => {
                 row.attempts += 1;
                 match backoff(row.attempts, fast, id) {
@@ -296,12 +327,13 @@ impl Relayer {
         };
         let metadata = metadata(self.origin.hook, root, index, &signatures);
         let sent = process(&dest, &self.wallet, metadata, &row.message);
-        if let Some(hash) = sent.await.map_err(rotate)? {
-            self.health
-                .record_delivery(self.origin.domain, index, message.destination, hash);
-            info!(domain = self.origin.domain, index, %id, destination = message.destination, %hash, "message delivered; waiting for a final block");
-        }
-        Ok(Outcome::Wait)
+        let Some(hash) = sent.await.map_err(rotate)? else {
+            return Ok(Outcome::Wait);
+        };
+        self.health
+            .record_delivery(self.origin.domain, index, message.destination, hash);
+        info!(domain = self.origin.domain, index, %id, destination = message.destination, %hash, "delivery sent");
+        Ok(Outcome::Sent)
     }
 
     /// The checks before a send. `Break`: the message is delivered, or this

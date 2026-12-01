@@ -8,13 +8,16 @@
 //! `rust/main/chains/hyperlane-ethereum/src/tx.rs`. Changes:
 //! - Only the message-id multisig ISM, also behind routing ISMs.
 //! - No cache of the contract reads.
-//! - One transaction at a time for each chain, no batch.
+//! - No batch: one `process` call in each transaction. The relayer sends
+//!   and does not wait for the receipt, so more than one transaction of the
+//!   key can be in the pool. The next look reads `delivered`. The nonce
+//!   comes from the node: there is no local nonce state.
 //! - No gas price escalation of a delivery. A delivery that is not in a
 //!   block after one turn is cancelled: the next relayer has the turn, and
-//!   the nonce of the key must be free. See [`process`].
+//!   the nonce of the key must be free. See [`cancel_stuck`].
 //! - No gas payment check.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -29,7 +32,7 @@ use eyre::Result;
 use tracing::{debug, warn};
 
 use crate::abi::{IIsm, IMailbox, IValidatorAnnounce};
-use crate::client::{eth_call, send_lock, wait_receipt};
+use crate::client::{eth_call, send_lock};
 use crate::config::ReorgPeriod;
 use crate::errors::RelayError;
 use crate::sync::Origin;
@@ -43,10 +46,13 @@ const ISM_MAX_DEPTH: usize = 13;
 const MAX_VALIDATOR_SET_SIZE: usize = 50;
 /// Gas on top of the estimate, as upstream `GAS_LIMIT_BUFFER`.
 const GAS_LIMIT_BUFFER: u64 = 75_000;
-/// The wait for the receipt of a delivery, and the time in the pool after
-/// which the relayer cancels a transaction: one turn. After it the next
-/// relayer delivers the message.
-const RECEIPT_TIMEOUT: Duration = Duration::from_secs(RELAY_TURN_SECS);
+/// The time for which a transaction may be the first one of the key in the
+/// pool before the relayer cancels it: one turn. After it the next relayer
+/// delivers the message.
+const CANCEL_AFTER: Duration = Duration::from_secs(RELAY_TURN_SECS);
+/// The most transactions of the key in the pool of one chain. A node keeps
+/// 16 transactions of one account that a block can take, by default.
+const MAX_IN_POOL: u64 = 16;
 /// The fee limit of a cancel, in estimates of the node. As upstream Lander,
 /// `GAS_PRICE_CAP_MULTIPLIER`.
 const CANCEL_FEE_CAP: u128 = 3;
@@ -152,25 +158,40 @@ struct Stuck {
     fees: Option<Fees>,
 }
 
-/// Decides what to do while the pool holds a transaction at `nonce`. `None`:
-/// wait. `Some(bumps)`: the transaction is in the pool for
-/// [`RECEIPT_TIMEOUT`] or longer, send cancel number `bumps` now.
-fn cancel_now(stuck: &mut Option<Stuck>, nonce: u64, now: Instant) -> Option<u32> {
+/// The transactions of the key that the relayer knows in the pool of one
+/// chain.
+#[derive(Default)]
+struct Pool {
+    /// The first one, with its time.
+    head: Option<Stuck>,
+    /// The fees of each transaction that this process sent, by nonce.
+    fees: BTreeMap<u64, Fees>,
+}
+
+/// Decides what to do while `nonce` is the first transaction of the key in
+/// the pool. `None`: wait. `Some(bumps)`: it is the first one for
+/// [`CANCEL_AFTER`] or longer, send cancel number `bumps` now. `fees` are
+/// the fees of the transaction when this process sent it.
+fn cancel_now(
+    stuck: &mut Option<Stuck>,
+    nonce: u64,
+    now: Instant,
+    fees: Option<Fees>,
+) -> Option<u32> {
     match stuck {
-        Some(s) if s.nonce == nonce => {
-            (now.duration_since(s.since) >= RECEIPT_TIMEOUT).then(|| {
-                s.bumps += 1;
-                s.bumps
-            })
-        }
-        // A transaction that this process did not send, for example a
-        // `submitReport` or a delivery before a restart: the time starts now.
+        Some(s) if s.nonce == nonce => (now.duration_since(s.since) >= CANCEL_AFTER).then(|| {
+            s.bumps += 1;
+            s.bumps
+        }),
+        // The transaction is the first one from now: a block took the
+        // earlier ones, or this process did not send it (a `submitReport`, a
+        // delivery before a restart). The time starts now.
         _ => {
             *stuck = Some(Stuck {
                 nonce,
                 since: now,
                 bumps: 0,
-                fees: None,
+                fees,
             });
             None
         }
@@ -198,11 +219,8 @@ pub struct Chain {
     pub outbe: bool,
     /// The provider in use. It moves after an RPC error.
     current: AtomicUsize,
-    /// One `process` transaction at a time: the relayers of all origins send
-    /// with the same key.
-    send: tokio::sync::Mutex<()>,
-    /// The first transaction of the key that is not in a block yet.
-    stuck: Mutex<Option<Stuck>>,
+    /// The transactions of the key that are not in a block yet.
+    pool: Mutex<Pool>,
 }
 
 impl Chain {
@@ -220,8 +238,7 @@ impl Chain {
             ism,
             outbe,
             current: AtomicUsize::new(0),
-            send: tokio::sync::Mutex::new(()),
-            stuck: Mutex::new(None),
+            pool: Mutex::default(),
         }
     }
 
@@ -245,6 +262,15 @@ impl Chain {
 pub struct Chains(Arc<RwLock<HashMap<u32, Arc<Chain>>>>);
 
 impl Chains {
+    pub fn all(&self) -> Vec<Arc<Chain>> {
+        self.0
+            .read()
+            .expect("chains lock")
+            .values()
+            .cloned()
+            .collect()
+    }
+
     pub fn get(&self, domain: u32) -> Option<Arc<Chain>> {
         self.0.read().expect("chains lock").get(&domain).cloned()
     }
@@ -415,23 +441,17 @@ pub fn metadata(hook: Address, root: B256, index: u32, signatures: &[[u8; 65]]) 
     v
 }
 
-/// Sends `process(metadata, message)` to the destination Mailbox and waits
-/// for the receipt. Returns `None` when an earlier transaction of the key is
-/// still in the pool or the receipt does not come in time: the caller looks
-/// again on its next tick. An error means that the destination rejects the
-/// message now.
-///
-/// A delivery that is not in a block after [`RECEIPT_TIMEOUT`] is cancelled
-/// at once. The turn is over and the next relayer delivers the message, but
-/// the transaction in the pool stops every later transaction of the key: the
-/// deliveries and, on Outbe, the liveness reports.
+/// Sends `process(metadata, message)` to the destination Mailbox and returns
+/// the transaction hash. It does not wait for the receipt: the caller reads
+/// `delivered` on a later look. Returns `None` when the pool of the chain
+/// has [`MAX_IN_POOL`] transactions of the key. An error means that the
+/// destination rejects the message now.
 pub async fn process(
     dest: &Chain,
     wallet: &EthereumWallet,
     metadata: Vec<u8>,
     message: &[u8],
 ) -> Result<Option<B256>> {
-    let _one_per_chain = dest.send.lock().await;
     let provider = dest.provider();
     let from = wallet.default_signer().address();
     let call = IMailbox::processCall {
@@ -457,53 +477,82 @@ pub async fn process(
     let fees = Fees::estimate(dest).await?;
     let mut tx = fees.apply(tx.gas_limit(gas.saturating_add(GAS_LIMIT_BUFFER)));
     let lock = send_lock(provider.get_chain_id().await?);
-    let (sent, nonce) = {
-        let _one_at_a_time = lock.lock().await;
-        let nonce = provider.get_transaction_count(from).await?;
-        if provider.get_transaction_count(from).pending().await? > nonce {
-            debug!(domain = dest.origin.domain, %from, nonce, "an earlier transaction is still in the pool; the delivery waits");
-            cancel(dest, wallet, nonce).await?;
-            return Ok(None);
-        }
-        tx.nonce = Some(nonce);
-        let sent = ProviderBuilder::new()
-            .wallet(wallet.clone())
-            .connect_provider(provider.clone())
-            .send_transaction(tx)
-            .await?;
-        *dest.stuck.lock().expect("stuck lock") = Some(Stuck {
+    let _one_at_a_time = lock.lock().await;
+    let first = provider.get_transaction_count(from).await?;
+    let in_pool = provider
+        .get_transaction_count(from)
+        .pending()
+        .await?
+        .saturating_sub(first);
+    if in_pool > 0 {
+        cancel(dest, wallet, first).await?;
+    }
+    if in_pool >= MAX_IN_POOL {
+        debug!(domain = dest.origin.domain, %from, in_pool, "the pool is full; the delivery waits");
+        return Ok(None);
+    }
+    let nonce = first + in_pool;
+    tx.nonce = Some(nonce);
+    let sent = ProviderBuilder::new()
+        .wallet(wallet.clone())
+        .connect_provider(provider.clone())
+        .send_transaction(tx)
+        .await?;
+    let mut pool = dest.pool.lock().expect("pool lock");
+    pool.fees.insert(nonce, fees);
+    if in_pool == 0 {
+        pool.head = Some(Stuck {
             nonce,
             since: Instant::now(),
             bumps: 0,
             fees: Some(fees),
         });
-        (sent, nonce)
-    };
-    let hash = *sent.tx_hash();
-    match wait_receipt(provider, hash, RECEIPT_TIMEOUT).await {
-        Ok(receipt) if receipt.status() => Ok(Some(hash)),
-        Ok(_) => Err(RelayError::Reverted(hash).into()),
-        Err(error) => {
-            warn!(domain = dest.origin.domain, %hash, %error, "no receipt in the turn");
-            let _one_at_a_time = lock.lock().await;
-            cancel(dest, wallet, nonce).await?;
-            Ok(None)
-        }
     }
+    Ok(Some(*sent.tx_hash()))
 }
 
-/// Cancels the transaction of the key at `nonce` when it is in the pool for
-/// [`RECEIPT_TIMEOUT`] or longer: sends an empty transaction of the key to
+/// Looks at the pool of `dest` when this process has a transaction there,
+/// and cancels the first transaction of the key when it is the first one for
+/// [`CANCEL_AFTER`] or longer. A delivery that is not in a block after its
+/// turn stops every later transaction of the key: the deliveries and, on
+/// Outbe, the liveness reports. The next relayer delivers its message.
+pub async fn cancel_stuck(dest: &Chain, wallet: &EthereumWallet) -> Result<()> {
+    {
+        let pool = dest.pool.lock().expect("pool lock");
+        if pool.head.is_none() && pool.fees.is_empty() {
+            return Ok(());
+        }
+    }
+    let provider = dest.provider();
+    let from = wallet.default_signer().address();
+    let lock = send_lock(provider.get_chain_id().await?);
+    let _one_at_a_time = lock.lock().await;
+    let first = provider.get_transaction_count(from).await?;
+    let pending = provider.get_transaction_count(from).pending().await?;
+    {
+        let mut pool = dest.pool.lock().expect("pool lock");
+        pool.fees = pool.fees.split_off(&first);
+        if pending <= first {
+            pool.head = None;
+            return Ok(());
+        }
+    }
+    cancel(dest, wallet, first).await
+}
+
+/// Cancels the transaction of the key at `nonce`, the first one in the pool,
+/// when [`cancel_now`] says so: sends an empty transaction of the key to
 /// itself with the same nonce and higher fees. The caller holds the send
 /// lock of the chain. When the pool refuses the cancel, the next call sends
 /// one with higher fees.
 async fn cancel(dest: &Chain, wallet: &EthereumWallet, nonce: u64) -> Result<()> {
     let (bumps, in_pool) = {
-        let mut stuck = dest.stuck.lock().expect("stuck lock");
-        let Some(bumps) = cancel_now(&mut stuck, nonce, Instant::now()) else {
+        let mut pool = dest.pool.lock().expect("pool lock");
+        let sent = pool.fees.get(&nonce).copied();
+        let Some(bumps) = cancel_now(&mut pool.head, nonce, Instant::now(), sent) else {
             return Ok(());
         };
-        (bumps, stuck.and_then(|s| s.fees))
+        (bumps, pool.head.and_then(|s| s.fees))
     };
     let provider = dest.provider();
     let from = wallet.default_signer().address();
@@ -523,7 +572,9 @@ async fn cancel(dest: &Chain, wallet: &EthereumWallet, nonce: u64) -> Result<()>
     match sent {
         Ok(sent) => {
             warn!(domain = dest.origin.domain, %from, nonce, cancel = bumps, hash = %sent.tx_hash(), "a transaction stays in the pool; cancel sent");
-            *dest.stuck.lock().expect("stuck lock") = Some(Stuck {
+            let mut pool = dest.pool.lock().expect("pool lock");
+            pool.fees.insert(nonce, fees);
+            pool.head = Some(Stuck {
                 nonce,
                 since: Instant::now(),
                 bumps,
@@ -633,30 +684,33 @@ mod tests {
     #[test]
     fn a_transaction_in_the_pool_waits_one_turn_then_gets_cancels() {
         let start = Instant::now();
-        let late = start + RECEIPT_TIMEOUT;
+        let late = start + CANCEL_AFTER;
         let mut stuck = None;
         // A transaction that this process did not send: the time starts now.
-        assert_eq!(cancel_now(&mut stuck, 5, start), None);
+        assert_eq!(cancel_now(&mut stuck, 5, start, None), None);
         assert_eq!(
-            cancel_now(&mut stuck, 5, late - Duration::from_secs(1)),
+            cancel_now(&mut stuck, 5, late - Duration::from_secs(1), None),
             None
         );
         // After the turn: cancel 1. A refused cancel does not start the time
         // again, so the next call sends cancel 2.
-        assert_eq!(cancel_now(&mut stuck, 5, late), Some(1));
-        assert_eq!(cancel_now(&mut stuck, 5, late), Some(2));
+        assert_eq!(cancel_now(&mut stuck, 5, late, None), Some(1));
+        assert_eq!(cancel_now(&mut stuck, 5, late, None), Some(2));
         // A block took the transaction: the next nonce starts from zero.
-        assert_eq!(cancel_now(&mut stuck, 6, late), None);
+        assert_eq!(cancel_now(&mut stuck, 6, late, None), None);
         assert_eq!(stuck.unwrap().bumps, 0);
-        // `process` stores each send, so the wait for the receipt is the
-        // wait before the first cancel.
-        let mut stuck = Some(Stuck {
-            nonce: 7,
-            since: start,
-            bumps: 0,
-            fees: None,
-        });
-        assert_eq!(cancel_now(&mut stuck, 7, late), Some(1));
+        // A transaction that this process sent comes to the first place:
+        // its time starts then, and its fees are known.
+        let sent = Fees {
+            cap: 800,
+            tip: Some(80),
+        };
+        assert_eq!(cancel_now(&mut stuck, 7, late, Some(sent)), None);
+        assert_eq!(stuck.unwrap().fees, Some(sent));
+        assert_eq!(
+            cancel_now(&mut stuck, 7, late + CANCEL_AFTER, None),
+            Some(1)
+        );
     }
 
     #[test]
