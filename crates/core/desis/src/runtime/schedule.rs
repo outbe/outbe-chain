@@ -1,5 +1,6 @@
 use super::clearing::{clearing_run_gas, fetch_targets};
 use super::*;
+use crate::constants::RETRY_AFTER_REVERT_SECONDS;
 use outbe_emission::schema::emission_day_state;
 use outbe_primitives::error::PrecompileError;
 use outbe_system_common::emission::MAX_CATCH_UP_DAYS;
@@ -12,7 +13,7 @@ mod sweep;
 
 /// The block step of Desis takes the emission days whose auction is due, then advances every
 /// scheduled day that has a due step.
-/// Each day runs in its own checkpoint. A day that reverts is retried on a later pass.
+/// Each day runs in its own checkpoint. A day that reverts is tried again an hour later.
 /// The sweep stops before a day whose due steps the rest of the trigger budget cannot pay for.
 pub fn advance_intex_auctions(ctx: &BlockRuntimeContext) -> Result<()> {
     let genesis_day = timestamp_to_date_key(ctx.block.genesis_timestamp);
@@ -79,6 +80,10 @@ fn advance_due_days(storage: &StorageHandle<'_>, now: u64) -> Result<()> {
     let mut next = 0;
     while let Some(index) = sweep.next() {
         let day = contract.sched_active_at.read(&index)?.into();
+        if now < contract.retry_at.read(&day)? {
+            sweep.kept();
+            continue;
+        }
         if !budget_pays_for(storage, due_work_gas(&contract, day, now)?)? {
             // The next run starts with the days that this run did not reach.
             next = index;
@@ -87,7 +92,10 @@ fn advance_due_days(storage: &StorageHandle<'_>, now: u64) -> Result<()> {
         match storage.with_checkpoint(|| advance_day(storage, day, now)) {
             Ok(()) => {}
             Err(e @ (PrecompileError::Revert(_) | PrecompileError::RevertBytes(_))) => {
-                tracing::warn!(target: "outbe::desis", %day, error = ?e, "advance: skipping day");
+                tracing::warn!(target: "outbe::desis", %day, error = ?e, "advance reverted; tried again in an hour");
+                contract
+                    .retry_at
+                    .write(&day, now.saturating_add(RETRY_AFTER_REVERT_SECONDS))?;
             }
             Err(e) => return Err(e),
         }
@@ -291,6 +299,7 @@ fn cancel_intex_auction(
     })?;
     return_unused_desis_limit(storage, contract, emission_day)?;
     contract.cancel_reason.write(&emission_day, 0)?;
+    contract.retry_at.clear(&emission_day)?;
     contract.write_stage(emission_day, AuctionStage::Canceled)?;
     outbe_emission::api::record_desis_canceled(storage.clone(), emission_day.value())?;
     if stage != AuctionStage::None {
@@ -313,7 +322,7 @@ fn fail_intex_auction(
         stage: IDesis::AuctionStage::try_from(stage as u8)
             .map_err(|_| DesisError::InvalidStageTransition)?,
     })?;
-    contract.clearing_retry_at.clear(&emission_day)?;
+    contract.retry_at.clear(&emission_day)?;
     contract.clearing_initiated.write(&emission_day, 0u8)?;
     contract.pending_desis_limit_units.write(&emission_day, 0)?;
     contract.clearing_deadline.clear(&emission_day)?;

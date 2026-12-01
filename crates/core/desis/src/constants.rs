@@ -26,8 +26,9 @@ pub const ADVANCE_AUCTIONS_BUDGET_GAS: u64 =
 /// Work budget of one clearing: 2,583,089 measured gas, multiplied by four and rounded up to
 /// 1,000 gas.
 pub const CLEARING_BUDGET_GAS: u64 = 10_333_000;
-/// A clearing that reverted or ran over its budget waits this long before its next try.
-pub const CLEARING_RETRY_SECONDS: u64 = 3600;
+/// A step of an auction that reverted, or a clearing that ran over its budget, waits this long
+/// before its next try.
+pub const RETRY_AFTER_REVERT_SECONDS: u64 = 3600;
 /// Work budget of one cleanup page: 2,880,000 worst-case gas for four headers and 256 bid clears,
 /// multiplied by four and rounded up to 1,000 gas.
 pub const CLEANUP_BUDGET_GAS: u64 = 11_520_000;

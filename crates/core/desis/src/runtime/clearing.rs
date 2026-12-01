@@ -1,6 +1,6 @@
 use super::algorithm::{compute_clearing, sort_bids};
 use super::*;
-use crate::constants::CLEARING_RETRY_SECONDS;
+use crate::constants::RETRY_AFTER_REVERT_SECONDS;
 use outbe_primitives::error::PrecompileError;
 
 /// Clear once every snapshot chain has finalized,
@@ -56,8 +56,8 @@ pub(crate) fn complete_one(ctx: &BlockRuntimeContext, budget_gas: Option<u64>) -
             tracing::warn!(target: "outbe::desis", %day, error = ?error, "clearing failed; tried again in an hour");
             storage
                 .contract::<DesisContract>()
-                .clearing_retry_at
-                .write(&day, now.saturating_add(CLEARING_RETRY_SECONDS))
+                .retry_at
+                .write(&day, now.saturating_add(RETRY_AFTER_REVERT_SECONDS))
         }
         Err(error) => Err(error),
     }
@@ -83,7 +83,7 @@ pub(super) fn clearing_due(
 ) -> Result<bool> {
     if contract.read_stage(emission_day)? != AuctionStage::CollectingBids
         || now >= super::schedule::last_clearing(emission_day)?
-        || now < contract.clearing_retry_at.read(&emission_day)?
+        || now < contract.retry_at.read(&emission_day)?
     {
         return Ok(false);
     }
@@ -209,7 +209,7 @@ fn clear_inner(
         .write(&emission_day, U256::ZERO)?;
     contract.clearing_initiated.write(&emission_day, 0u8)?;
     contract.clearing_deadline.clear(&emission_day)?;
-    contract.clearing_retry_at.clear(&emission_day)?;
+    contract.retry_at.clear(&emission_day)?;
     contract.remove_sched_active(emission_day)?;
     contract.queue_intake_cleanup(emission_day)?;
 

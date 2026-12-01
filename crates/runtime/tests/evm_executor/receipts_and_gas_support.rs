@@ -700,8 +700,8 @@ fn assert_deferred_state(
         assert_eq!(auction.day_bid_count.read(&day).unwrap(), 256);
         assert_ne!(auction.sched_active_slot.read(&day).unwrap(), 0);
         assert_eq!(
-            auction.clearing_retry_at.read(&day).unwrap(),
-            timestamp + outbe_desis::constants::CLEARING_RETRY_SECONDS
+            auction.retry_at.read(&day).unwrap(),
+            timestamp + outbe_desis::constants::RETRY_AFTER_REVERT_SECONDS
         );
         for chain in 1..=128 {
             assert_eq!(

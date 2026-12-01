@@ -40,6 +40,10 @@ fn day_wake(
     emission_day: EmissionDate,
     now: u64,
 ) -> Result<u64> {
+    let retry_at = contract.retry_at.read(&emission_day)?;
+    if retry_at > now {
+        return Ok(retry_at);
+    }
     let stage = contract.read_stage(emission_day)?;
     let (anchor, windows) = day_windows(emission_day)?;
     if due_cancel(contract, emission_day, stage, windows, now)?.is_some() {
@@ -50,15 +54,10 @@ fn day_wake(
         AuctionStage::CommittingBids => windows.commit_end.min(windows.last_clearing),
         AuctionStage::RevealingBids => windows.reveal_end.min(windows.last_clearing),
         AuctionStage::CollectingBids if clearing_due(storage, contract, emission_day, now)? => now,
-        AuctionStage::CollectingBids => {
-            let retry_at = contract.clearing_retry_at.read(&emission_day)?;
-            let next_try = if retry_at > now {
-                retry_at
-            } else {
-                contract.clearing_deadline.read(&emission_day)?
-            };
-            next_try.min(windows.last_clearing)
-        }
+        AuctionStage::CollectingBids => contract
+            .clearing_deadline
+            .read(&emission_day)?
+            .min(windows.last_clearing),
         _ => now,
     })
 }

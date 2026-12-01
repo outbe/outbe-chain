@@ -242,9 +242,9 @@ pub struct DesisContract {
     /// 0 = not computed yet.
     #[attribute(order = 64)]
     pub next_wake_at: outbe_primitives::storage::dsl::Value<u64>,
-    /// emission_day -> earliest time of the next try of a clearing that reverted (0 = none).
+    /// emission_day -> earliest time of the next try of a step of the day that reverted (0 = none).
     #[attribute(order = 65)]
-    pub clearing_retry_at: outbe_primitives::storage::dsl::Map<EmissionDate, u64>,
+    pub retry_at: outbe_primitives::storage::dsl::Map<EmissionDate, u64>,
 
     // --- Desis Limit ---
     /// emission_day -> Desis Limit awaiting the auction, in raw PROMIS minor units.
@@ -259,7 +259,7 @@ pub struct DesisContract {
     /// emission_day -> reason of a cancel that the next schedule step carries out (0 = none).
     #[attribute(order = 53)]
     pub cancel_reason: outbe_primitives::storage::dsl::Map<EmissionDate, u8>,
-    /// Days with a scheduled auction (dense active set for the begin-block tick).
+    /// Days with a scheduled auction (dense active set for the block step of Desis).
     #[attribute(order = 32)]
     pub sched_active_count: outbe_primitives::storage::dsl::Value<u32>,
     /// dense index -> emission_day. Raw `u32` on the value side: the contract

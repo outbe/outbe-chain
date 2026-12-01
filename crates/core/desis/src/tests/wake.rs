@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::constants::{
-    BIDS_FANIN_TIMEOUT_SECS, CANCELED_BELOW_ONE_UNIT, CANCELED_NO_LIMIT, CLEARING_RETRY_SECONDS,
-    COMMIT_WINDOW_SECONDS, REVEAL_WINDOW_SECONDS,
+    BIDS_FANIN_TIMEOUT_SECS, CANCELED_BELOW_ONE_UNIT, CANCELED_NO_LIMIT, COMMIT_WINDOW_SECONDS,
+    RETRY_AFTER_REVERT_SECONDS, REVEAL_WINDOW_SECONDS,
 };
 use crate::precompile::IDesis;
 use outbe_primitives::block::{BlockContext, BlockRuntimeContext};
@@ -142,7 +142,7 @@ fn a_failed_clearing_is_tried_again_an_hour_later() {
     provider.set_timestamp(U256::from(arrival));
     StorageHandle::enter(&mut provider, |s| relay_bids(&s, SRC_CHAIN, 3, 200));
     step_at(&mut provider, arrival);
-    let retry = arrival + CLEARING_RETRY_SECONDS;
+    let retry = arrival + RETRY_AFTER_REVERT_SECONDS;
     assert_eq!(stage(&mut provider), AuctionStage::CollectingBids);
     assert_eq!(wake_at(&mut provider), retry);
     set_limit(&mut provider, 10 * LOAD_MINOR);
@@ -258,4 +258,36 @@ fn two_ready_auctions_clear_one_in_each_block() {
     assert!(wake_at(&mut provider) <= REVEAL_END + 60);
     step_at(&mut provider, REVEAL_END + 61);
     assert_eq!(completed_days(&mut provider), 2);
+}
+
+#[test]
+fn a_step_that_reverts_is_tried_again_an_hour_later() {
+    let mut provider = started_with_limit(10);
+    step_at(&mut provider, COMMIT_END);
+    let set_load = |provider: &mut HashMapStorageProvider, minor: u128| {
+        StorageHandle::enter(provider, |s| {
+            s.contract::<DesisContract>()
+                .config_promis_load_minor
+                .write(&EMISSION_DAY, U256::from(minor))
+                .unwrap();
+        });
+    };
+    let load = StorageHandle::enter(&mut provider, |s| {
+        s.contract::<DesisContract>()
+            .config_promis_load_minor
+            .read(&EMISSION_DAY)
+            .unwrap()
+    });
+    // With no PROMIS load the clearing cannot arm, and the reveal end reverts.
+    set_load(&mut provider, 0);
+    step_at(&mut provider, REVEAL_END);
+    let retry = REVEAL_END + RETRY_AFTER_REVERT_SECONDS;
+    assert_eq!(stage(&mut provider), AuctionStage::RevealingBids);
+    assert_eq!(wake_at(&mut provider), retry);
+    set_load(&mut provider, u128::try_from(load).unwrap());
+    let before = provider.storage.clone();
+    step_at(&mut provider, retry - 1);
+    assert_eq!(provider.storage, before);
+    step_at(&mut provider, retry);
+    assert_eq!(stage(&mut provider), AuctionStage::CollectingBids);
 }
