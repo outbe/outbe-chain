@@ -3,7 +3,7 @@ pragma solidity ^0.8.30;
 
 /// @title IFsEpochRegistry
 /// @notice Native precompile interface for the FsEpochRegistry at
-///         0x5200000000000000000000000000000000000003.
+///         0x000000000000000000000000000000000000EE18.
 interface IFsEpochRegistry {
     struct Epoch {
         bytes pkAtt;

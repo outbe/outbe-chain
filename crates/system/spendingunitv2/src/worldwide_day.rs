@@ -1,6 +1,4 @@
 //! Calendar arithmetic over `YYYYMMDD` worldwide days (UTC+14 protocol convention).
-//!
-//! Ported verbatim from `pso-precompiles::precompile::worldwide_day`.
 
 const MIN_DATE: u64 = 19_700_101;
 const MAX_DATE: u64 = 99_991_231;

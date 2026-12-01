@@ -20,7 +20,7 @@ impl OutbeRpcModuleValidator {
                 let RethRpcModule::Other(name) = module else {
                     continue;
                 };
-                if name != "outbe" && name != "fsEpoch" {
+                if name != "outbe" {
                     return Err(CliError::UnknownRpcModule { name: name.clone() });
                 }
             }

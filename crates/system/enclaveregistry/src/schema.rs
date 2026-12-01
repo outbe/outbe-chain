@@ -63,7 +63,7 @@ pub struct DeploymentRecord {
     pub product: u8,
 }
 
-/// EVM storage layout for `EnclaveRegistry` (`0x5200000000000000000000000000000000000002`).
+/// EVM storage layout for `EnclaveRegistry` (`0x000000000000000000000000000000000000EE17`).
 ///
 /// Storage slots:
 ///   0: `admin` (`Address`) — genesis writes slot 0

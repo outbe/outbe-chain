@@ -819,11 +819,11 @@ fn seeded_scurve_matches_a_curve_that_the_oracle_starts() {
     }
 }
 
-/// Seeding `pso_l2` initializes `AttestersRegistry`, `EnclaveRegistry`, `FsEpochRegistry`,
-/// and `SpendingUnitV2` at their canonical `0x5200..` addresses with `0xef` marker bytecode
-/// and matching storage slots readable by the native precompiles.
+/// Seeding `bdp` initializes `AttestersRegistry`, `EnclaveRegistry`, `FsEpochRegistry`,
+/// and `SpendingUnitV2` at their canonical `0x0000..ee16..ee19` addresses with `0xef` marker
+/// bytecode and matching storage slots readable by the native precompiles.
 #[test]
-fn seeded_pso_l2_initializes_all_four_native_precompiles() {
+fn seeded_bdp_initializes_all_four_native_precompiles() {
     use outbe_attestersregistry::AttestersRegistryContract;
     use outbe_enclaveregistry::EnclaveRegistryContract;
     use outbe_fsepochregistry::FsEpochRegistryContract;
@@ -835,7 +835,7 @@ fn seeded_pso_l2_initializes_all_four_native_precompiles() {
 
     const ADMIN: Address = Address::repeat_byte(0xAA);
     const SEED: &str = r#"{
-      "pso_l2": {
+      "bdp": {
         "admin": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "devnet_admin_register": true
       }
@@ -856,7 +856,7 @@ fn seeded_pso_l2_initializes_all_four_native_precompiles() {
         assert_eq!(
             entry.get("code").and_then(Value::as_str),
             Some(MARKER_BYTECODE_HEX),
-            "PSO L2 precompile {addr} must carry 0xef marker bytecode at genesis"
+            "BDP precompile {addr} must carry 0xef marker bytecode at genesis"
         );
         load_seeded_storage(&mut provider, &genesis, addr);
     }

@@ -1,7 +1,6 @@
 //! Pure verifier for AMD SEV-SNP attestation reports and the VCEK -> ASK -> ARK
 //! certificate chain against the AMD roots pinned in the `sev` crate.
 //!
-//! Ported from `pso-snp-verify` + `pso-precompiles::snp_report_verify` so
 //! `EnclaveRegistry` verifies reports natively inside Rust without an EVM
 //! sub-precompile roundtrip.
 
@@ -20,7 +19,7 @@ pub const REPORT_LEN: usize = 1184;
 /// Maximum DER certificate length accepted for VCEK.
 pub const MAX_CERT_LEN: usize = 4096;
 
-/// Product id constants matching `EnclaveRegistry.sol` and `pso-precompiles`.
+/// AMD SEV-SNP product id constants matching `EnclaveRegistry`.
 pub const PRODUCT_MILAN: u8 = 1;
 pub const PRODUCT_GENOA: u8 = 2;
 pub const PRODUCT_TURIN: u8 = 3;

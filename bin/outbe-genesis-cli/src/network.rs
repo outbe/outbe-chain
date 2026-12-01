@@ -48,7 +48,7 @@ pub const SEED_SECTIONS: [&str; 16] = [
     "contracts",
     "tee_policy",
     "hyperlane_controller",
-    "pso_l2",
+    "bdp",
 ];
 
 pub const TEE_KEYS: [&str; 1] = ["mode"];

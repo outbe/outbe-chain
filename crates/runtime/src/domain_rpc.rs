@@ -68,10 +68,12 @@ pub(crate) const OUTBE_RPC_NAMESPACE: &str = "outbe";
 pub(crate) fn merge_outbe_rpc_modules(
     infra: impl Into<jsonrpsee::Methods>,
     domain: impl Into<jsonrpsee::Methods>,
+    fs_epoch: impl Into<jsonrpsee::Methods>,
 ) -> Result<jsonrpsee::RpcModule<()>, jsonrpsee::core::RegisterMethodError> {
     let mut merged = jsonrpsee::RpcModule::new(());
     merged.merge(infra)?;
     merged.merge(domain)?;
+    merged.merge(fs_epoch)?;
     Ok(merged)
 }
 
@@ -79,8 +81,9 @@ pub(crate) fn register_outbe_rpc_if_configured(
     modules: &mut reth_ethereum::rpc::builder::TransportRpcModules,
     infra: impl Into<jsonrpsee::Methods>,
     domain: impl Into<jsonrpsee::Methods>,
+    fs_epoch: impl Into<jsonrpsee::Methods>,
 ) -> Result<(), jsonrpsee::core::RegisterMethodError> {
-    let merged = merge_outbe_rpc_modules(infra, domain)?;
+    let merged = merge_outbe_rpc_modules(infra, domain, fs_epoch)?;
     modules.merge_if_module_configured(
         crate::RethRpcModule::Other(OUTBE_RPC_NAMESPACE.to_owned()),
         merged,
@@ -428,13 +431,19 @@ mod tests {
             runtime as Arc<dyn outbe_rpc::state_reader::OutbeRpcStateReader>,
         );
         let domain = OutbeDomainRpcHandler::new();
-        let rpc_module = merge_outbe_rpc_modules(infra.into_rpc(), domain.into_rpc())
-            .expect("infra and domain outbe_* RPC modules must merge cleanly");
+        let fs_epoch = crate::fs_epoch_rpc::FsEpochRpcHandler::new(Arc::clone(&provider));
+        let rpc_module = merge_outbe_rpc_modules(
+            infra.into_rpc(),
+            domain.into_rpc(),
+            crate::fs_epoch_rpc::FsEpochApiServer::into_rpc(fs_epoch),
+        )
+        .expect("infra, domain, and fsEpoch outbe_* RPC modules must merge cleanly");
 
         let names: std::collections::BTreeSet<&str> = rpc_module.method_names().collect();
         let expected: std::collections::BTreeSet<&str> = [
             "outbe_consensusStatus",
             "outbe_deriveKeys",
+            "outbe_fsEpochHead",
             "outbe_getConsensusBlock",
             "outbe_getFinalityProof",
             "outbe_getFinalization",
@@ -446,7 +455,7 @@ mod tests {
         ]
         .into_iter()
         .collect();
-        assert_eq!(expected.len(), 10);
+        assert_eq!(expected.len(), 11);
         assert_eq!(names, expected);
     }
 
@@ -463,10 +472,16 @@ mod tests {
             runtime as Arc<dyn outbe_rpc::state_reader::OutbeRpcStateReader>,
         );
         let domain = OutbeDomainRpcHandler::new();
+        let fs_epoch = crate::fs_epoch_rpc::FsEpochRpcHandler::new(Arc::clone(&provider));
 
         let mut unconfigured = reth_ethereum::rpc::builder::TransportRpcModules::default();
-        register_outbe_rpc_if_configured(&mut unconfigured, infra.into_rpc(), domain.into_rpc())
-            .expect("unconfigured namespace must not error");
+        register_outbe_rpc_if_configured(
+            &mut unconfigured,
+            infra.into_rpc(),
+            domain.into_rpc(),
+            crate::fs_epoch_rpc::FsEpochApiServer::into_rpc(fs_epoch),
+        )
+        .expect("unconfigured namespace must not error");
         assert!(unconfigured
             .methods_by_module(crate::RethRpcModule::Other(OUTBE_RPC_NAMESPACE.to_owned()))
             .method_names()

@@ -42,7 +42,7 @@ pub struct SpendingUnitV2Record {
     pub seal_id: B256,
 }
 
-/// EVM storage layout for `SpendingUnitV2` (`0x5200000000000000000000000000000000000008`).
+/// EVM storage layout for `SpendingUnitV2` (`0x000000000000000000000000000000000000EE19`).
 ///
 /// Storage slots:
 ///   0: `owner` (`Address`) — genesis writes slot 0

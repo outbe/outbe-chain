@@ -1,4 +1,4 @@
-//! Native precompile for the PSO EnclaveRegistry (`0x5200000000000000000000000000000000000002`).
+//! Native precompile for `EnclaveRegistry` (`0x000000000000000000000000000000000000EE17`).
 
 pub mod errors;
 pub mod precompile;

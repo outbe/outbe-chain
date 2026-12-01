@@ -20,7 +20,7 @@ pub struct EpochKey {
     pub end_wwd_exclusive: u32,
 }
 
-/// Summary of the registry's head epoch (served by `fsEpoch_head`).
+/// Summary of the registry's head epoch (served by `outbe_fsEpochHead`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FsEpochHead {
     pub anchored: bool,
@@ -323,7 +323,7 @@ impl FsEpochRegistryContract<'_> {
         )
     }
 
-    /// Reads the head summary served by the `fsEpoch_head` RPC method.
+    /// Reads the head summary served by the `outbe_fsEpochHead` RPC method.
     pub fn head_info(&self) -> Result<FsEpochHead> {
         if !self.anchored.read()? {
             return Ok(FsEpochHead::default());

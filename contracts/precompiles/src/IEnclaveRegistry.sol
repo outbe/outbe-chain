@@ -3,7 +3,7 @@ pragma solidity ^0.8.30;
 
 /// @title IEnclaveRegistry
 /// @notice Native precompile interface for the EnclaveRegistry at
-///         0x5200000000000000000000000000000000000002.
+///         0x000000000000000000000000000000000000EE17.
 interface IEnclaveRegistry {
     enum DeploymentStatus {
         None,

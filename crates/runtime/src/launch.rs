@@ -227,21 +227,18 @@ where
                         .ok_or(outbe_consensus::protocol_state::EngineProtocolError::NotInstalled)?);
                     let outbe_rpc = outbe_api.into_rpc();
                     let domain_rpc = domain_api.into_rpc();
+                    let fs_epoch_rpc =
+                        crate::fs_epoch_rpc::FsEpochRpcHandler::new(Arc::clone(&provider))
+                            .into_rpc();
                     let eth = ctx.registry.module_for(&eth_module_selection());
                     stage_founding_lifecycle(eth, &outbe_rpc)?;
                     crate::domain_rpc::register_outbe_rpc_if_configured(
                         ctx.modules,
                         outbe_rpc,
                         domain_rpc,
-                    )?;
-                    let fs_epoch_rpc =
-                        crate::fs_epoch_rpc::FsEpochRpcHandler::new(Arc::clone(&provider))
-                            .into_rpc();
-                    crate::fs_epoch_rpc::register_fs_epoch_rpc_if_configured(
-                        ctx.modules,
                         fs_epoch_rpc,
                     )?;
-                    info!("outbe_* and fsEpoch_* RPC namespaces registered where configured");
+                    info!("outbe_* RPC namespace registered where configured");
                     Ok(())
                 }
             })

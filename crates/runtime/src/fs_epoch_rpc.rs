@@ -1,5 +1,5 @@
-//! `fsEpoch_*` JSON-RPC namespace serving the native `FsEpochRegistry` precompile's head
-//! epoch (`fsEpoch_head`), matching the wire format expected by `bank-data-provider`.
+//! `outbe_fsEpochHead` JSON-RPC endpoint serving the native `FsEpochRegistry` precompile's
+//! head epoch under the `outbe_*` namespace.
 
 use std::sync::Arc;
 
@@ -17,15 +17,13 @@ use reth_ethereum::storage::{StateProvider as _, StateProviderBox};
 use reth_provider::{BlockIdReader, StateProviderFactory};
 use serde::{Deserialize, Serialize};
 
-pub(crate) const FS_EPOCH_RPC_NAMESPACE: &str = "fsEpoch";
-
-/// Error code for "the chain has no finalized block yet" (matches `pso-chain-next`).
+/// Error code for "the chain has no finalized block yet".
 pub const ERR_NOT_READY: i32 = -32000;
 
 /// Error code for a state provider or storage read failure.
 pub const ERR_PROVIDER: i32 = -32002;
 
-/// JSON-RPC payload returned by `fsEpoch_head`.
+/// JSON-RPC payload returned by `outbe_fsEpochHead`.
 ///
 /// ```json
 /// { "anchored": true, "head": 3, "startWwd": 20261001, "digest": "0x..." }
@@ -50,12 +48,12 @@ impl From<outbe_fsepochregistry::FsEpochHead> for FsEpochHeadResponse {
     }
 }
 
-/// The `fsEpoch_*` JSON-RPC API.
-#[rpc(server, namespace = "fsEpoch")]
+/// The `outbe_fsEpochHead` JSON-RPC API merged into the `outbe_*` namespace.
+#[rpc(server, namespace = "outbe")]
 pub trait FsEpochApi {
-    /// Reads the `FsEpochRegistry` head from finalized EL state (`fsEpoch_head`).
-    #[method(name = "head", blocking)]
-    fn head(&self) -> RpcResult<FsEpochHeadResponse>;
+    /// Reads the `FsEpochRegistry` head from finalized EL state (`outbe_fsEpochHead`).
+    #[method(name = "fsEpochHead", blocking)]
+    fn fs_epoch_head(&self) -> RpcResult<FsEpochHeadResponse>;
 }
 
 struct RethStateReader<'a> {
@@ -71,7 +69,7 @@ impl StorageReader for RethStateReader<'_> {
     }
 }
 
-/// Handler serving `fsEpoch_head` directly from the native `FsEpochRegistry` precompile storage.
+/// Handler serving `outbe_fsEpochHead` directly from the native `FsEpochRegistry` precompile storage.
 #[derive(Clone)]
 pub struct FsEpochRpcHandler<P> {
     provider: Arc<P>,
@@ -92,7 +90,7 @@ impl<P> FsEpochApiServer for FsEpochRpcHandler<P>
 where
     P: BlockIdReader + StateProviderFactory + Send + Sync + 'static,
 {
-    fn head(&self) -> RpcResult<FsEpochHeadResponse> {
+    fn fs_epoch_head(&self) -> RpcResult<FsEpochHeadResponse> {
         let finalized = self
             .provider
             .finalized_block_num_hash()
@@ -112,16 +110,6 @@ where
     }
 }
 
-pub(crate) fn register_fs_epoch_rpc_if_configured(
-    modules: &mut reth_ethereum::rpc::builder::TransportRpcModules,
-    fs_epoch: impl Into<jsonrpsee::Methods>,
-) -> Result<(), jsonrpsee::core::RegisterMethodError> {
-    modules.merge_if_module_configured(
-        crate::RethRpcModule::Other(FS_EPOCH_RPC_NAMESPACE.to_owned()),
-        fs_epoch,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,7 +117,7 @@ mod tests {
     use reth_provider::test_utils::NoopProvider;
 
     #[test]
-    fn registers_under_fs_epoch_head_method_name() {
+    fn registers_under_outbe_fs_epoch_head_method_name() {
         let provider: Arc<
             NoopProvider<reth_chainspec::ChainSpec<OutbeHeader>, outbe_primitives::OutbePrimitives>,
         > = Arc::new(NoopProvider::new(Arc::new(
@@ -137,7 +125,7 @@ mod tests {
         )));
         let module = FsEpochRpcHandler::new(provider).into_rpc();
         let names: Vec<&str> = module.method_names().collect();
-        assert_eq!(names, ["fsEpoch_head"]);
+        assert_eq!(names, ["outbe_fsEpochHead"]);
     }
 
     #[test]

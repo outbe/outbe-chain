@@ -106,22 +106,22 @@ pub fn seed_system_state(
     merge_storage_into_alloc(alloc, ZEROFEE_ADDRESS, &zerofee_storage)?;
 
     seed_tee_policy(genesis, alloc, seed)?;
-    seed_pso_l2(seed, alloc)?;
+    seed_bdp(seed, alloc)?;
     Ok(())
 }
 
 fn address_word_hex(addr_hex: &str) -> Result<String, GenesisError> {
     let bytes = address_bytes(addr_hex)?;
     if bytes == [0u8; 20] {
-        return Err(GenesisError::validation("pso_l2 admin must be non-zero"));
+        return Err(GenesisError::validation("bdp admin must be non-zero"));
     }
     Ok(format!("0x{:0>64}", hex::encode(bytes)))
 }
 
-/// Seed optional `pso_l2` genesis state for `AttestersRegistry`, `EnclaveRegistry`,
-/// `FsEpochRegistry`, and `SpendingUnitV2` (`0x5200..` precompile range).
-pub fn seed_pso_l2(seed: &Value, alloc: &mut Map<String, Value>) -> Result<(), GenesisError> {
-    let Some(cfg) = seed.get("pso_l2").and_then(Value::as_object) else {
+/// Seed optional `bdp` genesis state for `AttestersRegistry`, `EnclaveRegistry`,
+/// `FsEpochRegistry`, and `SpendingUnitV2` (`0x0000..ee16..ee19` precompile range).
+pub fn seed_bdp(seed: &Value, alloc: &mut Map<String, Value>) -> Result<(), GenesisError> {
+    let Some(cfg) = seed.get("bdp").and_then(Value::as_object) else {
         return Ok(());
     };
     if cfg.is_empty() {
@@ -131,7 +131,7 @@ pub fn seed_pso_l2(seed: &Value, alloc: &mut Map<String, Value>) -> Result<(), G
     let admin_str = cfg
         .get("admin")
         .and_then(Value::as_str)
-        .ok_or_else(|| GenesisError::validation("pso_l2.admin must be a hex address"))?;
+        .ok_or_else(|| GenesisError::validation("bdp.admin must be a hex address"))?;
     let admin_word = address_word_hex(admin_str)?;
     let devnet_admin_register = cfg
         .get("devnet_admin_register")

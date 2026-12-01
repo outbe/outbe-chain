@@ -3,7 +3,7 @@ pragma solidity ^0.8.30;
 
 /// @title ISpendingUnitV2
 /// @notice Native precompile interface for SpendingUnitV2 at
-///         0x5200000000000000000000000000000000000008.
+///         0x000000000000000000000000000000000000EE19.
 interface ISpendingUnitV2 {
     struct Seal {
         uint32 poolEpoch;

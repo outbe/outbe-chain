@@ -1,4 +1,4 @@
-//! Native precompile for the PSO SpendingUnitV2 (`0x5200000000000000000000000000000000000008`).
+//! Native precompile for `SpendingUnitV2` (`0x000000000000000000000000000000000000EE19`).
 
 pub mod errors;
 pub mod precompile;

@@ -1,4 +1,4 @@
-//! Native precompile for the PSO AttestersRegistry (`0x5200000000000000000000000000000000000001`).
+//! Native precompile for `AttestersRegistry` (`0x000000000000000000000000000000000000EE16`).
 
 pub mod errors;
 pub mod precompile;

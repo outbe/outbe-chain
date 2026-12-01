@@ -30,7 +30,7 @@ pub struct AttesterRecord {
     pub p2p_addr: U256,
 }
 
-/// EVM storage layout for `AttestersRegistry` (`0x5200000000000000000000000000000000000001`).
+/// EVM storage layout for `AttestersRegistry` (`0x000000000000000000000000000000000000EE16`).
 ///
 /// Storage slots:
 ///   0: `admin` (`Address`) — genesis seeder writes slot 0 directly

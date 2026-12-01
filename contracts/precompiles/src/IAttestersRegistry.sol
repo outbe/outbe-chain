@@ -3,7 +3,7 @@ pragma solidity ^0.8.30;
 
 /// @title IAttestersRegistry
 /// @notice Native precompile interface for the AttestersRegistry at
-///         0x5200000000000000000000000000000000000001.
+///         0x000000000000000000000000000000000000EE16.
 interface IAttestersRegistry {
     struct AttesterRecord {
         bool active;

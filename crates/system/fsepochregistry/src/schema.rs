@@ -5,7 +5,7 @@ use outbe_macros::{contract, storage_schema};
 use outbe_primitives::storage::dsl::Bytes as StorageBytes;
 use outbe_system_common::addresses::FS_EPOCH_REGISTRY_ADDRESS;
 
-/// EVM storage layout for `FsEpochRegistry` (`0x5200000000000000000000000000000000000003`).
+/// EVM storage layout for `FsEpochRegistry` (`0x000000000000000000000000000000000000EE18`).
 ///
 /// Storage slots:
 ///   0: `admin` (`Address`) — genesis seeder writes slot 0 directly

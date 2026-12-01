@@ -1,4 +1,4 @@
-//! Native precompile for the PSO FsEpochRegistry (`0x5200000000000000000000000000000000000003`).
+//! Native precompile for `FsEpochRegistry` (`0x000000000000000000000000000000000000EE18`).
 
 pub mod bls;
 pub mod errors;
