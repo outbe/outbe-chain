@@ -1,8 +1,10 @@
-//! Settlement or withdrawal statement bound into a PayNote spend proof.
+//! Statement bound into a PayNote proof: a settlement, a withdrawal or a
+//! transfer announcement.
 //!
-//! The circuit treats `context` as an opaque non-zero field. This module is the
-//! only place that defines what that field means. The field is the canonical
-//! BN254 element of `keccak256(domain || target || units || snapshot)`.
+//! The circuits treat `context` as an opaque non-zero field. This module is the
+//! only place that defines what that field means. For a spend, the field is the
+//! canonical BN254 element of `keccak256(domain || target || units || snapshot)`.
+//! For a transfer, it is that of `keccak256(domain || ephemeral key || metadata)`.
 
 use alloy_primitives::{keccak256, Address, B256, U256};
 use ark_ff::Zero;
@@ -71,13 +73,47 @@ pub fn withdraw_context(recipient: Address) -> Result<B256> {
     )
 }
 
+/// Domain byte of a transfer announcement, distinct from every spend domain.
+const TRANSFER_DOMAIN: u8 = 5;
+
+/// Length of the ephemeral public key of an announcement: Grumpkin `x || y`.
+pub const ANNOUNCEMENT_KEY_LEN: usize = 64;
+
+/// Length of the metadata of an announcement: the view tag, the 96-byte
+/// encrypted note details and the 16-byte authentication tag.
+pub const ANNOUNCEMENT_METADATA_LEN: usize = 1 + 96 + 16;
+
+/// Canonical context word for a transfer that publishes this announcement.
+///
+/// Both lengths are fixed. Thus every transfer looks alike, and the pool does
+/// bounded work on values it never opens.
+pub fn transfer_context(ephemeral_pub_key: &[u8], metadata: &[u8]) -> Result<B256> {
+    if ephemeral_pub_key.len() != ANNOUNCEMENT_KEY_LEN
+        || metadata.len() != ANNOUNCEMENT_METADATA_LEN
+    {
+        return Err(PayNoteError::InvalidInput(
+            "transfer announcement must be a 64-byte key and 113 bytes of metadata".into(),
+        )
+        .into());
+    }
+    let mut preimage = [0u8; 1 + ANNOUNCEMENT_KEY_LEN + ANNOUNCEMENT_METADATA_LEN];
+    preimage[0] = TRANSFER_DOMAIN;
+    preimage[1..=ANNOUNCEMENT_KEY_LEN].copy_from_slice(ephemeral_pub_key);
+    preimage[1 + ANNOUNCEMENT_KEY_LEN..].copy_from_slice(metadata);
+    reduce(keccak256(preimage))
+}
+
 fn context_word(domain: u8, target: B256, units: U256, snapshot: U256) -> Result<B256> {
     let mut preimage = [0u8; 97];
     preimage[0] = domain;
     preimage[1..33].copy_from_slice(target.as_slice());
     preimage[33..65].copy_from_slice(&units.to_be_bytes::<32>());
     preimage[65..97].copy_from_slice(&snapshot.to_be_bytes::<32>());
-    let reduced = field_from_be_bytes(keccak256(preimage).as_slice());
+    reduce(keccak256(preimage))
+}
+
+fn reduce(hash: B256) -> Result<B256> {
+    let reduced = field_from_be_bytes(hash.as_slice());
     if reduced.is_zero() {
         return Err(PayNoteError::InvalidInput("context collapses to zero".into()).into());
     }

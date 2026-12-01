@@ -1,21 +1,31 @@
-//! Off-chain membership witnesses for the PayNote commitment tree.
+//! Off-chain side of the PayNote pool: membership witnesses and transfer
+//! announcements.
 //!
 //! Feed ordered `NewNote` commitments into the shared [`PayNoteTree`]. Callers validate
 //! event indexes and compare its root with the pool before using a witness.
+//!
+//! A sender seals the details of a locked note with [`seal_announcement`]. A
+//! recipient scans `NoteTransferred` events with [`open_announcement`].
 
 use alloy_primitives::{Address, B256, U256};
+use outbe_core_common::confidential_tee::{
+    chacha20poly1305_decrypt, chacha20poly1305_encrypt, hkdf_sha256,
+};
 use outbe_system_common::addresses::PAYNOTE_ADDRESS;
 use outbe_zk::codec::{field_from_b256, field_to_b256};
 use outbe_zk::paynote_merge::{
     alloy::{PublicInputs, Witness},
     MAX_MERGE_INPUTS,
 };
-use outbe_zk::primitive::curve::{coords, Affine};
+use outbe_zk::primitive::curve::{coords, mul_generator, Affine, Scalar};
+use outbe_zk::primitive::exchange::shared;
 
 use crate::Field;
 use crate::{
+    context::{ANNOUNCEMENT_KEY_LEN, ANNOUNCEMENT_METADATA_LEN},
     errors::PayNoteError,
-    hash::{empty_leaf, paynote_domain},
+    hash::{empty_leaf, paynote_domain, transfer_commitment, transfer_lock},
+    precompile::IPayNote,
     schema::PAYNOTE_TREE_DEPTH,
     PayNoteTree,
 };
@@ -26,24 +36,8 @@ use crate::{
 ///
 /// It names no account, so a payer learns nothing about the addresses the
 /// recipient uses. The payer locks a note to `recipient_pk` and encrypts the
-/// note details to `view_key`. They send the details off-chain.
-///
-/// TODO: publish the note details on-chain, so that the two parties need no
-/// channel of their own. The design follows the ERC-5564 announcement:
-/// - The payer draws an ephemeral Grumpkin key `e`, publishes `E = e·G` and
-///   computes the shared secret `s = x(e·view_key)`.
-/// - The view tag is the first byte of a hash of `s`. A recipient skips every
-///   announcement with another tag without decrypting it.
-/// - The memo is ChaCha20-Poly1305 over `(amount, deadline, sender serial,
-///   rho)`, about 150 bytes, under a key derived from `s` and the locked
-///   commitment.
-/// - A `transfer(proof, ephemeralPubKey, metadata)` overload makes the pool
-///   emit the ERC-5564 `Announcement` event under a PayNote scheme id, with
-///   the view tag as the first metadata byte.
-/// - A new version of the transfer circuit binds the hash of the memo as a
-///   public input. Otherwise anyone could resubmit the proof with another memo.
-/// - The recipient opens the memo, recomputes the locked commitment and checks
-///   `hasCommitment` before they trust it.
+/// note details to `view_key` with [`seal_announcement`]. The pool publishes
+/// them, so the two parties need no channel of their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReceiverBundle {
     /// The chain the recipient accepts notes on.
@@ -101,6 +95,135 @@ impl core::fmt::Display for ReceiverBundle {
         }
         Ok(())
     }
+}
+
+/// What the recipient of a locked note needs to resolve it, besides the asset
+/// and the deadline that `NoteTransferred` already publishes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TransferDetails {
+    pub amount: U256,
+    /// The sender's refund serial. The recipient declines into it.
+    pub sender_serial: Field,
+    /// The sender's nonce. It blinds the lock and keys the nullifier.
+    pub rho: Field,
+}
+
+/// The two values `IPayNote.transfer` publishes beside the proof.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Announcement {
+    /// The sender's one-time Grumpkin public key, `x || y`.
+    pub ephemeral_pub_key: Vec<u8>,
+    /// The view tag, then the encrypted [`TransferDetails`].
+    pub metadata: Vec<u8>,
+}
+
+const VIEW_TAG_INFO: &[u8] = b"outbe/paynote/announcement/tag/v1";
+const MEMO_KEY_INFO: &[u8] = b"outbe/paynote/announcement/key/v1";
+/// The memo key is derived per locked note and used once, so the nonce is fixed.
+const MEMO_NONCE: [u8; 12] = [0; 12];
+
+/// The view tag and the memo key that both parties derive from the shared
+/// secret, as in ERC-5564. The key also depends on the locked commitment, so
+/// no two notes share one.
+fn announcement_keys(
+    secret: &Scalar,
+    public: &Affine,
+    locked_commitment: &B256,
+) -> Result<(u8, [u8; 32]), PayNoteError> {
+    let invalid = |message: &str| PayNoteError::InvalidInput(message.into());
+    let shared = shared(secret, public)
+        .ok()
+        .and_then(|x| field_to_b256(&x).ok())
+        .ok_or_else(|| invalid("announcement shared secret is not a curve point"))?;
+    let derive = |salt: &[u8], info| {
+        hkdf_sha256(salt, shared.as_slice(), info)
+            .map_err(|_| invalid("announcement key derivation failed"))
+    };
+    Ok((
+        derive(&[], VIEW_TAG_INFO)?[0],
+        derive(locked_commitment.as_slice(), MEMO_KEY_INFO)?,
+    ))
+}
+
+/// Encrypt the details of the note `locked_commitment` to the recipient's view
+/// key. `ephemeral` must be a fresh secret for each transfer.
+///
+/// Bind the result in the transfer proof with
+/// [`crate::context::transfer_context`].
+pub fn seal_announcement(
+    bundle: &ReceiverBundle,
+    ephemeral: &Scalar,
+    locked_commitment: B256,
+    details: &TransferDetails,
+) -> Result<Announcement, PayNoteError> {
+    let invalid = |message: &str| PayNoteError::InvalidInput(message.into());
+    let word = |field: &Field| field_to_b256(field).map_err(|_| PayNoteError::Hash);
+    let (x, y) = coords(&Affine::from(mul_generator(ephemeral)))
+        .map_err(|_| invalid("announcement ephemeral key must be non-zero"))?;
+    let ephemeral_pub_key = [word(&x)?, word(&y)?].concat();
+    let (view_tag, key) = announcement_keys(ephemeral, &bundle.view_key, &locked_commitment)?;
+    let memo = [
+        B256::from(details.amount),
+        word(&details.sender_serial)?,
+        word(&details.rho)?,
+    ]
+    .concat();
+    let mut metadata = vec![view_tag];
+    metadata.extend(
+        chacha20poly1305_encrypt(&key, &MEMO_NONCE, &memo)
+            .map_err(|_| invalid("announcement encryption failed"))?,
+    );
+    Ok(Announcement {
+        ephemeral_pub_key,
+        metadata,
+    })
+}
+
+/// Try to open the announcement of one `NoteTransferred` event as the holder of
+/// `view_secret`. Returns the note details only if the note is locked to
+/// `recipient_pk`.
+///
+/// `None` means the note is for someone else or its announcement is malformed.
+/// A returned note is one the recipient can resolve: the details recompute the
+/// locked commitment of the event. The caller still checks that the event comes
+/// from the pool.
+pub fn open_announcement(
+    view_secret: &Scalar,
+    recipient_pk: Field,
+    chain_id: u64,
+    event: &IPayNote::NoteTransferred,
+) -> Option<TransferDetails> {
+    if event.ephemeralPubKey.len() != ANNOUNCEMENT_KEY_LEN
+        || event.metadata.len() != ANNOUNCEMENT_METADATA_LEN
+    {
+        return None;
+    }
+    let field = |bytes: &[u8]| field_from_b256(&B256::from_slice(bytes)).ok();
+    let (x, y) = event.ephemeralPubKey.split_at(32);
+    let ephemeral = Affine::new_unchecked(field(x)?, field(y)?);
+    // Grumpkin has cofactor one, so a point on the curve is in the group.
+    if !ephemeral.is_on_curve() {
+        return None;
+    }
+    let (view_tag, key) =
+        announcement_keys(view_secret, &ephemeral, &event.lockedCommitment).ok()?;
+    let (tag, sealed) = event.metadata.split_first()?;
+    if *tag != view_tag {
+        return None;
+    }
+    let memo = chacha20poly1305_decrypt(&key, &MEMO_NONCE, sealed).ok()?;
+    if memo.len() != 96 {
+        return None;
+    }
+    let details = TransferDetails {
+        amount: U256::from_be_slice(&memo[..32]),
+        sender_serial: field(&memo[32..64])?,
+        rho: field(&memo[64..])?,
+    };
+    let lock = transfer_lock(recipient_pk, details.sender_serial, details.rho).ok()?;
+    let commitment =
+        transfer_commitment(chain_id, lock, event.deadline, event.asset, details.amount).ok()?;
+    (field_to_b256(&commitment).ok()? == event.lockedCommitment).then_some(details)
 }
 
 /// Start a PayNote tree with the chain-specific empty leaf.

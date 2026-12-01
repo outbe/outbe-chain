@@ -205,6 +205,33 @@ pub fn locked_note(
     }
 }
 
+/// The announcement of `locked` that its sender seals to `view_key`, under the
+/// one-time secret `ephemeral`.
+pub fn announcement(
+    chain_id: u64,
+    locked: &LockedNote,
+    view_key: outbe_zk::primitive::curve::Affine,
+    ephemeral: u64,
+) -> crate::client::Announcement {
+    let bundle = crate::client::ReceiverBundle {
+        chain_id,
+        recipient_pk: locked.recipient_pk,
+        view_key,
+    };
+    let details = crate::client::TransferDetails {
+        amount: locked.amount,
+        sender_serial: locked.sender_serial,
+        rho: locked.rho,
+    };
+    crate::client::seal_announcement(
+        &bundle,
+        &ephemeral.into(),
+        field_to_b256(&locked.commitment).unwrap(),
+        &details,
+    )
+    .unwrap()
+}
+
 /// The deposit that the holder of `key` makes, and the ordinary note it appends.
 pub fn deposit_call(
     chain_id: u64,
@@ -227,13 +254,13 @@ fn auth_path(tree: &PayNoteTree, leaf_index: u32) -> [B256; PAYNOTE_TREE_DEPTH] 
 }
 
 /// A real transfer proof: `note`, at `leaf_index` of `tree`, pays `locked` and
-/// keeps the rest as its change note.
+/// keeps the rest as its change note. The proof binds `announcement`.
 pub fn transfer_proof(
     chain_id: u64,
     tree: &PayNoteTree,
     leaf_index: u32,
     note: &Note,
-    locked: &LockedNote,
+    (locked, announcement): (&LockedNote, &crate::client::Announcement),
 ) -> Vec<u8> {
     use outbe_zk::paynote_transfer::{alloy, encode_combined_proof, PaynoteTransfer};
     let word = |field: &Field| field_to_b256(field).unwrap();
@@ -246,6 +273,11 @@ pub fn transfer_proof(
         locked_commitment: word(&locked.commitment),
         change_commitment: change_note(chain_id, note, locked.amount)
             .map_or(B256::ZERO, |change| word(&change.commitment)),
+        context: crate::context::transfer_context(
+            &announcement.ephemeral_pub_key,
+            &announcement.metadata,
+        )
+        .unwrap(),
     };
     let witness = alloy::Witness {
         note_amount: note.amount,

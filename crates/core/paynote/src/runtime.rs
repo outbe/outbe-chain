@@ -7,7 +7,7 @@
 //! revert texts and the fatal/revert split) via `From`.
 //! Canonical field words are exactly 32 big-endian bytes.
 
-use alloy_primitives::{Address, B256, U256};
+use alloy_primitives::{Address, Bytes, B256, U256};
 use alloy_sol_types::SolEvent;
 use ark_ff::Zero;
 use outbe_primitives::error::{PrecompileError, Result};
@@ -27,7 +27,7 @@ use outbe_zk::protocol::zk::Circuit;
 use outbe_zk::CircuitId;
 use outbe_zk_backend::barretenberg::verify_circuit;
 
-use crate::context::withdraw_context;
+use crate::context::{transfer_context, withdraw_context};
 use crate::errors::PayNoteError;
 use crate::hash::{empty_subtrees, merkle_node, note_commitment};
 use crate::precompile::IPayNote;
@@ -176,11 +176,20 @@ fn check_transfer_deadline(storage: &StorageHandle<'_>, deadline: u64) -> Result
     Ok(())
 }
 
-/// `transfer(proof)` — spend an ordinary note into a locked transfer note and
-/// an optional change note. The recipient can accept or decline the locked note
-/// at once. The sender can refund it from `deadline` on, which must leave the
-/// recipient at least [`PAYNOTE_TRANSFER_TIMELOCK_SECS`]. No funds move.
-pub(crate) fn transfer(storage: &StorageHandle<'_>, proof: &[u8]) -> Result<()> {
+/// `transfer(proof, ephemeralPubKey, metadata)` — spend an ordinary note into
+/// a locked transfer note and an optional change note. The recipient can accept
+/// or decline the locked note at once. The sender can refund it from `deadline`
+/// on, which must leave the recipient at least
+/// [`PAYNOTE_TRANSFER_TIMELOCK_SECS`]. No funds move.
+///
+/// The pool publishes the announcement and never opens it. The proof binds it
+/// through [`transfer_context`], so a relayer cannot replace it.
+pub(crate) fn transfer(
+    storage: &StorageHandle<'_>,
+    proof: &[u8],
+    ephemeral_pub_key: &Bytes,
+    metadata: &Bytes,
+) -> Result<()> {
     let claim: paynote_transfer::alloy::PublicInputs =
         paynote_transfer::decode_public_inputs(proof)
             .and_then(TryInto::try_into)
@@ -188,6 +197,14 @@ pub(crate) fn transfer(storage: &StorageHandle<'_>, proof: &[u8]) -> Result<()> 
                 PayNoteError::InvalidInput(format!("transfer proof is malformed: {error}"))
             })?;
     check_transfer_deadline(storage, claim.deadline)?;
+    let expected = transfer_context(ephemeral_pub_key, metadata)?;
+    if claim.context != expected {
+        return Err(PayNoteError::ContextMismatch {
+            expected,
+            actual: claim.context,
+        }
+        .into());
+    }
     let mut outputs = vec![claim.locked_commitment];
     // A full transfer carries the zero change sentinel.
     if !claim.change_commitment.is_zero() {
@@ -203,6 +220,8 @@ pub(crate) fn transfer(storage: &StorageHandle<'_>, proof: &[u8]) -> Result<()> 
             lockedCommitment: claim.locked_commitment,
             nullifier: claim.nullifier,
             deadline: claim.deadline,
+            ephemeralPubKey: ephemeral_pub_key.clone(),
+            metadata: metadata.clone(),
         }),
     )
 }

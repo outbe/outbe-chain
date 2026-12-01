@@ -11,24 +11,28 @@
 //!     owner withdraws real value with the frozen spend circuit.
 //!   * the pool clock, not the prover, opens the sender's refund.
 //!   * a transfer and its resolution move no value out of the pool.
+//!   * the recipient needs nothing from the sender but the pool's own event:
+//!     the announcement in `NoteTransferred` is enough to resolve the note.
 
 use alloy_primitives::{Address, U256};
-use alloy_sol_types::SolCall;
+use alloy_sol_types::{SolCall, SolEvent};
 use evm2::evm::{AccountInfo, CacheDB, EmptyDB};
 use outbe_evm::test_support::EvmWorld;
 use outbe_paynote::api::withdraw_context;
+use outbe_paynote::client::open_announcement;
 use outbe_paynote::hash::note_sn;
 use outbe_paynote::precompile::IPayNote;
 use outbe_paynote::runtime::PAYNOTE_TRANSFER_TIMELOCK_SECS;
 use outbe_paynote::test_support::{
-    change_note, claim_proof, claim_spend_proof, deposit_call, locked_note, note, spend_proof,
-    transfer_proof, LockedNote, Note,
+    announcement, change_note, claim_proof, claim_spend_proof, deposit_call, locked_note, note,
+    spend_proof, transfer_proof, LockedNote, Note,
 };
 use outbe_paynote::{Field, PayNoteTree};
 use outbe_primitives::chain::CHAIN_ID;
 use outbe_primitives::storage::{SubCallInput, SubCallOutput, SubCallStatus};
 use outbe_system_common::addresses::PAYNOTE_ADDRESS;
 use outbe_zk::codec::field_to_b256;
+use outbe_zk::primitive::curve::{mul_generator, Affine, Scalar};
 
 const ALICE: Address = Address::new([0x11; 20]);
 const BOB: Address = Address::new([0x22; 20]);
@@ -43,6 +47,8 @@ const ALICE_KEY: u64 = 17;
 /// Bob's secret. Alice knows only its `note_sn`.
 const BOB_KEY: u64 = 21;
 const ALICE_REFUND_KEY: u64 = 22;
+/// Bob's view secret. Alice knows only its public key.
+const BOB_VIEW_KEY: u64 = 5;
 /// Key of the note Bob accepts into.
 const BOB_NOTE_KEY: u64 = 23;
 /// Leaves after the transfer: Alice's note, the locked note, her change.
@@ -114,9 +120,13 @@ fn transferred() -> (EvmWorld, PayNoteTree, LockedNote) {
     tree.append(source.commitment).unwrap();
 
     let locked = locked_to_bob();
-    let proof = transfer_proof(CHAIN_ID, &tree, 0, &source, &locked);
+    let bob_view_key = Affine::from(mul_generator(&Scalar::from(BOB_VIEW_KEY)));
+    let sealed = announcement(CHAIN_ID, &locked, bob_view_key, 9);
+    let proof = transfer_proof(CHAIN_ID, &tree, 0, &source, (&locked, &sealed));
     let transfer = IPayNote::transferCall {
         proof: proof.into(),
+        ephemeralPubKey: sealed.ephemeral_pub_key.into(),
+        metadata: sealed.metadata.into(),
     };
     assert!(call(&mut world, RELAYER, U256::ZERO, transfer.abi_encode()));
     assert!(is_spent(&mut world, source.nullifier));
@@ -185,6 +195,40 @@ fn the_recipient_accepts_a_transfer_and_withdraws_it() {
         native_balance(&mut world, PAYNOTE_ADDRESS),
         U256::from(NOTE_AMOUNT)
     );
+    withdraw_all(&mut world, tree, &claimed, BOB);
+}
+
+/// Bob holds only his keys. He finds the note in the pool's event, rebuilds
+/// it from the announcement and accepts it.
+#[test]
+fn the_recipient_resolves_a_transfer_from_its_announcement_alone() {
+    let (mut world, tree, sent) = transferred();
+    let bob_pk = note_sn(Field::from(BOB_KEY)).unwrap();
+    let event = world
+        .logs()
+        .iter()
+        .filter(|log| log.address == PAYNOTE_ADDRESS)
+        .find_map(|log| IPayNote::NoteTransferred::decode_log_data(&log.data).ok())
+        .unwrap();
+    let details = open_announcement(&Scalar::from(BOB_VIEW_KEY), bob_pk, CHAIN_ID, &event).unwrap();
+
+    let commitment = outbe_zk::codec::field_from_b256(&event.lockedCommitment).unwrap();
+    let found = LockedNote {
+        recipient_pk: bob_pk,
+        sender_serial: details.sender_serial,
+        rho: details.rho,
+        lock: outbe_paynote::hash::transfer_lock(bob_pk, details.sender_serial, details.rho)
+            .unwrap(),
+        deadline: event.deadline,
+        asset: event.asset,
+        amount: details.amount,
+        commitment,
+        // The event carries the nullifier of Alice's spent note, not this one.
+        nullifier: outbe_paynote::hash::note_nullifier(commitment, details.rho).unwrap(),
+    };
+    assert_eq!(found.nullifier, sent.nullifier);
+    let (accepted, claimed) = resolve(&mut world, &tree, &found, (BOB_KEY, 0), BOB_NOTE_KEY);
+    assert!(accepted);
     withdraw_all(&mut world, tree, &claimed, BOB);
 }
 
