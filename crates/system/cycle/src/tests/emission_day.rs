@@ -583,11 +583,11 @@ fn the_auction_starts_live_at_00_00_and_takes_its_brief_at_12_00() {
     assert_eq!(desis_events(&storage), (vec![], vec![]));
 
     // The day has no Nod, so its brief at 12:00 carries a zero limit and cancels the started
-    // auction.
+    // auction in the same step.
     storage.set_block_number(3);
     storage.enable_scoped_mutation_frames(MutationPurposeTag::CycleLifecycle, 16);
     storage.enter(|handle| {
-        run_desis(&dispatch_at(handle.clone(), 3, jan(2, 12)));
+        dispatch_at(handle.clone(), 3, jan(2, 12));
         assert_eq!(
             DesisContract::new(handle).auction_stage.read(&day).unwrap(),
             AuctionStage::Canceled as u8

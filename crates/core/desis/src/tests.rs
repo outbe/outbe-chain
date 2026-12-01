@@ -6,6 +6,7 @@ mod deadline_cleanup;
 mod hub_and_outbox;
 mod step;
 mod target_chain_vote;
+mod wake;
 
 use alloy_primitives::{Address, Bytes, U256};
 use alloy_sol_types::{SolCall, SolEvent};
