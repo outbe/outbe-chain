@@ -232,7 +232,7 @@ mod tests {
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message><Key>5/checkpoint_latest_index.json</Key></Error>"
         );
 
-        // The backfill of the real signer fills the store.
+        // The real signer fills the store.
         let key = PrivateKeySigner::from_bytes(&B256::repeat_byte(7)).unwrap();
         let mut tree = IncrementalMerkle::default();
         let mut signed = Vec::new();

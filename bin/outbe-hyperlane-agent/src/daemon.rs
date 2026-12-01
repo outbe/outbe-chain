@@ -75,7 +75,7 @@ impl Relay {
 
 /// A controller domain that this process started.
 enum Domain {
-    /// Dropping the tasks stops the signer, the backfill, the WebSocket
+    /// Dropping the tasks stops the signer, the WebSocket
     /// waker and the announce loop.
     Running {
         hook: Address,

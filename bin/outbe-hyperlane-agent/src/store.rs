@@ -95,7 +95,7 @@ pub struct SignedRoot {
 pub enum Meta {
     /// The signed announcement JSON, served as `announcement.json`.
     Announcement = 1,
-    /// The signer address of the last full backfill pass. A different key
+    /// The signer address of the last full signing pass. A different key
     /// re-signs the history (key rotation).
     Signer = 2,
     ReorgFlag = 3,
@@ -249,7 +249,7 @@ impl Store {
         Ok(())
     }
 
-    /// Writes signed roots for leaves that are already stored (backfill).
+    /// Writes signed roots for leaves that are already stored.
     pub fn put_checkpoints(&self, domain: u32, signed: &[(u32, SignedRoot)]) -> Result<()> {
         let tx = self.db.tx_mut()?;
         let count = leaf_count(&tx, domain)?;
@@ -348,7 +348,7 @@ impl Store {
     }
 
     /// At most `limit` leaves of `domain` from index `from`, in index order,
-    /// each with its signed root if one is stored (backfill).
+    /// each with its signed root if one is stored.
     pub fn leaves_from(
         &self,
         domain: u32,
@@ -372,7 +372,7 @@ impl Store {
         Ok(out)
     }
 
-    /// Lowest index of `domain` that has a leaf but no signed root (backfill).
+    /// Lowest index of `domain` that has a leaf but no signed root.
     pub fn first_unsigned_index(&self, domain: u32) -> Result<Option<u32>> {
         let tx = self.db.tx()?;
         let count = leaf_count(&tx, domain)?;
@@ -594,7 +594,7 @@ mod tests {
         assert_eq!(store.cursor(7).unwrap(), Some(100));
         assert_eq!(store.first_unsigned_index(7).unwrap(), Some(0));
 
-        // Backfill index 0: no gap is left.
+        // Index 0 gets its signed root: no gap is left.
         store.put_checkpoints(7, &[(0, signed(8))]).unwrap();
         assert_eq!(store.first_unsigned_index(7).unwrap(), None);
         // The same value again is a no-op.

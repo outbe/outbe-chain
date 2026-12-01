@@ -119,8 +119,8 @@ fn append(
 }
 
 /// Leaves that the vote verified. The signer commits the leaves, the signed
-/// root of the last leaf and `cursor` in one store transaction. The backfill
-/// signs the other leaves.
+/// root of the last leaf and `cursor` in one store transaction. It then signs
+/// the other leaves.
 #[derive(Debug, PartialEq, Eq)]
 pub struct VerifiedBatch {
     pub domain: u32,

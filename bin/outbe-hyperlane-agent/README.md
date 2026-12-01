@@ -36,8 +36,8 @@ source and the changes.
    `MerkleTreeHook` up to the finalized block. A leaf becomes verified only
    when enough `rpc_urls` return the same `latestCheckpoint()` as the local
    tree (the RPC vote).
-3. **Sign.** The daemon signs the latest verified leaf first. A backfill
-   worker then signs every earlier leaf in index order.
+3. **Sign.** The daemon signs the latest verified leaf first. Then it signs
+   every earlier leaf in index order, before it reads new leaves.
 4. **Store.** Leaves, signed roots and the sync cursor go to a local MDBX
    store.
 5. **Serve.** Port 9000 serves the signed checkpoints as an S3-compatible
@@ -147,7 +147,7 @@ Domain lifecycle:
 | Event | Behavior |
 |---|---|
 | `icaRouter()` is zero | The controller is not initialized. The daemon waits and polls again. It does not stop. |
-| New domain with an `[[origin]]` block | The domain starts: sync, signing, backfill, optional WebSocket waker, announce. |
+| New domain with an `[[origin]]` block | The domain starts: sync, signing, optional WebSocket waker, announce. |
 | Domain without an `[[origin]]` block | An error of that domain only. The other domains continue. |
 | `hookByDomain` changes | The daemon stops that domain and shows an error. The domain does not start again in this process. |
 | `ismByDomain` changes | The relayer takes the controller ISM of a domain as fixed. On a change it stops the deliveries of that domain and shows `relay.error`. The validator role of the domain continues. Restart the agent: it then reads the new ISM. To change an ISM, remove the domain and add it again. |
@@ -304,7 +304,7 @@ not start and `/status` shows an error. Stop the daemon and delete the
 `db_path` directory. Every domain then syncs and signs again. RFC 6979
 signatures are deterministic, so the same roots get the same signatures.
 
-Key rotation: after a change of `H`, the backfill starts at index 0 once. It
+Key rotation: after a change of `H`, the signing starts at index 0 once. It
 signs every stored checkpoint again with the new key. Only the signature
 changes. A different root is a conflict and halts the domain. A new `H` also
 gives a new bucket name, so the daemon announces again on every origin chain.
@@ -316,7 +316,7 @@ is jailed:
 
 | Part | Behavior |
 |---|---|
-| Sync, sign, backfill | Continue. |
+| Sync, sign | Continue. |
 | Port 9000, announce | Continue. |
 | `submitReport` | Skipped. The controller would reject it. |
 | Relayer | Sends no transaction. It deletes a message from its queue when another relayer delivers that message. |
