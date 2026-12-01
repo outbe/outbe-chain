@@ -281,10 +281,11 @@ fn loads_equal_to_the_limit_complete() {
     assert_eq!(pending_desis_limit(&mut provider), U256::ZERO);
 }
 
-/// Loads above the Metadosis limit fail the day: the Nods hold the whole limit, the Promis Limit
-/// gets nothing and Desis of the day is canceled.
+/// Loads above the Metadosis limit revert the step, and its fallback fails the day: the Nods
+/// hold the whole limit, the Promis Limit gets nothing and Desis of the day is canceled.
 #[test]
 fn loads_above_the_limit_fail_the_day() {
+    use alloy_sol_types::SolError;
     let day = outbe_system_common::time::EmissionDate::new(DAY);
     let limit = load_of(NOMINAL) - 1;
     let mut provider = fixture(limit, &[NOMINAL]);
@@ -293,7 +294,15 @@ fn loads_above_the_limit_fail_the_day() {
     });
     let before = promis_limit(&mut provider);
 
-    run(&mut provider).unwrap();
+    let reverted = StorageHandle::enter(&mut provider, |storage| {
+        storage
+            .with_checkpoint(|| crate::commands::start_metadosis(&block_at(storage.clone()), DAY))
+    });
+    let Err(outbe_primitives::error::PrecompileError::RevertBytes(revert)) = reverted else {
+        panic!("loads above the limit must revert the step");
+    };
+    crate::precompile::IMetadosis::InvalidMetadosisLimitSplit::abi_decode(&revert).unwrap();
+    fail(&mut provider);
 
     assert!(completed(&provider).is_empty());
     let events = failed(&provider);
@@ -301,7 +310,7 @@ fn loads_above_the_limit_fail_the_day() {
     assert_eq!(events[0].emissionDay, DAY);
     assert_eq!(
         events[0].reason,
-        crate::constants::METADOSIS_FAILED_LOADS_ABOVE_LIMIT
+        crate::constants::METADOSIS_FAILED_STEP_REVERTED
     );
     let record = record(&mut provider);
     assert_eq!(record.metadosis_state, metadosis_state::FAILED);
@@ -358,33 +367,31 @@ fn failed_metadosis_returns_the_limit_less_the_loads() {
 
 #[test]
 fn metadosis_writes_roll_back_and_retry_exactly() {
-    for limit in [LIMIT, load_of(NOMINAL) - 1] {
-        let mut control = fixture(limit, &[NOMINAL]);
-        control.fail_after_mutation_at(usize::MAX);
-        run(&mut control).unwrap();
-        let operations = control.clear_mutation_failure();
-        assert!(operations > 0);
-        for operation in 0..operations {
-            let mut provider = fixture(limit, &[NOMINAL]);
-            let before = provider.storage.clone();
-            let events = provider.get_ordered_events().to_vec();
-            provider.fail_after_mutation_at(operation);
-            assert!(run(&mut provider).is_err(), "operation {operation}");
-            provider.clear_mutation_failure();
-            assert_eq!(provider.storage, before, "operation {operation}");
-            assert_eq!(
-                provider.get_ordered_events(),
-                events,
-                "operation {operation}"
-            );
-            run(&mut provider).unwrap();
-            assert_eq!(provider.storage, control.storage, "retry {operation}");
-            assert_eq!(
-                provider.get_ordered_events(),
-                control.get_ordered_events(),
-                "retry {operation}"
-            );
-        }
+    let mut control = fixture(LIMIT, &[NOMINAL]);
+    control.fail_after_mutation_at(usize::MAX);
+    run(&mut control).unwrap();
+    let operations = control.clear_mutation_failure();
+    assert!(operations > 0);
+    for operation in 0..operations {
+        let mut provider = fixture(LIMIT, &[NOMINAL]);
+        let before = provider.storage.clone();
+        let events = provider.get_ordered_events().to_vec();
+        provider.fail_after_mutation_at(operation);
+        assert!(run(&mut provider).is_err(), "operation {operation}");
+        provider.clear_mutation_failure();
+        assert_eq!(provider.storage, before, "operation {operation}");
+        assert_eq!(
+            provider.get_ordered_events(),
+            events,
+            "operation {operation}"
+        );
+        run(&mut provider).unwrap();
+        assert_eq!(provider.storage, control.storage, "retry {operation}");
+        assert_eq!(
+            provider.get_ordered_events(),
+            control.get_ordered_events(),
+            "retry {operation}"
+        );
     }
 }
 

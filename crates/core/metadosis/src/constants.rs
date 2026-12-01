@@ -26,6 +26,3 @@ pub const SECONDS_PER_HOUR: u64 = 3600;
 
 /// `IMetadosis.MetadosisFailed.reason`: the Metadosis step reverted.
 pub const METADOSIS_FAILED_STEP_REVERTED: u8 = 1;
-
-/// `IMetadosis.MetadosisFailed.reason`: the Nod loads of the day are above its Metadosis limit.
-pub const METADOSIS_FAILED_LOADS_ABOVE_LIMIT: u8 = 2;

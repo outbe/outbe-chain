@@ -8,7 +8,6 @@ use outbe_system_common::metadosis_bindings::MetadosisStorageExt;
 use outbe_system_common::time::WorldwideDay;
 
 use crate::{
-    constants::METADOSIS_FAILED_LOADS_ABOVE_LIMIT,
     limits::{allocate_day_metadosis_limit, set_desis_limit_of_day},
     precompile::IMetadosis,
     schema::MetadosisContract,
@@ -98,17 +97,9 @@ pub(crate) fn execute(
 ) -> Result<()> {
     ctx.storage.require_metadosis_process_ready()?;
     let loads = day_loads(&ctx.storage, emission_day.wwd)?;
-    let limit = emission_day.metadosis_limit_minor();
-    if loads.loads_minor > limit {
-        return crate::lifecycle::fail_metadosis(
-            metadosis,
-            emission_day.day,
-            METADOSIS_FAILED_LOADS_ABOVE_LIMIT,
-        );
-    }
     let split = allocate_day_metadosis_limit(
         ctx.storage.clone(),
-        limit,
+        emission_day.metadosis_limit_minor(),
         loads.loads_minor,
         loads.nominal_minor,
     )?;
