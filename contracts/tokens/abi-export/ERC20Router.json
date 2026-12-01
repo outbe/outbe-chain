@@ -15,7 +15,7 @@
       {
         "name": "mode_",
         "type": "uint8",
-        "internalType": "enum ERC7786TokenBridge.TokenBridgeMode"
+        "internalType": "enum ERC20Router.TokenBridgeMode"
       }
     ],
     "stateMutability": "nonpayable"
@@ -32,24 +32,6 @@
       }
     ],
     "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "addPeer",
-    "inputs": [
-      {
-        "name": "domain",
-        "type": "uint32",
-        "internalType": "uint32"
-      },
-      {
-        "name": "peerBridge",
-        "type": "address",
-        "internalType": "address"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
   },
   {
     "type": "function",
@@ -74,19 +56,19 @@
         "internalType": "address"
       },
       {
-        "name": "peers_",
+        "name": "remoteRouters_",
         "type": "tuple[]",
-        "internalType": "struct ERC7786TokenBridge.Peer[]",
+        "internalType": "struct ERC20Router.RemoteRouter[]",
         "components": [
           {
-            "name": "domain",
+            "name": "chainId",
             "type": "uint32",
             "internalType": "uint32"
           },
           {
-            "name": "bridge",
-            "type": "address",
-            "internalType": "address"
+            "name": "interop",
+            "type": "bytes",
+            "internalType": "bytes"
           }
         ]
       }
@@ -102,7 +84,7 @@
       {
         "name": "",
         "type": "uint8",
-        "internalType": "enum ERC7786TokenBridge.TokenBridgeMode"
+        "internalType": "enum ERC20Router.TokenBridgeMode"
       }
     ],
     "stateMutability": "view"
@@ -138,7 +120,7 @@
     "name": "quoteSend",
     "inputs": [
       {
-        "name": "destinationDomain",
+        "name": "dstChainId",
         "type": "uint32",
         "internalType": "uint32"
       },
@@ -203,10 +185,10 @@
   },
   {
     "type": "function",
-    "name": "remoteBridges",
+    "name": "remoteRouter",
     "inputs": [
       {
-        "name": "domain",
+        "name": "chainId",
         "type": "uint32",
         "internalType": "uint32"
       }
@@ -214,8 +196,8 @@
     "outputs": [
       {
         "name": "",
-        "type": "address",
-        "internalType": "address"
+        "type": "bytes",
+        "internalType": "bytes"
       }
     ],
     "stateMutability": "view"
@@ -232,7 +214,7 @@
     "name": "send",
     "inputs": [
       {
-        "name": "destinationDomain",
+        "name": "dstChainId",
         "type": "uint32",
         "internalType": "uint32"
       },
@@ -261,7 +243,7 @@
     "name": "sendAndCall",
     "inputs": [
       {
-        "name": "destinationDomain",
+        "name": "dstChainId",
         "type": "uint32",
         "internalType": "uint32"
       },
@@ -300,7 +282,7 @@
     "name": "sendBurned",
     "inputs": [
       {
-        "name": "destinationDomain",
+        "name": "dstChainId",
         "type": "uint32",
         "internalType": "uint32"
       },
@@ -310,7 +292,7 @@
         "internalType": "uint256"
       },
       {
-        "name": "refundTo",
+        "name": "returnTo",
         "type": "address",
         "internalType": "address"
       }
@@ -323,6 +305,24 @@
       }
     ],
     "stateMutability": "payable"
+  },
+  {
+    "type": "function",
+    "name": "setRemoteRouter",
+    "inputs": [
+      {
+        "name": "chainId",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "interop",
+        "type": "bytes",
+        "internalType": "bytes"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
   },
   {
     "type": "function",
@@ -392,16 +392,10 @@
         "internalType": "bytes32"
       },
       {
-        "name": "sourceDomain",
+        "name": "srcChainId",
         "type": "uint32",
         "indexed": true,
         "internalType": "uint32"
-      },
-      {
-        "name": "from",
-        "type": "bytes",
-        "indexed": false,
-        "internalType": "bytes"
       },
       {
         "name": "to",
@@ -410,7 +404,7 @@
         "internalType": "address"
       },
       {
-        "name": "amount",
+        "name": "amountMinor",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -429,7 +423,7 @@
         "internalType": "bytes32"
       },
       {
-        "name": "destinationDomain",
+        "name": "dstChainId",
         "type": "uint32",
         "indexed": true,
         "internalType": "uint32"
@@ -447,7 +441,7 @@
         "internalType": "address"
       },
       {
-        "name": "amount",
+        "name": "amountMinor",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -489,19 +483,19 @@
   },
   {
     "type": "event",
-    "name": "PeerAdded",
+    "name": "RemoteRouterSet",
     "inputs": [
       {
-        "name": "domain",
+        "name": "chainId",
         "type": "uint32",
         "indexed": true,
         "internalType": "uint32"
       },
       {
-        "name": "bridge",
-        "type": "address",
+        "name": "interop",
+        "type": "bytes",
         "indexed": false,
-        "internalType": "address"
+        "internalType": "bytes"
       }
     ],
     "anonymous": false
@@ -532,6 +526,17 @@
   },
   {
     "type": "error",
+    "name": "ChainIdTooLarge",
+    "inputs": [
+      {
+        "name": "chainId",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "DecimalsMismatch",
     "inputs": [
       {
@@ -543,17 +548,6 @@
         "name": "localDecimals",
         "type": "uint8",
         "internalType": "uint8"
-      }
-    ]
-  },
-  {
-    "type": "error",
-    "name": "DomainTooLarge",
-    "inputs": [
-      {
-        "name": "chainId",
-        "type": "uint256",
-        "internalType": "uint256"
       }
     ]
   },
@@ -611,23 +605,23 @@
   },
   {
     "type": "error",
-    "name": "InvalidPeer",
-    "inputs": [
-      {
-        "name": "domain",
-        "type": "uint32",
-        "internalType": "uint32"
-      }
-    ]
-  },
-  {
-    "type": "error",
     "name": "InvalidRecipient",
     "inputs": [
       {
         "name": "to",
         "type": "address",
         "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "InvalidRemoteRouter",
+    "inputs": [
+      {
+        "name": "chainId",
+        "type": "uint32",
+        "internalType": "uint32"
       }
     ]
   },
@@ -681,10 +675,26 @@
   },
   {
     "type": "error",
-    "name": "RemoteBridgeNotSet",
+    "name": "RemoteRouterChainMismatch",
     "inputs": [
       {
-        "name": "domain",
+        "name": "chainId",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "embeddedChainId",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "RemoteRouterNotSet",
+    "inputs": [
+      {
+        "name": "chainId",
         "type": "uint32",
         "internalType": "uint32"
       }
@@ -730,7 +740,7 @@
   },
   {
     "type": "error",
-    "name": "UnauthorizedRemoteBridge",
+    "name": "UnauthorizedRemoteRouter",
     "inputs": [
       {
         "name": "sender",

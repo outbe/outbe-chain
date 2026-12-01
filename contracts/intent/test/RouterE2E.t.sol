@@ -241,7 +241,7 @@ contract RouterE2E is BaseTest {
         assertEq(destinationRouter.destinationOrderStatus(orderId), destinationRouter.CLAIMED(), "claimed by other");
     }
 
-    /// @dev The transport sends the extra fee to the refundAddress attribute, so it must be the caller.
+    /// @dev The transport sends the extra fee to the returnAddress attribute, so it must be the caller.
     function test_refund_namesTheCallerAsTheRefundAddress() public {
         (, OnchainCrossChainOrder memory order) = _openOrder();
         vm.warp(order.fillDeadline + 1);
@@ -253,7 +253,7 @@ contract RouterE2E is BaseTest {
 
         assertEq(
             destBridge.lastFirstAttribute(),
-            abi.encodeWithSelector(bytes4(keccak256("refundAddress(address)")), kakaroto)
+            abi.encodeWithSelector(bytes4(keccak256("returnAddress(address)")), kakaroto)
         );
     }
 

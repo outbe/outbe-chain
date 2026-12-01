@@ -60,8 +60,8 @@ contract HyperlaneGatewayAdapterTest is Test {
         // Hyperlane domain.
         adapterA.setRouterWithChain(domainB, _b32(address(adapterB)), block.chainid);
         adapterB.setRouterWithChain(domainA, _b32(address(adapterA)), block.chainid);
-        facadeA.registerRemoteBridge(_interop(address(facadeB)));
-        facadeB.registerRemoteBridge(_interop(address(facadeA)));
+        facadeA.setRemoteBridge(_interop(address(facadeB)));
+        facadeB.setRemoteBridge(_interop(address(facadeA)));
         vm.stopPrank();
     }
 
@@ -107,7 +107,7 @@ contract HyperlaneGatewayAdapterTest is Test {
     function test_ExtraFee_GoesToTheRefundAddress() public {
         address user = makeAddr("user");
         bytes[] memory attrs = new bytes[](1);
-        attrs[0] = GasLimitAttribute.encodeRefund(user);
+        attrs[0] = GasLimitAttribute.encodeReturn(user);
 
         vm.deal(app, 250);
         vm.prank(app);
@@ -133,7 +133,7 @@ contract HyperlaneGatewayAdapterTest is Test {
         bytes32 sendId = facadeA.sendMessage{value: 100}(_interop(address(recipient)), "x", _noAttrs());
         Vm.Log[] memory logs = vm.getRecordedLogs();
 
-        assertEq(MessageLogs.executed(logs, address(facadeB)), sendId, "destination receiveId equals sendId");
+        assertEq(MessageLogs.delivered(logs, address(facadeB)), sendId, "destination receiveId equals sendId");
 
         (bytes32 adapterId, bytes memory adapterSender, bytes memory adapterPayload) =
             MessageLogs.sent(logs, address(adapterA));

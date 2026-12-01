@@ -6,7 +6,7 @@ import {console2} from "forge-std/console2.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {RouteSpec} from "./routes/BaseRoute.sol";
-import {ERC7786TokenBridge} from "../src/ERC7786TokenBridge.sol";
+import {ERC20Router} from "../src/ERC20Router.sol";
 import {Routes} from "./routes/Routes.sol";
 import {SALT_VERSION} from "@shared/SaltVersion.sol";
 
@@ -30,8 +30,7 @@ contract Send is Routes {
         address recipient = vm.envAddress("RECIPIENT");
         uint256 amount = vm.envUint("SEND_AMOUNT_LD");
 
-        ERC7786TokenBridge bridge =
-            ERC7786TokenBridge(_bridgeAddress(factory, salt, routeByLabel(vm.envString("ROUTE")).spec));
+        ERC20Router bridge = ERC20Router(_bridgeAddress(factory, salt, routeByLabel(vm.envString("ROUTE")).spec));
         _requireCode(address(bridge));
         IERC20 token = bridge.token();
 
@@ -44,7 +43,7 @@ contract Send is Routes {
         vm.startBroadcast(_pk());
         // Lock/unlock pulls the token into bridge custody.
         // Burn/mint calls ERC-7802 and needs no allowance.
-        if (bridge.mode() == ERC7786TokenBridge.TokenBridgeMode.LockUnlock) token.approve(address(bridge), amount);
+        if (bridge.mode() == ERC20Router.TokenBridgeMode.LockUnlock) token.approve(address(bridge), amount);
         sendId = bridge.send{value: nativeFee}(destinationDomain, recipient, amount);
         vm.stopBroadcast();
 

@@ -6,17 +6,17 @@ import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.s
 import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
 
-import {ERC7786TokenBridge} from "../../src/ERC7786TokenBridge.sol";
+import {ERC20Router} from "../../src/ERC20Router.sol";
 import {USDT} from "../../src/canonical/USDT.sol";
 import {MockERC7786Bridge} from "../mocks/MockERC7786Bridge.sol";
 import {TokenBridgeProxy} from "../utils/TokenBridgeProxy.sol";
 
 /// @dev The bridge keeps its owner, peers and locked tokens across an upgrade, and only the owner
 ///      can upgrade.
-contract ERC7786TokenBridgeUpgradeTest is Test {
+contract ERC20RouterUpgradeTest is Test {
     uint32 internal constant PEER_DOMAIN = 97;
     uint32 internal constant NEW_DOMAIN = 11_155_111;
-    ERC7786TokenBridge.TokenBridgeMode internal constant LOCK = ERC7786TokenBridge.TokenBridgeMode.LockUnlock;
+    ERC20Router.TokenBridgeMode internal constant LOCK = ERC20Router.TokenBridgeMode.LockUnlock;
 
     address internal owner = makeAddr("owner");
     address internal stranger = makeAddr("stranger");
@@ -25,22 +25,22 @@ contract ERC7786TokenBridgeUpgradeTest is Test {
 
     USDT internal usdt;
     MockERC7786Bridge internal hub;
-    ERC7786TokenBridge internal tokenBridge;
+    ERC20Router internal tokenBridge;
 
     function setUp() public {
         usdt = new USDT();
         hub = new MockERC7786Bridge(block.chainid);
-        ERC7786TokenBridge.Peer[] memory peers = new ERC7786TokenBridge.Peer[](1);
-        peers[0] = ERC7786TokenBridge.Peer(PEER_DOMAIN, peer);
+        ERC20Router.RemoteRouter[] memory peers = new ERC20Router.RemoteRouter[](1);
+        peers[0] = TokenBridgeProxy.remote(PEER_DOMAIN, peer);
         tokenBridge = TokenBridgeProxy.deploy(address(usdt), address(hub), LOCK, owner, peers);
     }
 
     function test_KeepsStateAcrossUpgrade() public {
         vm.prank(owner);
-        tokenBridge.addPeer(NEW_DOMAIN, newPeer);
+        tokenBridge.setRemoteRouter(NEW_DOMAIN, TokenBridgeProxy.remote(NEW_DOMAIN, newPeer).interop);
         usdt.mint(address(tokenBridge), 100e6);
 
-        address implementation = address(new ERC7786TokenBridge(address(usdt), address(hub), LOCK));
+        address implementation = address(new ERC20Router(address(usdt), address(hub), LOCK));
         vm.prank(owner);
         tokenBridge.upgradeToAndCall(implementation, "");
 
@@ -50,8 +50,8 @@ contract ERC7786TokenBridgeUpgradeTest is Test {
             "impl"
         );
         assertEq(tokenBridge.owner(), owner, "owner");
-        assertEq(tokenBridge.remoteBridges(PEER_DOMAIN), peer, "peer");
-        assertEq(tokenBridge.remoteBridges(NEW_DOMAIN), newPeer, "new peer");
+        assertEq(tokenBridge.remoteRouter(PEER_DOMAIN), TokenBridgeProxy.remote(PEER_DOMAIN, peer).interop, "peer");
+        assertEq(tokenBridge.remoteRouter(NEW_DOMAIN), TokenBridgeProxy.remote(NEW_DOMAIN, newPeer).interop, "new peer");
         assertEq(address(tokenBridge.token()), address(usdt), "token");
         assertEq(address(tokenBridge.bridge()), address(hub), "hub");
         assertEq(uint8(tokenBridge.mode()), uint8(LOCK), "mode");
@@ -59,7 +59,7 @@ contract ERC7786TokenBridgeUpgradeTest is Test {
     }
 
     function test_RevertWhen_NotOwnerUpgrades() public {
-        address implementation = address(new ERC7786TokenBridge(address(usdt), address(hub), LOCK));
+        address implementation = address(new ERC20Router(address(usdt), address(hub), LOCK));
         vm.prank(stranger);
         vm.expectRevert(abi.encodeWithSelector(OwnableUpgradeable.OwnableUnauthorizedAccount.selector, stranger));
         tokenBridge.upgradeToAndCall(implementation, "");
@@ -67,12 +67,12 @@ contract ERC7786TokenBridgeUpgradeTest is Test {
 
     function test_RevertWhen_InitializedAgain() public {
         vm.expectRevert(Initializable.InvalidInitialization.selector);
-        tokenBridge.initialize(stranger, new ERC7786TokenBridge.Peer[](0));
+        tokenBridge.initialize(stranger, new ERC20Router.RemoteRouter[](0));
     }
 
     function test_RevertWhen_ImplementationInitialized() public {
-        ERC7786TokenBridge implementation = new ERC7786TokenBridge(address(usdt), address(hub), LOCK);
+        ERC20Router implementation = new ERC20Router(address(usdt), address(hub), LOCK);
         vm.expectRevert(Initializable.InvalidInitialization.selector);
-        implementation.initialize(stranger, new ERC7786TokenBridge.Peer[](0));
+        implementation.initialize(stranger, new ERC20Router.RemoteRouter[](0));
     }
 }

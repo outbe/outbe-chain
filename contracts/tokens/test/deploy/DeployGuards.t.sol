@@ -2,6 +2,7 @@
 pragma solidity ^0.8.30;
 
 import {Test} from "forge-std/Test.sol";
+import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 
 import {Create3Factory} from "@shared/Create3Factory.sol";
 import {CROSSCHAIN_BRIDGE} from "@precompiles/ICrosschainBridge.sol";
@@ -9,7 +10,7 @@ import {RouteSpec, BaseRoute} from "../../script/routes/BaseRoute.sol";
 import {Route} from "../../script/routes/Routes.sol";
 import {DeployAll} from "../../script/DeployAll.s.sol";
 import {BridgeableERC20} from "../../src/synthetic/BridgeableERC20.sol";
-import {ERC7786TokenBridge} from "../../src/ERC7786TokenBridge.sol";
+import {ERC20Router} from "../../src/ERC20Router.sol";
 import {USDT} from "../../src/canonical/USDT.sol";
 import {MockERC7786Bridge} from "../mocks/MockERC7786Bridge.sol";
 
@@ -148,7 +149,7 @@ contract DeployGuardsTest is Test {
             deploy.deployRoute(address(factory), SALT, deploy.routeByLabel("WCOEN"));
         bytes memory extUsdtCode = extUsdt.code;
         uint8 extWcoenDecimals = BridgeableERC20(extWcoen).decimals();
-        assertEq(uint8(ERC7786TokenBridge(extUsdtBridge).mode()), uint8(ERC7786TokenBridge.TokenBridgeMode.LockUnlock));
+        assertEq(uint8(ERC20Router(extUsdtBridge).mode()), uint8(ERC20Router.TokenBridgeMode.LockUnlock));
 
         vm.revertToState(snapshot);
 
@@ -157,7 +158,7 @@ contract DeployGuardsTest is Test {
             deploy.deployRoute(address(factory), SALT, deploy.routeByLabel("USDT"));
         (address outWcoen, address outWcoenBridge) =
             deploy.deployRoute(address(factory), SALT, deploy.routeByLabel("WCOEN"));
-        assertEq(uint8(ERC7786TokenBridge(outUsdtBridge).mode()), uint8(ERC7786TokenBridge.TokenBridgeMode.BurnMint));
+        assertEq(uint8(ERC20Router(outUsdtBridge).mode()), uint8(ERC20Router.TokenBridgeMode.BurnMint));
 
         assertEq(extUsdt, outUsdt, "USDT token address differs between chains");
         assertEq(extUsdtBridge, outUsdtBridge, "USDT bridge address differs between chains");
@@ -203,7 +204,7 @@ contract DeployGuardsTest is Test {
 
         assertEq(token, ADOPTED_USDT, "did not adopt the configured canonical token");
         assertEq(tokenBridge, predictedBridge, "bridge address moved because of the adopted token");
-        assertEq(address(ERC7786TokenBridge(tokenBridge).token()), ADOPTED_USDT, "bridge points at the wrong token");
+        assertEq(address(ERC20Router(tokenBridge).token()), ADOPTED_USDT, "bridge points at the wrong token");
     }
 
     function test_Synthetic_IsWiredToBridge() public {
@@ -218,13 +219,16 @@ contract DeployGuardsTest is Test {
     function test_Bridge_HasGovernanceOwnerAndPeers() public {
         vm.chainId(OUTBE_CHAIN);
         (, address outbeBridge) = deploy.deployRoute(address(factory), SALT, deploy.routeByLabel("USDT"));
-        assertEq(ERC7786TokenBridge(outbeBridge).owner(), CROSSCHAIN_BRIDGE);
-        assertEq(ERC7786TokenBridge(outbeBridge).remoteBridges(uint32(EXTERNAL_CHAIN)), outbeBridge);
-        assertEq(ERC7786TokenBridge(outbeBridge).remoteBridges(uint32(OUTBE_CHAIN)), address(0));
+        assertEq(ERC20Router(outbeBridge).owner(), CROSSCHAIN_BRIDGE);
+        assertEq(
+            ERC20Router(outbeBridge).remoteRouter(uint32(EXTERNAL_CHAIN)),
+            InteroperableAddress.formatEvmV1(EXTERNAL_CHAIN, outbeBridge)
+        );
+        assertEq(ERC20Router(outbeBridge).remoteRouter(uint32(OUTBE_CHAIN)).length, 0);
 
         vm.chainId(EXTERNAL_CHAIN);
         (, address extBridge) = deploy.deployRoute(address(factory), "TEST_V2", deploy.routeByLabel("USDT"));
-        assertEq(ERC7786TokenBridge(extBridge).owner(), GOVERNANCE_ICA);
+        assertEq(ERC20Router(extBridge).owner(), GOVERNANCE_ICA);
     }
 
     /// @dev Create3Factory reverts on a re-used salt, so a re-run is only safe because of the code-existence guards.
