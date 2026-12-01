@@ -8,7 +8,7 @@ import {Create3Factory} from "@shared/Create3Factory.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
 import {HandOver} from "../script/5_HandOver.s.sol";
 import {IntentCreate3} from "../script/IntentCreate3.sol";
-import {Auction} from "../src/Auction.sol";
+import {IntentAuction} from "../src/IntentAuction.sol";
 import {Proxies} from "./utils/Proxies.sol";
 
 /// @dev A test has no Outbe node, so the harness supplies the Interchain Account of CrosschainBridge.
@@ -31,14 +31,14 @@ contract HandOverTest is Test {
 
     function test_HandOver_GivesEveryContractToGovernance() public {
         // The script is the deployer: it owns every contract until the hand-over. Every intent
-        // contract is a plain Ownable, so five Auction proxies stand for the five contracts.
+        // contract is a plain Ownable, so five IntentAuction proxies stand for the five contracts.
         address owner = address(script);
         address[5] memory owned = [
-            address(Proxies.auction(owner)),
-            address(Proxies.auction(owner)),
-            address(Proxies.auction(owner)),
-            address(Proxies.auction(owner)),
-            address(Proxies.auction(owner))
+            address(Proxies.auction(owner, owner)),
+            address(Proxies.auction(owner, owner)),
+            address(Proxies.auction(owner, owner)),
+            address(Proxies.auction(owner, owner)),
+            address(Proxies.auction(owner, owner))
         ];
 
         script.handOver(GOVERNANCE, owned);
@@ -57,16 +57,16 @@ contract HandOverTest is Test {
         assertEq(script.governanceOwner(), address(uint160(0x1CA)), "other chain");
     }
 
-    /// @dev A re-run of a handed-over stack: a Router governance owns ends the run before any send.
+    /// @dev A re-run of a handed-over stack: a IntentRouter governance owns ends the run before any send.
     function test_Run_StopsWhenTheRouterIsHandedOver() public {
         Create3Factory factory = new Create3Factory();
-        address impl = address(new Auction());
+        address impl = address(new IntentAuction(address(1)));
         vm.prank(vm.addr(1));
         Create3Proxy.deploy(
             factory,
             IntentCreate3.salt(IntentCreate3.ROUTER, "v-test"),
             impl,
-            abi.encodeCall(Auction.initialize, (CROSSCHAIN_BRIDGE))
+            abi.encodeCall(IntentAuction.initialize, (CROSSCHAIN_BRIDGE))
         );
         vm.setEnv("OUTBE_CHAIN_ID", vm.toString(block.chainid));
         vm.setEnv("DEPLOYER_PK", "1");

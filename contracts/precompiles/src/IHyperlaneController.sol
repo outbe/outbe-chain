@@ -19,7 +19,7 @@ interface IHyperlaneController {
     error AlreadyInitialized();
     error NotInitialized();
     error LocalDomainMissing(uint32 domain);
-    error NotBootstrapAdmin(address caller, address admin);
+    error NotDeployer(address caller, address deployer);
     error NotIsmOwner(address caller, address owner);
     error IsmNotPendingToOwner(address pending);
     error NotOwnedByOwner(address target, address owner);
@@ -47,30 +47,47 @@ interface IHyperlaneController {
     error ApprovedPayloadMismatch(uint256 proposalId);
     error ApprovedActionLocked(uint256 proposalId, uint64 unlockHeight);
 
-    event Initialized(address indexed icaRouter);
-    event DomainAdded(uint32 indexed domain, address indexed ism);
-    event DomainRemoved(uint32 indexed domain);
-    event ValidatorsAndThresholdApplied(uint8 threshold, uint256 validatorCount);
+    /// `initialize` sets the InterchainAccountRouter of Outbe.
+    event IcaRouterSet(address indexed icaRouter);
+    /// `initialize` or the vote action AddHyperlaneChain writes the contracts of a chain.
+    /// `icaRouter` is the ICA router of that chain, zero for Outbe. A new event for the same
+    /// chain replaces the contracts.
+    event HyperlaneChainAdded(
+        uint32 indexed chainId, address indexed ism, address hook, address validatorAnnounce, address icaRouter
+    );
+    event HyperlaneChainRemoved(uint32 indexed chainId);
     event HyperlaneSignerSet(address indexed validator, address indexed signer);
-    event CheckpointSubmitted(address indexed validator, uint32 indexed domain, uint32 index);
-    event TargetCheckpointSubmitted(address indexed validator, uint32 indexed domain, uint32 index, bytes32 root);
-    event TargetIndexSet(uint32 indexed domain, uint32 index);
-    event DeliveryIndexSet(uint32 indexed domain, uint32 index);
+    event CheckpointSubmitted(address indexed validator, uint32 indexed chainId, uint32 index);
+    event TargetCheckpointSubmitted(address indexed validator, uint32 indexed chainId, uint32 index, bytes32 root);
+    event TargetIndexSet(uint32 indexed chainId, uint32 index);
+    event DeliveryIndexSet(uint32 indexed chainId, uint32 index);
+    /// Each change of the miss count of `validator`. A miss adds 1, a window without a miss sets
+    /// it to 0. At 3 misses the validator is jailed, and a second event sets the count to 0.
     /// `reasons` is the sum of: 1 = no vote at the target index or a root
     /// that is not the quorum root, 2 = a quorum named the validator in
     /// `notServing`, 4 = a quorum named it in `notDelivered`, 8 = its report
-    /// did not name a validator that a quorum named in `notServing`.
-    event LivenessMiss(address indexed validator, uint32 misses, uint8 reasons);
-    event LivenessJailed(address indexed validator);
-    event ApprovedActionApplied(uint256 indexed proposalId);
-    event ApprovedActionExpired(uint256 indexed proposalId);
+    /// did not name a validator that a quorum named in `notServing`. It is 0 when the count goes
+    /// to 0.
+    event LivenessMissCountSet(address indexed validator, uint32 misses, uint8 reasons);
+    /// The vote approved a Hyperlane action. `kind`: 0 AddHyperlaneChain, 1 RemoveHyperlaneChain,
+    /// 2 SetGasConfig, 3 SetOutbeGasData, 4 SetGasMarkup.
+    event HyperlaneActionCreated(uint256 indexed proposalId, uint8 indexed kind);
+    event HyperlaneActionApplied(uint256 indexed proposalId);
+    event HyperlaneActionExpired(uint256 indexed proposalId);
+    /// The markup on the gas price of the gas oracle view, in basis points.
+    event GasMarkupSet(uint32 markupBps);
+    /// The sync of the validator set in begin-block failed. `errorData` is the raw error.
+    event ValidatorsAndThresholdApplyFailed(bytes errorData);
+    /// The liveness check of a window failed. Its misses are not counted. `errorData` is the raw
+    /// error.
+    event LivenessCheckFailed(bytes errorData);
 
     /// One-shot bootstrap. `domains[i] -> (isms[i], hooks[i], validatorAnnounces[i])`
     /// must include the Outbe domain (= chain id). `hooks` are the MerkleTreeHook
     /// addresses whose checkpoints the validators sign. `validatorAnnounces` are
     /// the ValidatorAnnounce contracts where validators publish the location of
     /// their signed checkpoints for that domain.
-    /// Caller must be the bootstrap admin and the current owner of the Outbe
+    /// Caller must be the deployer (seeded in genesis) and the current owner of the Outbe
     /// ISM (the deployer that staged `transferOwnership` to `CROSSCHAIN_BRIDGE`).
     /// `CROSSCHAIN_BRIDGE` accepts that pending ownership, and must already own
     /// `icaRouter`.
@@ -91,7 +108,7 @@ interface IHyperlaneController {
     /// decided, and `payload` must be the approved JSON (its keccak256 is stored). Before the
     /// approval height plus the `executionDelayBlocks` of the payload, it reverts with
     /// `ApprovedActionLocked`. An action that waited longer than the governance voting window
-    /// after that delay is dropped with `ApprovedActionExpired`, so a stale approval cannot undo
+    /// after that delay is dropped with `HyperlaneActionExpired`, so a stale approval cannot undo
     /// a newer one. A remote action pays the Hyperlane fee from the
     /// `CROSSCHAIN_BRIDGE` balance.
     function applyApproved(uint256 proposalId, bytes calldata payload) external;

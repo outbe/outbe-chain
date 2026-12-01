@@ -16,22 +16,14 @@
         "name": "_wcoen",
         "type": "address",
         "internalType": "address"
-      }
-    ],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "AUTHORIZED_CALLER",
-    "inputs": [],
-    "outputs": [
+      },
       {
-        "name": "",
+        "name": "_intentRouter",
         "type": "address",
         "internalType": "address"
       }
     ],
-    "stateMutability": "view"
+    "stateMutability": "nonpayable"
   },
   {
     "type": "function",
@@ -74,7 +66,7 @@
   },
   {
     "type": "function",
-    "name": "REWARD_BPS",
+    "name": "SOLVER_REWARD_BPS",
     "inputs": [],
     "outputs": [
       {
@@ -113,90 +105,7 @@
   },
   {
     "type": "function",
-    "name": "collateralBps",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "deposit",
-    "inputs": [
-      {
-        "name": "token",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "amount",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "payable"
-  },
-  {
-    "type": "function",
-    "name": "depositFor",
-    "inputs": [
-      {
-        "name": "solver",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "token",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "amount",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "payable"
-  },
-  {
-    "type": "function",
-    "name": "distributeReward",
-    "inputs": [
-      {
-        "name": "token",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "orderAmountIn",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "receiver",
-        "type": "address",
-        "internalType": "address"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "reward",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "getBalance",
+    "name": "balance",
     "inputs": [
       {
         "name": "owner",
@@ -204,7 +113,7 @@
         "internalType": "address"
       },
       {
-        "name": "token",
+        "name": "asset",
         "type": "address",
         "internalType": "address"
       }
@@ -230,7 +139,7 @@
   },
   {
     "type": "function",
-    "name": "getBalances",
+    "name": "balances",
     "inputs": [
       {
         "name": "owner",
@@ -238,7 +147,7 @@
         "internalType": "address"
       },
       {
-        "name": "tokens",
+        "name": "assets",
         "type": "address[]",
         "internalType": "address[]"
       }
@@ -250,7 +159,7 @@
         "internalType": "struct ISolverEscrow.BalanceInfo[]",
         "components": [
           {
-            "name": "token",
+            "name": "asset",
             "type": "address",
             "internalType": "address"
           },
@@ -276,7 +185,7 @@
   },
   {
     "type": "function",
-    "name": "getCollateralAmount",
+    "name": "collateralAmount",
     "inputs": [
       {
         "name": "outputAmount",
@@ -295,6 +204,89 @@
   },
   {
     "type": "function",
+    "name": "collateralBps",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "depositCollateral",
+    "inputs": [
+      {
+        "name": "asset",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "amount",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "payable"
+  },
+  {
+    "type": "function",
+    "name": "depositCollateralFor",
+    "inputs": [
+      {
+        "name": "solver",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "asset",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "amount",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "payable"
+  },
+  {
+    "type": "function",
+    "name": "getCollateralLock",
+    "inputs": [
+      {
+        "name": "orderId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "solver",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "asset",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "amount",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "hasMinCollateral",
     "inputs": [
       {
@@ -303,7 +295,7 @@
         "internalType": "address"
       },
       {
-        "name": "token",
+        "name": "asset",
         "type": "address",
         "internalType": "address"
       },
@@ -342,6 +334,19 @@
   },
   {
     "type": "function",
+    "name": "intentRouter",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "lockCollateral",
     "inputs": [
       {
@@ -355,7 +360,7 @@
         "internalType": "address"
       },
       {
-        "name": "token",
+        "name": "asset",
         "type": "address",
         "internalType": "address"
       },
@@ -373,7 +378,7 @@
     "name": "lockId",
     "inputs": [
       {
-        "name": "token",
+        "name": "asset",
         "type": "address",
         "internalType": "address"
       }
@@ -381,35 +386,6 @@
     "outputs": [
       {
         "name": "",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "locks",
-    "inputs": [
-      {
-        "name": "orderId",
-        "type": "bytes32",
-        "internalType": "bytes32"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "solver",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "token",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "amount",
         "type": "uint256",
         "internalType": "uint256"
       }
@@ -446,19 +422,6 @@
     "type": "function",
     "name": "renounceOwnership",
     "inputs": [],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "setAuthorizedCaller",
-    "inputs": [
-      {
-        "name": "_caller",
-        "type": "address",
-        "internalType": "address"
-      }
-    ],
     "outputs": [],
     "stateMutability": "nonpayable"
   },
@@ -546,6 +509,40 @@
   },
   {
     "type": "function",
+    "name": "transferSolverReward",
+    "inputs": [
+      {
+        "name": "orderId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "asset",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "orderAmountIn",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "receiver",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "reward",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "unlockCollateral",
     "inputs": [
       {
@@ -577,10 +574,10 @@
   },
   {
     "type": "function",
-    "name": "withdraw",
+    "name": "withdrawCollateral",
     "inputs": [
       {
-        "name": "token",
+        "name": "asset",
         "type": "address",
         "internalType": "address"
       },
@@ -595,29 +592,35 @@
   },
   {
     "type": "event",
-    "name": "AuthorizedCallerSet",
+    "name": "CollateralBpsSet",
     "inputs": [
       {
-        "name": "caller",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
+        "name": "collateralBps",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
       }
     ],
     "anonymous": false
   },
   {
     "type": "event",
-    "name": "CollateralBpsUpdated",
+    "name": "CollateralDeposited",
     "inputs": [
       {
-        "name": "oldBps",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
+        "name": "solver",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
       },
       {
-        "name": "newBps",
+        "name": "asset",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "amountMinor",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -642,13 +645,13 @@
         "internalType": "address"
       },
       {
-        "name": "token",
+        "name": "asset",
         "type": "address",
         "indexed": false,
         "internalType": "address"
       },
       {
-        "name": "amount",
+        "name": "amountMinor",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -665,24 +668,6 @@
         "type": "bytes32",
         "indexed": true,
         "internalType": "bytes32"
-      },
-      {
-        "name": "solver",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "token",
-        "type": "address",
-        "indexed": false,
-        "internalType": "address"
-      },
-      {
-        "name": "amount",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
       }
     ],
     "anonymous": false
@@ -702,7 +687,7 @@
   },
   {
     "type": "event",
-    "name": "Deposited",
+    "name": "CollateralWithdrawn",
     "inputs": [
       {
         "name": "solver",
@@ -711,13 +696,13 @@
         "internalType": "address"
       },
       {
-        "name": "token",
+        "name": "asset",
         "type": "address",
         "indexed": true,
         "internalType": "address"
       },
       {
-        "name": "amount",
+        "name": "amountMinor",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -759,22 +744,16 @@
   },
   {
     "type": "event",
-    "name": "RewardDistributed",
+    "name": "SolverRewardFailed",
     "inputs": [
       {
-        "name": "receiver",
-        "type": "address",
+        "name": "orderId",
+        "type": "bytes32",
         "indexed": true,
-        "internalType": "address"
+        "internalType": "bytes32"
       },
       {
-        "name": "token",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "amount",
+        "name": "amountMinor",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -784,22 +763,16 @@
   },
   {
     "type": "event",
-    "name": "RewardSkipped",
+    "name": "SolverRewardTransferred",
     "inputs": [
       {
-        "name": "token",
-        "type": "address",
+        "name": "orderId",
+        "type": "bytes32",
         "indexed": true,
-        "internalType": "address"
+        "internalType": "bytes32"
       },
       {
-        "name": "reward",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      },
-      {
-        "name": "available",
+        "name": "amountMinor",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -821,31 +794,6 @@
     "anonymous": false
   },
   {
-    "type": "event",
-    "name": "Withdrawn",
-    "inputs": [
-      {
-        "name": "solver",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "token",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "amount",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
-  },
-  {
     "type": "error",
     "name": "AddressEmptyCode",
     "inputs": [
@@ -855,11 +803,6 @@
         "internalType": "address"
       }
     ]
-  },
-  {
-    "type": "error",
-    "name": "AuthorizedCallerAlreadySet",
-    "inputs": []
   },
   {
     "type": "error",
@@ -978,7 +921,7 @@
   },
   {
     "type": "error",
-    "name": "UnauthorizedCaller",
+    "name": "UnauthorizedIntentRouter",
     "inputs": []
   },
   {

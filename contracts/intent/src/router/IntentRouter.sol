@@ -12,7 +12,7 @@ import {IGatewayQuote} from "@crosschain/interfaces/IGatewayQuote.sol";
 import {RETURN_ADDRESS_ATTR} from "@shared/GatewayAttributes.sol";
 
 /**
- * @title Router
+ * @title IntentRouter
  * @notice Auction-based ERC-7683 router that speaks to a protocol-agnostic ERC-7786 bridge (the
  *         `crosschain` hub's `ERC7786Bridge`) instead of embedding a specific transport.
  * @dev Composition over inheritance. The bridge selects the messaging protocol (LayerZero,
@@ -23,14 +23,14 @@ import {RETURN_ADDRESS_ATTR} from "@shared/GatewayAttributes.sol";
  *        - `domain == chainId`, so no protocol id translation lives here. The hub's adapters map
  *          chainId<->eid/domain.
  *
- *      A {setRemoteRouter} call must register the matching Router on each destination. This is
- *      explicit per-chain wiring, like LayerZero peers / Hyperlane enrolled routers. A send to an
- *      unregistered domain reverts.
+ *      A {setRemoteRouter} call must set the matching IntentRouter on each destination. This is
+ *      explicit per-chain wiring, like LayerZero peers / Hyperlane enrolled routers. A send to a
+ *      chain with no remote router reverts.
  *
  *      UUPS upgradeable behind an ERC1967 proxy. The bridge, The Compact, the lock tag, the escrow and
  *      the auction are implementation immutables, so every upgrade must pass the same values.
  */
-contract Router is BaseRouter, UUPSUpgradeable, IERC7786Recipient {
+contract IntentRouter is BaseRouter, UUPSUpgradeable, IERC7786Recipient {
     using InteroperableAddress for bytes;
 
     /// @notice The ERC-7786 bridge this router sends through and accepts deliveries from. It is fixed
@@ -40,9 +40,9 @@ contract Router is BaseRouter, UUPSUpgradeable, IERC7786Recipient {
     IERC7786GatewaySource public immutable bridge;
 
     /// @custom:storage-location erc7201:outbe.intent.Router
-    struct RouterStorage {
-        /// @notice ERC-7930 interoperable address of the matching Router on a given domain (domain == chainId).
-        mapping(uint32 domain => bytes recipient) remoteRouters;
+    struct IntentRouterStorage {
+        /// @notice ERC-7930 interoperable address of the matching IntentRouter on a given chain.
+        mapping(uint32 chainId => bytes interop) remoteRouter;
     }
 
     // keccak256(abi.encode(uint256(keccak256("outbe.intent.Router")) - 1)) & ~bytes32(uint256(0xff))
@@ -52,11 +52,12 @@ contract Router is BaseRouter, UUPSUpgradeable, IERC7786Recipient {
     ///         batch cannot make delivery un-executable.
     uint256 public constant MAX_BATCH = 100;
 
-    event RemoteRouterRegistered(uint32 indexed domain, bytes recipient);
+    event RemoteRouterSet(uint32 indexed chainId, bytes interop);
 
     error InvalidBridge();
     error UnauthorizedBridge(address caller);
-    error RemoteRouterNotSet(uint32 domain);
+    error RemoteRouterNotSet(uint32 chainId);
+    error RemoteRouterChainMismatch(uint32 chainId, uint256 embeddedChainId);
     error BatchTooLarge(uint256 length);
     error DomainTooLarge(uint256 chainId);
 
@@ -75,24 +76,31 @@ contract Router is BaseRouter, UUPSUpgradeable, IERC7786Recipient {
 
     function _authorizeUpgrade(address) internal override onlyOwner {}
 
-    function _router() private pure returns (RouterStorage storage $) {
+    function _router() private pure returns (IntentRouterStorage storage $) {
         assembly ("memory-safe") {
             $.slot := _ROUTER_SLOT
         }
     }
 
-    /// @notice ERC-7930 interoperable address of the matching Router on `domain`.
-    function remoteRouters(uint32 domain) public view returns (bytes memory) {
-        return _router().remoteRouters[domain];
+    /// @notice ERC-7930 interoperable address of the matching IntentRouter on `chainId`.
+    function remoteRouter(uint32 chainId) public view returns (bytes memory) {
+        return _router().remoteRouter[chainId];
     }
 
     // ============ Configuration ============
 
-    /// @notice Registers the matching Router on `domain`. Pass empty bytes to remove it.
-    /// @param interop ERC-7930 interoperable address of the remote Router (encodes chainId + address).
-    function setRemoteRouter(uint32 domain, bytes calldata interop) external onlyOwner {
-        _router().remoteRouters[domain] = interop;
-        emit RemoteRouterRegistered(domain, interop);
+    /// @notice Sets the matching IntentRouter on `chainId`. A new call replaces it. Pass empty bytes
+    ///         to remove it.
+    /// @param interop ERC-7930 interoperable address of the remote IntentRouter (encodes chainId + address).
+    function setRemoteRouter(uint32 chainId, bytes calldata interop) external onlyOwner {
+        // Inbound auth compares the sender with the order's destination settler, and the outbound
+        // send uses this address. Its chain id must be the key.
+        if (interop.length != 0) {
+            (uint256 embedded,) = interop.parseEvmV1Calldata();
+            require(embedded == chainId, RemoteRouterChainMismatch(chainId, embedded));
+        }
+        _router().remoteRouter[chainId] = interop;
+        emit RemoteRouterSet(chainId, interop);
     }
 
     // ============ Messaging - outbound ============
@@ -109,9 +117,9 @@ contract Router is BaseRouter, UUPSUpgradeable, IERC7786Recipient {
         _send(_originDomain, RouterMessage.encodeRefund(_orderIds));
     }
 
-    /// @dev Quotes the native fee the bridge needs to deliver `payload` to `_destinationDomain`.
-    function quote(uint32 _destinationDomain, bytes calldata payload) external view returns (uint256) {
-        return IGatewayQuote(address(bridge)).quote(_remoteRouter(_destinationDomain), payload);
+    /// @dev Quotes the native fee the bridge needs to deliver `payload` to `_chainId`.
+    function quote(uint32 _chainId, bytes calldata payload) external view returns (uint256) {
+        return IGatewayQuote(address(bridge)).quote(_remoteRouter(_chainId), payload);
     }
 
     // ============ Messaging - inbound ============
@@ -120,12 +128,7 @@ contract Router is BaseRouter, UUPSUpgradeable, IERC7786Recipient {
     /// @dev {bridge} calls this with a message from the matching Router on the source chain. `sender`
     /// is the ERC-7930 interoperable address of that Router. The function uses the source chainId
     /// directly as the origin domain.
-    function receiveMessage(
-        bytes32,
-        /*receiveId*/
-        bytes calldata sender,
-        bytes calldata payload
-    )
+    function receiveMessage(bytes32 receiveId, bytes calldata sender, bytes calldata payload)
         external
         payable
         returns (bytes4)
@@ -141,9 +144,11 @@ contract Router is BaseRouter, UUPSUpgradeable, IERC7786Recipient {
         if (orderIds.length > MAX_BATCH) revert BatchTooLarge(orderIds.length);
         for (uint256 i = 0; i < orderIds.length; i++) {
             if (isSettle) {
-                _handleSettleOrder(originDomain, messageSender, orderIds[i], abi.decode(ordersFillerData[i], (bytes32)));
+                _handleSettleOrder(
+                    originDomain, messageSender, receiveId, orderIds[i], abi.decode(ordersFillerData[i], (bytes32))
+                );
             } else {
-                _handleRefundOrder(originDomain, messageSender, orderIds[i]);
+                _handleRefundOrder(originDomain, messageSender, receiveId, orderIds[i]);
             }
         }
         return IERC7786Recipient.receiveMessage.selector;
@@ -157,16 +162,16 @@ contract Router is BaseRouter, UUPSUpgradeable, IERC7786Recipient {
 
     // ============ Internal ============
 
-    function _send(uint32 _domain, bytes memory _payload) internal {
+    function _send(uint32 _chainId, bytes memory _payload) internal {
         // The returnAddress attribute of the hub: the transport sends the extra fee back to the caller.
         bytes[] memory attributes = new bytes[](1);
         attributes[0] = abi.encodeWithSelector(RETURN_ADDRESS_ATTR, msg.sender);
-        bridge.sendMessage{value: msg.value}(_remoteRouter(_domain), _payload, attributes);
+        bridge.sendMessage{value: msg.value}(_remoteRouter(_chainId), _payload, attributes);
     }
 
-    /// @dev ERC-7930 address of the matching Router on `_domain`. Reverts if it was never registered.
-    function _remoteRouter(uint32 _domain) internal view returns (bytes memory recipient) {
-        recipient = _router().remoteRouters[_domain];
-        require(recipient.length != 0, RemoteRouterNotSet(_domain));
+    /// @dev ERC-7930 address of the matching IntentRouter on `_chainId`. Reverts if it is not set.
+    function _remoteRouter(uint32 _chainId) internal view returns (bytes memory interop) {
+        interop = _router().remoteRouter[_chainId];
+        require(interop.length != 0, RemoteRouterNotSet(_chainId));
     }
 }

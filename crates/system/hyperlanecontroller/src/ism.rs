@@ -7,7 +7,7 @@
 //! vote actions in `crosschainbridge` call `enroll_ica_router`, `add_domain` and
 //! `remove_domain`.
 
-use alloy_primitives::{Address, Bytes, B256, U256};
+use alloy_primitives::{Address, Bytes, B256};
 use alloy_sol_types::SolCall;
 use outbe_primitives::error::Result;
 use outbe_primitives::storage::StorageHandle;
@@ -25,15 +25,7 @@ impl HyperlaneControllerContract<'_> {
     /// reverts.
     pub fn enroll_ica_router(&self, domain: u32, router: Address) -> Result<()> {
         let ica_router = self.ica_router.read()?;
-        let ret = self.storage.staticcall(
-            ica_router,
-            IHyperlaneRouter::routersCall { _domain: domain }
-                .abi_encode()
-                .into(),
-        )?;
-        let enrolled = IHyperlaneRouter::routersCall::abi_decode_returns(&ret).map_err(|_| {
-            HyperlaneControllerError::UndecodableReturn("InterchainAccountRouter routers")
-        })?;
+        let enrolled = self.enrolled_ica_router(domain)?;
         if enrolled == router.into_word() {
             return Ok(());
         }
@@ -46,6 +38,20 @@ impl HyperlaneControllerContract<'_> {
         }
         .abi_encode();
         call_local(&self.storage, call(ica_router, data))
+    }
+
+    /// The ICA router of `domain` that the Outbe ICA router enrolled. Zero
+    /// means none.
+    pub(crate) fn enrolled_ica_router(&self, domain: u32) -> Result<B256> {
+        let ret = self.storage.staticcall(
+            self.ica_router.read()?,
+            IHyperlaneRouter::routersCall { _domain: domain }
+                .abi_encode()
+                .into(),
+        )?;
+        IHyperlaneRouter::routersCall::abi_decode_returns(&ret).map_err(|_| {
+            HyperlaneControllerError::UndecodableReturn("InterchainAccountRouter routers").into()
+        })
     }
 
     /// Current set as stored by the local ISM (the source of truth).
@@ -100,11 +106,7 @@ impl HyperlaneControllerContract<'_> {
                     call_remote(&self.storage, domain, vec![call(ism, data.clone())])?;
                 }
             }
-            call_local(&self.storage, call(local_ism, data))?;
-            self.emit(IHyperlaneController::ValidatorsAndThresholdApplied {
-                threshold,
-                validatorCount: U256::from(validators.len()),
-            })
+            call_local(&self.storage, call(local_ism, data))
         })
     }
 
@@ -118,6 +120,7 @@ impl HyperlaneControllerContract<'_> {
         ism: Address,
         hook: Address,
         validator_announce: Address,
+        ica_router: Address,
     ) -> Result<()> {
         self.require_initialized()?;
         self.require_remote_domain(domain)?;
@@ -130,7 +133,7 @@ impl HyperlaneControllerContract<'_> {
         .abi_encode();
         let storage = self.storage.clone();
         storage.with_checkpoint(|| {
-            self.write_domain(domain, ism, hook, validator_announce)?;
+            self.write_domain(domain, ism, hook, validator_announce, ica_router)?;
             call_remote(
                 &self.storage,
                 domain,
@@ -155,6 +158,7 @@ impl HyperlaneControllerContract<'_> {
         let storage = self.storage.clone();
         storage.with_checkpoint(|| {
             self.ism_by_domain.clear(&domain)?;
+            self.hook_by_domain.clear(&domain)?;
             self.validator_announce_by_domain.clear(&domain)?;
             self.clear_liveness(domain)?;
             let remaining: Vec<u32> = self
@@ -167,7 +171,7 @@ impl HyperlaneControllerContract<'_> {
             for entry in remaining {
                 self.domains.push(entry)?;
             }
-            self.emit(IHyperlaneController::DomainRemoved { domain })
+            self.emit(IHyperlaneController::HyperlaneChainRemoved { chainId: domain })
         })
     }
 
@@ -181,12 +185,16 @@ impl HyperlaneControllerContract<'_> {
         Ok(())
     }
 
+    /// Writes the contracts of `domain`. `ica_router` is the ICA router of
+    /// that chain for the event, zero for Outbe. The controller does not
+    /// store it: the Outbe ICA router holds the enrollment.
     pub(crate) fn write_domain(
         &mut self,
         domain: u32,
         ism: Address,
         hook: Address,
         validator_announce: Address,
+        ica_router: Address,
     ) -> Result<()> {
         if domain == 0 {
             return Err(HyperlaneControllerError::InvalidDomain.into());
@@ -201,7 +209,13 @@ impl HyperlaneControllerContract<'_> {
         self.hook_by_domain.write(&domain, hook)?;
         self.validator_announce_by_domain
             .write(&domain, validator_announce)?;
-        self.emit(IHyperlaneController::DomainAdded { domain, ism })
+        self.emit(IHyperlaneController::HyperlaneChainAdded {
+            chainId: domain,
+            ism,
+            hook,
+            validatorAnnounce: validator_announce,
+            icaRouter: ica_router,
+        })
     }
 }
 

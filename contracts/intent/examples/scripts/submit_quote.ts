@@ -1,6 +1,6 @@
 import { ethers, JsonRpcProvider, Wallet, parseUnits, formatUnits } from 'ethers';
 import { chains, privateKey, ROUTER } from '../config';
-import { Router__factory, Auction__factory } from '../typechain';
+import { IntentRouter__factory, IntentAuction__factory } from '../typechain';
 import { getTokenDecimals, getProviderByDomain, getOrderData, sleep } from '../lib/common';
 
 /**
@@ -27,7 +27,7 @@ async function main() {
   const provider = new JsonRpcProvider(chain.rpc);
   const wallet = new Wallet(privateKey!, provider);
   const solverAddress = await wallet.getAddress();
-  const router = Router__factory.connect(ROUTER, wallet);
+  const router = IntentRouter__factory.connect(ROUTER, wallet);
 
   // Check order is OPENED
   const OPENED = await router.OPENED();
@@ -56,9 +56,9 @@ async function main() {
   console.log(`  Deadline:     ${new Date(Number(orderData.fillDeadline) * 1000).toISOString()}`);
 
   const destWallet = new ethers.Wallet(privateKey!, destProvider);
-  const destRouter = Router__factory.connect(ROUTER, destWallet);
+  const destRouter = IntentRouter__factory.connect(ROUTER, destWallet);
 
-  const auction = Auction__factory.connect(await destRouter.AUCTION(), destWallet);
+  const auction = IntentAuction__factory.connect(await destRouter.intentAuction(), destWallet);
 
   // Check if auction already ended
   const isEnded = await auction.isAuctionEnded(orderIdHex);
@@ -88,14 +88,14 @@ async function main() {
 
   // === PHASE 1: COMMIT ===
   console.log('\n[1/2] Committing...');
-  const commitTx = await auction.commit(orderIdHex, commitHash);
+  const commitTx = await auction.commitQuote(orderIdHex, commitHash);
   const commitReceipt = await commitTx.wait();
   console.log(`  Committed! tx: ${commitReceipt?.hash}`);
 
   // === WAIT FOR REVEAL PHASE ===
   // The deadline is a block number: reveal opens at that block, so the reveal tx must land in
   // it or later. Wait until the chain head is one block before it.
-  const commitDeadline = Number(await auction.getCommitDeadline(orderIdHex));
+  const commitDeadline = Number(await auction.commitDeadline(orderIdHex));
   console.log(`\n  Waiting for reveal phase (block ${commitDeadline})...`);
   while ((await destProvider.getBlockNumber()) < commitDeadline - 1) {
     await sleep(1000);
@@ -103,10 +103,10 @@ async function main() {
 
   // === PHASE 2: REVEAL ===
   console.log('\n[2/2] Revealing...');
-  const revealTx = await auction.reveal(orderIdHex, outputAmountWei, salt, originData);
+  const revealTx = await auction.revealQuote(orderIdHex, outputAmountWei, salt, originData);
   const revealReceipt = await revealTx.wait();
 
-  const quoteCount = await auction.getQuoteCount(orderIdHex);
+  const quoteCount = await auction.quoteCount(orderIdHex);
 
   console.log(`  Revealed! tx: ${revealReceipt?.hash}`);
   console.log(`\nQuote submitted!`);

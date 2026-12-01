@@ -7,7 +7,7 @@ import {DeployAll} from "../script/DeployAll.s.sol";
 import {IntentCreate3} from "../script/IntentCreate3.sol";
 import {SolverEscrow} from "../src/SolverEscrow.sol";
 import {SolverAllocator} from "../src/allocators/SolverAllocator.sol";
-import {Router} from "../src/router/Router.sol";
+import {IntentRouter} from "../src/router/IntentRouter.sol";
 import {MockERC7786Bridge} from "./mocks/MockERC7786Bridge.sol";
 import {MockTheCompact} from "./mocks/MockTheCompact.sol";
 
@@ -37,8 +37,8 @@ contract DeployAllTest is Test {
         assertEq(allocator, _predict(IntentCreate3.ROUTER_ALLOCATOR), "router allocator");
         assertEq(SolverAllocator(_predict(IntentCreate3.SOLVER_ALLOCATOR)).arbiter(), escrow, "arbiter");
         assertEq(address(SolverEscrow(escrow).COMPACT()), compact, "escrow compact");
-        assertEq(address(Router(router).AUCTION()), auction, "router auction");
-        assertEq(address(Router(router).SOLVER_ESCROW()), escrow, "router escrow");
+        assertEq(address(IntentRouter(router).intentAuction()), auction, "router auction");
+        assertEq(address(IntentRouter(router).SOLVER_ESCROW()), escrow, "router escrow");
     }
 
     function test_Deploy_SecondRunKeepsTheStack() public {

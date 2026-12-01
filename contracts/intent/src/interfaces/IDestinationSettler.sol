@@ -19,9 +19,9 @@ interface IDestinationSettler {
 
     /// @notice Emitted when the winning solver claims an order
     /// @param orderId The ID of the claimed order
-    /// @param winner The address of the winning solver
-    /// @param outputAmount The winning output amount
-    event OrderClaimed(bytes32 indexed orderId, address indexed winner, uint256 outputAmount);
+    /// @param solver The address of the winning solver
+    /// @param outputAmountMinor The winning output amount
+    event OrderClaimed(bytes32 indexed orderId, address indexed solver, uint256 outputAmountMinor);
 
     /// @notice Emitted when a batch of orders is refunded
     /// @param orderIds The IDs of the refunded orders

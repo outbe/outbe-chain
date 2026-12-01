@@ -14,6 +14,7 @@ import {AllocatedTransfer} from "the-compact/src/types/Claims.sol";
 import {Component} from "the-compact/src/types/Components.sol";
 import {ISolverEscrow} from "../../interfaces/ISolverEscrow.sol";
 import {IDestinationSettler} from "../../interfaces/IDestinationSettler.sol";
+import {IGNORED_NOT_OPEN, IGNORED_WRONG_SENDER} from "../../interfaces/IOriginSettler.sol";
 
 /// @title OriginSettler
 /// @notice Origin chain settlement contract for cross-chain swaps
@@ -26,17 +27,21 @@ abstract contract OriginSettler is OriginSettlerBase {
      * setting instruction from a remote chain.
      * @param _messageOrigin The domain from which the message originates.
      * @param _messageSender The address of the sender on the origin domain.
+     * @param _receiveId The id of the hub message, zero for a same-chain settlement.
      * @param _orderId The ID of the order to settle.
      * @param _receiver The receiver address (encoded as bytes32).
      */
-    function _handleSettleOrder(uint32 _messageOrigin, bytes32 _messageSender, bytes32 _orderId, bytes32 _receiver)
-        internal
-        virtual
-    {
-        (bool isEligible, OrderData memory orderData) = _checkOrderEligibility(_messageOrigin, _messageSender, _orderId);
+    function _handleSettleOrder(
+        uint32 _messageOrigin,
+        bytes32 _messageSender,
+        bytes32 _receiveId,
+        bytes32 _orderId,
+        bytes32 _receiver
+    ) internal virtual {
+        (uint8 reason, OrderData memory orderData) = _checkOrderEligibility(_messageOrigin, _messageSender, _orderId);
 
-        if (!isEligible) {
-            emit SettleSkipped(_orderId);
+        if (reason != 0) {
+            emit OrderSettlementIgnored(_orderId, _receiveId, reason);
             return;
         }
 
@@ -47,10 +52,10 @@ abstract contract OriginSettler is OriginSettlerBase {
 
         _allocatedTransfer(inputToken, receiver, orderData.amountIn, _orderId, "settle");
 
-        // Distribute reward from slashed pool if available
+        // Transfer the solver reward from the slashed pool if available
         ISolverEscrow escrow = _solverEscrow();
         if (address(escrow) != address(0)) {
-            escrow.distributeReward(inputToken, orderData.amountIn, receiver);
+            escrow.transferSolverReward(_orderId, inputToken, orderData.amountIn, receiver);
         }
 
         // Terminal status reached: the stored order bytes are dead weight. Reclaim the slot.
@@ -64,13 +69,17 @@ abstract contract OriginSettler is OriginSettlerBase {
      * refunding instruction from a remote chain.
      * @param _messageOrigin The domain from which the message originates.
      * @param _messageSender The address of the sender on the origin domain.
+     * @param _receiveId The id of the hub message, zero for a same-chain refund.
      * @param _orderId The ID of the order to refund.
      */
-    function _handleRefundOrder(uint32 _messageOrigin, bytes32 _messageSender, bytes32 _orderId) internal virtual {
-        (bool isEligible, OrderData memory orderData) = _checkOrderEligibility(_messageOrigin, _messageSender, _orderId);
+    function _handleRefundOrder(uint32 _messageOrigin, bytes32 _messageSender, bytes32 _receiveId, bytes32 _orderId)
+        internal
+        virtual
+    {
+        (uint8 reason, OrderData memory orderData) = _checkOrderEligibility(_messageOrigin, _messageSender, _orderId);
 
-        if (!isEligible) {
-            emit RefundSkipped(_orderId);
+        if (reason != 0) {
+            emit OrderRefundIgnored(_orderId, _receiveId, reason);
             return;
         }
 
@@ -131,25 +140,26 @@ abstract contract OriginSettler is OriginSettlerBase {
      * @param _messageOrigin The origin domain of the message.
      * @param _messageSender The sender identifier of the message.
      * @param _orderId The unique identifier of the order.
-     * @return A boolean indicating if the order is valid, and the decoded OrderData structure.
+     * @return 0 when the order is valid, else IGNORED_NOT_OPEN or IGNORED_WRONG_SENDER, and the decoded
+     *         OrderData structure.
      */
     function _checkOrderEligibility(uint32 _messageOrigin, bytes32 _messageSender, bytes32 _orderId)
         internal
         virtual
-        returns (bool, OrderData memory)
+        returns (uint8, OrderData memory)
     {
         OrderData memory orderData;
 
-        if (_statuses().orderStatus[_orderId] != OPENED) return (false, orderData);
+        if (_statuses().orderStatus[_orderId] != OPENED) return (IGNORED_NOT_OPEN, orderData);
 
         (, bytes memory _orderData) = abi.decode(_origin().openOrders[_orderId], (bytes32, bytes));
         orderData = OrderEncoder.decode(_orderData);
 
         if (orderData.destinationDomain != _messageOrigin || orderData.destinationSettler != _messageSender) {
-            return (false, orderData);
+            return (IGNORED_WRONG_SENDER, orderData);
         }
 
-        return (true, orderData);
+        return (0, orderData);
     }
 
     // ========== BASE OVERRIDES ==========

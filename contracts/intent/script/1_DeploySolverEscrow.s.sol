@@ -36,7 +36,6 @@ contract DeploySolverEscrow is Script {
         vm.stopBroadcast();
 
         console2.log("SolverEscrow deployed at:", escrow);
-        console2.log("NOTE: Call escrow.setAuthorizedCaller(router) after deploying the router.");
     }
 
     /// @dev `deployer` sends the factory calls and owns both proxies.
@@ -60,7 +59,15 @@ contract DeploySolverEscrow is Script {
             Create3Proxy.deploy(
                 Create3Factory(factory),
                 IntentCreate3.salt(IntentCreate3.SOLVER_ESCROW, salt),
-                address(new SolverEscrow(compact, lockTag, vm.envOr("WCOEN_ADDRESS", address(0)))),
+                // The IntentRouter comes later at its CREATE3 address. The escrow takes it now.
+                address(
+                    new SolverEscrow(
+                        compact,
+                        lockTag,
+                        vm.envOr("WCOEN_ADDRESS", address(0)),
+                        IntentCreate3.predict(factory, deployer, IntentCreate3.ROUTER, salt)
+                    )
+                ),
                 abi.encodeCall(SolverEscrow.initialize, (deployer, collateralBps))
             );
         }

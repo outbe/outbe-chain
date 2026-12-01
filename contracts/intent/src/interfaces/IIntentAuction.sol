@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-/// @title IAuction
+/// @dev `reason` of AuctionRestarted: the winner has too little free collateral
+uint8 constant RESTART_LOW_COLLATERAL = 1;
+/// @dev `reason` of AuctionRestarted: the lock of the collateral of the winner failed
+uint8 constant RESTART_LOCK_FAILED = 2;
+
+/// @title IIntentAuction
 /// @notice Interface for commit-reveal auction-based solver selection
-interface IAuction {
+interface IIntentAuction {
     struct Quote {
         address solver;
         uint128 outputAmount;
@@ -19,17 +24,22 @@ interface IAuction {
 
     // ============ Events ============
 
-    event Committed(bytes32 indexed orderId, address indexed solver);
-    event QuoteSubmitted(bytes32 indexed orderId, address indexed solver, uint256 amount);
-    event AuctionRestarted(bytes32 indexed orderId, address indexed disqualifiedSolver);
-    event CommitPeriodUpdated(uint256 oldPeriod, uint256 newPeriod);
-    event RevealPeriodUpdated(uint256 oldPeriod, uint256 newPeriod);
-    event MaxQuotesUpdated(uint256 oldMax, uint256 newMax);
-    event RouterUpdated(address oldRouter, address newRouter);
+    event QuoteCommitted(bytes32 indexed orderId, address indexed solver);
+    event QuoteRevealed(bytes32 indexed orderId, address indexed solver, uint256 outputAmountMinor);
+    /// @notice The winner `solver` lost its place, and a new round starts at this block.
+    ///         `reason`: RESTART_LOW_COLLATERAL or RESTART_LOCK_FAILED.
+    event AuctionRestarted(bytes32 indexed orderId, address indexed solver, uint8 reason);
+    /// @notice initialize and setCommitPeriod emit the new commit period, in blocks
+    event CommitPeriodSet(uint64 commitPeriod);
+    /// @notice initialize and setRevealPeriod emit the new reveal period, in blocks
+    event RevealPeriodSet(uint64 revealPeriod);
+    /// @notice initialize and setMaxQuotesPerOrder emit the new maximum
+    event MaxQuotesPerOrderSet(uint32 maxQuotesPerOrder);
+
     // ============ Errors ============
 
     /// @notice Thrown when the quote list is full and the revealed amount is not above its lowest quote
-    error MaxQuotesReached();
+    error MaxQuotesPerOrderReached();
     /// @notice Thrown when the commit phase has ended
     error CommitPhaseEnded();
     /// @notice Thrown when the reveal phase is not active
@@ -46,16 +56,16 @@ interface IAuction {
     error NoQuotes();
     /// @notice Thrown when the reveal period has not ended yet
     error RevealNotEnded();
-    /// @notice Thrown when the router is set to the zero address
+    /// @notice Thrown when the IntentRouter is the zero address
     error ZeroRouter();
     /// @notice Thrown when a revealed outputAmount is zero
     error ZeroOutputAmount();
-    /// @notice Thrown when caller is not the router
-    error UnauthorizedRouter();
+    /// @notice Thrown when caller is not the IntentRouter
+    error UnauthorizedIntentRouter();
     /// @notice Thrown when a period is zero or does not fit in uint64
     error InvalidPeriod();
     /// @notice Thrown when max quotes is zero or above MAX_QUOTES_PER_ORDER
-    error InvalidMaxQuotes();
+    error InvalidMaxQuotesPerOrder();
     /// @notice Thrown by renounceOwnership, which is disabled
     error RenounceDisabled();
     // ============ Solver Functions ============
@@ -63,23 +73,24 @@ interface IAuction {
     /// @notice Submit a commitment hash for an order (called directly by solver)
     /// @param orderId The unique identifier of the order
     /// @param commitHash keccak256(abi.encode(orderId, solver, outputAmount, salt)), where solver is the
-    ///        committing address. reveal rejects the hash when a different address opens it
-    function commit(bytes32 orderId, bytes32 commitHash) external;
+    ///        committing address. revealQuote rejects the hash when a different address opens it
+    function commitQuote(bytes32 orderId, bytes32 commitHash) external;
 
     /// @notice Reveal a previously committed quote (called directly by solver)
     /// @param orderId The unique identifier of the order
     /// @param outputAmount The amount the solver is willing to provide
     /// @param salt Random bytes32 used in commitment hash
-    /// @param originData ABI-encoded OrderData. reveal validates it against orderId, fillDeadline
+    /// @param originData ABI-encoded OrderData. revealQuote validates it against orderId, fillDeadline
     ///        and the amountOut floor
-    function reveal(bytes32 orderId, uint256 outputAmount, bytes32 salt, bytes calldata originData) external;
+    function revealQuote(bytes32 orderId, uint256 outputAmount, bytes32 salt, bytes calldata originData) external;
 
     // ============ Router Functions ============
 
-    /// @notice Reset auction when winner lacks collateral (router only)
-    /// @param orderId The order to reset
-    /// @param winner The disqualified winner address
-    function resetAuction(bytes32 orderId, address winner) external;
+    /// @notice Restarts the auction when the winner cannot take the order (IntentRouter only)
+    /// @param orderId The order to restart
+    /// @param solver The winner that loses its place
+    /// @param reason RESTART_LOW_COLLATERAL or RESTART_LOCK_FAILED
+    function restartAuction(bytes32 orderId, address solver, uint8 reason) external;
 
     // ============ Admin Functions ============
 
@@ -92,32 +103,28 @@ interface IAuction {
     function setRevealPeriod(uint256 newPeriod) external;
 
     /// @notice Update max quotes per order (owner only)
-    /// @param newMax New maximum number of quotes
-    function setMaxQuotesPerOrder(uint256 newMax) external;
-
-    /// @notice Set the router address (owner only)
-    /// @param newRouter Address of the router contract
-    function setRouter(address newRouter) external;
+    /// @param newMaxQuotesPerOrder New maximum number of quotes
+    function setMaxQuotesPerOrder(uint256 newMaxQuotesPerOrder) external;
 
     // ============ View Functions ============
 
-    /// @notice Get the winning solver and amount after reveal ends
-    function getWinner(bytes32 orderId) external view returns (address solver, uint256 amount);
+    /// @notice The winning solver and amount after reveal ends
+    function winner(bytes32 orderId) external view returns (address solver, uint256 amount);
 
     /// @notice Check if the auction has fully ended (commit + reveal periods elapsed)
     function isAuctionEnded(bytes32 orderId) external view returns (bool);
 
-    /// @notice Get all revealed quotes for an order
-    function getQuotes(bytes32 orderId) external view returns (Quote[] memory);
+    /// @notice All revealed quotes for an order
+    function quotes(bytes32 orderId) external view returns (Quote[] memory);
 
-    /// @notice Get the number of revealed quotes for an order
-    function getQuoteCount(bytes32 orderId) external view returns (uint256);
+    /// @notice The number of revealed quotes for an order
+    function quoteCount(bytes32 orderId) external view returns (uint256);
 
-    /// @notice Get the first block after the commit phase (0 if no commits yet)
-    function getCommitDeadline(bytes32 orderId) external view returns (uint256);
+    /// @notice The first block after the commit phase (0 if no commits yet)
+    function commitDeadline(bytes32 orderId) external view returns (uint256);
 
-    /// @notice Get the first block after the reveal phase (0 if no commits yet)
-    function getRevealDeadline(bytes32 orderId) external view returns (uint256);
+    /// @notice The first block after the reveal phase (0 if no commits yet)
+    function revealDeadline(bytes32 orderId) external view returns (uint256);
 
     /// @notice Check if a solver has committed for an order
     function hasSolverCommitted(bytes32 orderId, address solver) external view returns (bool);
@@ -134,6 +141,6 @@ interface IAuction {
     /// @notice Get the maximum number of quotes per order
     function maxQuotesPerOrder() external view returns (uint256);
 
-    /// @notice Get the router address
-    function router() external view returns (address);
+    /// @notice The IntentRouter, fixed at deploy
+    function intentRouter() external view returns (address);
 }

@@ -1,7 +1,7 @@
 {
-  "name": "layerzero7683-examples",
+  "name": "intent-examples",
   "version": "1.0.0",
-  "description": "TypeScript examples for LayerZero7683 contract",
+  "description": "TypeScript examples for the IntentRouter, IntentAuction and SolverEscrow contracts",
   "scripts": {
     "typechain": "typechain --target ethers-v6 --out-dir typechain '../abi-export/*.json'",
     "build": "npm run typechain && tsc",

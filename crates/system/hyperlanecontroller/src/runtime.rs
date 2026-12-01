@@ -112,9 +112,9 @@ impl HyperlaneControllerContract<'_> {
     /// The owner must have funds first, because each remote call pays the IGP
     /// quote.
     ///
-    /// Only the genesis-seeded bootstrap admin may call it. The admin must
-    /// also be the current owner of the local ISM (the deployer that staged
-    /// `transferOwnership` to the owner). The ISM address comes from calldata,
+    /// Only the deployer key, which genesis seeds, may call it. The deployer
+    /// must also be the current owner of the local ISM and have staged
+    /// `transferOwnership` to the owner. The ISM address comes from calldata,
     /// so the ISM owner check alone does not restrict the caller.
     pub fn initialize(
         &mut self,
@@ -125,9 +125,9 @@ impl HyperlaneControllerContract<'_> {
             return Err(HyperlaneControllerError::AlreadyInitialized.into());
         }
         // Check the caller before any sub-call to a calldata address.
-        let admin = self.bootstrap_admin.read()?;
-        if admin == Address::ZERO || caller != admin {
-            return Err(HyperlaneControllerError::NotBootstrapAdmin { caller, admin }.into());
+        let deployer = self.deployer.read()?;
+        if deployer == Address::ZERO || caller != deployer {
+            return Err(HyperlaneControllerError::NotDeployer { caller, deployer }.into());
         }
         bootstrap.check_shape()?;
         let local = self.local_domain()?;
@@ -170,7 +170,7 @@ impl HyperlaneControllerContract<'_> {
             ),
         )?;
         self.ica_router.write(bootstrap.ica_router)?;
-        self.gas_markup_bps.write(crate::gas::GAS_MARKUP_BPS)?;
+        self.set_gas_markup(crate::gas::GAS_MARKUP_BPS)?;
         let table = bootstrap
             .domains
             .iter()
@@ -178,12 +178,18 @@ impl HyperlaneControllerContract<'_> {
             .zip(bootstrap.hooks)
             .zip(bootstrap.validator_announces);
         for (((domain, ism), hook), validator_announce) in table {
-            self.write_domain(*domain, *ism, *hook, *validator_announce)?;
+            // The deployer enrolled the remote ICA routers before the hand-over.
+            let remote_router = if *domain == local {
+                Address::ZERO
+            } else {
+                Address::from_word(self.enrolled_ica_router(*domain)?)
+            };
+            self.write_domain(*domain, *ism, *hook, *validator_announce, remote_router)?;
             if *domain != local {
                 accept_remote_ism(&self.storage, *domain, *ism)?;
             }
         }
-        self.emit(IHyperlaneController::Initialized {
+        self.emit(IHyperlaneController::IcaRouterSet {
             icaRouter: bootstrap.ica_router,
         })
     }
@@ -193,6 +199,11 @@ impl HyperlaneControllerContract<'_> {
     /// [`consensus_threshold`]). Returns `false` when the local ISM already
     /// matches. The epoch boundary step calls it once per epoch.
     pub fn sync(&mut self) -> Result<bool> {
+        // Before `initialize` there are no ISMs: nothing to sync, so the
+        // epoch boundary does not report a failure.
+        if !self.is_initialized()? {
+            return Ok(false);
+        }
         let active = self.active_signers()?;
         let threshold = consensus_threshold(active.len())?;
         let (current, current_threshold) = self.current_validators()?;

@@ -4,14 +4,14 @@ pragma solidity 0.8.30;
 import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
 import {OriginSettler} from "./origin/OriginSettler.sol";
 import {DestinationSettler} from "./destination/DestinationSettler.sol";
-import {IAuction} from "../interfaces/IAuction.sol";
+import {IIntentAuction} from "../interfaces/IIntentAuction.sol";
 import {ISolverEscrow} from "../interfaces/ISolverEscrow.sol";
 import {ITheCompact} from "the-compact/src/interfaces/ITheCompact.sol";
 
 /**
  * @title BaseRouter
  * @notice Shared base for all messaging-layer routers (LayerZero, Hyperlane, etc.)
- * @dev Contains Compact, Auction and SolverEscrow config.
+ * @dev Contains Compact, IntentAuction and SolverEscrow config.
  *      Messaging-specific logic (_dispatchSettleCrossChain, _dispatchRefundCrossChain, _localDomain)
  *      stays abstract. Concrete implementations supply it.
  */
@@ -30,11 +30,11 @@ abstract contract BaseRouter is OriginSettler, DestinationSettler, OwnableUpgrad
     /// @custom:oz-upgrades-unsafe-allow state-variable-immutable
     ISolverEscrow public immutable SOLVER_ESCROW;
 
-    /// @notice The Auction contract - competitive solver selection. It is immutable. Replacing it
+    /// @notice The IntentAuction contract - competitive solver selection. It is immutable. Replacing it
     ///         would strand the quotes of in-flight orders in the old contract. Thus it is fixed in
     ///         the implementation, and only a router upgrade can swap it.
     /// @custom:oz-upgrades-unsafe-allow state-variable-immutable
-    IAuction public immutable AUCTION;
+    IIntentAuction public immutable intentAuction;
 
     // ============ Errors ============
 
@@ -57,7 +57,7 @@ abstract contract BaseRouter is OriginSettler, DestinationSettler, OwnableUpgrad
      * @param compact_ The Compact contract address.
      * @param lockTag_ Resource lock tag from RouterAllocator.buildLockTag().
      * @param escrow_  SolverEscrow address (address(0) to disable collateral checks).
-     * @param auction_ Auction contract address (fixed for the router's lifetime).
+     * @param auction_ IntentAuction contract address (fixed for the router's lifetime).
      */
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor(address compact_, bytes12 lockTag_, address escrow_, address auction_) {
@@ -67,7 +67,7 @@ abstract contract BaseRouter is OriginSettler, DestinationSettler, OwnableUpgrad
         COMPACT = ITheCompact(compact_);
         LOCK_TAG = lockTag_;
         SOLVER_ESCROW = ISolverEscrow(escrow_);
-        AUCTION = IAuction(auction_);
+        intentAuction = IIntentAuction(auction_);
     }
 
     // ============ RouterAccessors Overrides ============
@@ -80,8 +80,8 @@ abstract contract BaseRouter is OriginSettler, DestinationSettler, OwnableUpgrad
         return LOCK_TAG;
     }
 
-    function _auction() internal view override returns (IAuction) {
-        return AUCTION;
+    function _intentAuction() internal view override returns (IIntentAuction) {
+        return intentAuction;
     }
 
     function _solverEscrow() internal view override returns (ISolverEscrow) {
@@ -100,7 +100,8 @@ abstract contract BaseRouter is OriginSettler, DestinationSettler, OwnableUpgrad
             bytes32 self = bytes32(uint256(uint160(address(this))));
             for (uint256 i = 0; i < _orderIds.length; i++) {
                 bytes32 receiver = abi.decode(_ordersFillerData[i], (bytes32));
-                _handleSettleOrder(_originDomain, self, _orderIds[i], receiver);
+                // No message carries a same-chain settlement, so it has no receive id.
+                _handleSettleOrder(_originDomain, self, bytes32(0), _orderIds[i], receiver);
             }
             return;
         }
@@ -113,7 +114,7 @@ abstract contract BaseRouter is OriginSettler, DestinationSettler, OwnableUpgrad
             if (msg.value != 0) revert UnexpectedNativeValue();
             bytes32 self = bytes32(uint256(uint160(address(this))));
             for (uint256 i = 0; i < _orderIds.length; i++) {
-                _handleRefundOrder(_originDomain, self, _orderIds[i]);
+                _handleRefundOrder(_originDomain, self, bytes32(0), _orderIds[i]);
             }
             return;
         }

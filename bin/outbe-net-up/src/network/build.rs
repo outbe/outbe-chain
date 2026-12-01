@@ -25,7 +25,7 @@ use super::{
 };
 
 #[cfg(test)]
-pub(super) use genesis::verify_devnet_hyperlane_admin;
+pub(super) use genesis::verify_devnet_hyperlane_deployer;
 pub(super) use genesis::{genesis_cli_config, genesis_identity};
 pub(super) use joining::build_joining_artifacts;
 pub(super) use vm_artifacts::{build_vm_firewall_mappings, render_firewall_mappings_table};
@@ -328,7 +328,7 @@ fn build_genesis_files(
         &seeded,
     )
     .wrap_err("failed to create seeded genesis")?;
-    verify_devnet_admin_if_needed(config, keys, &seeded)?;
+    verify_devnet_deployer_if_needed(config, keys, &seeded)?;
 
     let final_genesis = staging.join("genesis.json");
     run_tee_stage(
@@ -341,18 +341,18 @@ fn build_genesis_files(
         genesis_config,
     )
     .wrap_err("failed to finalize the genesis TEE policy")?;
-    verify_devnet_admin_if_needed(config, keys, &final_genesis)?;
+    verify_devnet_deployer_if_needed(config, keys, &final_genesis)?;
     Ok((seeded, final_genesis, validators))
 }
 
-fn verify_devnet_admin_if_needed(
+fn verify_devnet_deployer_if_needed(
     config: &NetworkConfig,
     keys: &Path,
     genesis_path: &Path,
 ) -> Result<()> {
     if config.network == Network::Devnet {
         let founder0 = validator_address(&keys.join("validator-0/evm-key.hex"))?;
-        genesis::verify_devnet_hyperlane_admin(genesis_path, founder0)?;
+        genesis::verify_devnet_hyperlane_deployer(genesis_path, founder0)?;
     }
     Ok(())
 }

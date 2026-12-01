@@ -5,20 +5,19 @@ import {Script} from "forge-std/Script.sol";
 import {console2} from "forge-std/console2.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 
-import {Auction} from "../src/Auction.sol";
-import {SolverEscrow} from "../src/SolverEscrow.sol";
+import {IntentAuction} from "../src/IntentAuction.sol";
 import {RouterAllocator} from "../src/allocators/RouterAllocator.sol";
-import {Router} from "../src/router/Router.sol";
+import {IntentRouter} from "../src/router/IntentRouter.sol";
 import {SALT_VERSION} from "@shared/SaltVersion.sol";
 import {IntentCreate3} from "./IntentCreate3.sol";
 
 /// @dev Post-deployment wiring:
-///   1. escrow.setAuthorizedCaller(router)
-///   2. auction.setRouter(router)
-///   3. allocator.addOperator(router)
-///   4. router.setRemoteRouter(chainId, ...) for each REMOTE_CHAIN_IDS
+///   1. the auction periods, when the env sets them
+///   2. allocator.addOperator(router)
+///   3. router.setRemoteRouter(chainId, ...) for each REMOTE_CHAIN_IDS
 ///      (same CREATE3 address across chains)
-/// (router->auction is immutable, bound at router construction.)
+/// The links between the IntentRouter, the auction and the escrow are implementation immutables,
+/// fixed at deploy.
 /// ConfigureRouter.s.sol remains as a standalone helper to add/update a single remote later.
 ///
 /// Required env vars (the contract addresses come from CREATE3):
@@ -38,62 +37,46 @@ contract ConfigureAll is Script {
         address deployer = vm.addr(deployerPrivateKey);
         address routerAddress = IntentCreate3.predict(factory, deployer, IntentCreate3.ROUTER, salt);
         address auctionAddress = IntentCreate3.predict(factory, deployer, IntentCreate3.AUCTION, salt);
-        address escrowAddress = IntentCreate3.predict(factory, deployer, IntentCreate3.SOLVER_ESCROW, salt);
         address allocatorAddress = IntentCreate3.predict(factory, deployer, IntentCreate3.ROUTER_ALLOCATOR, salt);
 
         vm.startBroadcast(deployerPrivateKey);
-        configureAll(routerAddress, auctionAddress, escrowAddress, allocatorAddress);
+        configureAll(routerAddress, auctionAddress, allocatorAddress);
         vm.stopBroadcast();
 
         console2.log("=== Config complete ===");
     }
 
-    function configureAll(
-        address routerAddress,
-        address auctionAddress,
-        address escrowAddress,
-        address allocatorAddress
-    ) public {
-        // 1. Escrow -> Router
-        SolverEscrow(escrowAddress).setAuthorizedCaller(routerAddress);
-        console2.log("  escrow.setAuthorizedCaller done");
-
-        // 2. Auction -> Router
-        Auction(auctionAddress).setRouter(routerAddress);
-        console2.log("  auction.setRouter done");
-
+    function configureAll(address routerAddress, address auctionAddress, address allocatorAddress) public {
+        // 1. Auction periods
         uint256 commitPeriod = vm.envOr("AUCTION_COMMIT_PERIOD", uint256(0));
         if (commitPeriod != 0) {
-            Auction(auctionAddress).setCommitPeriod(commitPeriod);
+            IntentAuction(auctionAddress).setCommitPeriod(commitPeriod);
             console2.log("  auction.setCommitPeriod:", commitPeriod);
         }
 
         uint256 revealPeriod = vm.envOr("AUCTION_REVEAL_PERIOD", uint256(0));
         if (revealPeriod != 0) {
-            Auction(auctionAddress).setRevealPeriod(revealPeriod);
+            IntentAuction(auctionAddress).setRevealPeriod(revealPeriod);
             console2.log("  auction.setRevealPeriod:", revealPeriod);
         }
 
         uint256 maxQuotes = vm.envOr("AUCTION_MAX_QUOTES", uint256(0));
         if (maxQuotes != 0) {
-            Auction(auctionAddress).setMaxQuotesPerOrder(maxQuotes);
+            IntentAuction(auctionAddress).setMaxQuotesPerOrder(maxQuotes);
             console2.log("  auction.setMaxQuotesPerOrder:", maxQuotes);
         }
 
-        // 3. Allocator -> Router
+        // 2. Allocator -> Router
         RouterAllocator(allocatorAddress).addOperator(routerAddress);
         console2.log("  allocator.addOperator done");
 
-        // Router -> Auction binding is immutable (set at router construction). There is no
-        // setAuction step.
-
-        // 4. Cross-chain: register the matching Router on each remote chain. The remote Router
+        // 3. Cross-chain: register the matching Router on each remote chain. The remote Router
         //    shares this Router's CREATE3 address, so its interop address is
         //    (chainId, routerAddress).
         uint256[] memory remoteChainIds = vm.envOr("REMOTE_CHAIN_IDS", ",", new uint256[](0));
         for (uint256 i = 0; i < remoteChainIds.length; i++) {
             uint256 chainId = remoteChainIds[i];
-            Router(routerAddress)
+            IntentRouter(routerAddress)
                 .setRemoteRouter(uint32(chainId), InteroperableAddress.formatEvmV1(chainId, routerAddress));
             console2.log("  remote Router set for chainId:", chainId);
         }

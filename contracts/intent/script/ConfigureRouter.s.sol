@@ -5,7 +5,7 @@ import {Script} from "forge-std/Script.sol";
 import {console2} from "forge-std/console2.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 
-import {Router} from "../src/router/Router.sol";
+import {IntentRouter} from "../src/router/IntentRouter.sol";
 import {SALT_VERSION} from "@shared/SaltVersion.sol";
 import {IntentCreate3} from "./IntentCreate3.sol";
 
@@ -33,7 +33,7 @@ contract ConfigureRouter is Script {
 
         vm.startBroadcast(deployerPk);
 
-        Router router = Router(routerAddress);
+        IntentRouter router = IntentRouter(routerAddress);
         for (uint256 i = 0; i < remoteChainIds.length; i++) {
             uint256 chainId = remoteChainIds[i];
             router.setRemoteRouter(uint32(chainId), InteroperableAddress.formatEvmV1(chainId, remoteRouterAddr));

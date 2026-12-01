@@ -105,6 +105,17 @@ impl Action {
         }
     }
 
+    /// The `kind` of `HyperlaneActionCreated`: the index of the variant.
+    fn kind(&self) -> u8 {
+        match self {
+            Self::AddHyperlaneChain { .. } => 0,
+            Self::RemoveHyperlaneChain { .. } => 1,
+            Self::SetGasConfig { .. } => 2,
+            Self::SetOutbeGasData { .. } => 3,
+            Self::SetGasMarkup { .. } => 4,
+        }
+    }
+
     /// Decodes and checks `payload`. `outbe` is the chain id of this chain.
     fn decode(payload: &[u8], outbe: u64) -> Result<Self> {
         // Decode the original bytes so duplicate fields are rejected.
@@ -157,7 +168,7 @@ impl Action {
                 ..
             } => {
                 controller.enroll_ica_router(*chain_id, *ica_router)?;
-                controller.add_domain(*chain_id, *ism, *hook, *validator_announce)
+                controller.add_domain(*chain_id, *ism, *hook, *validator_announce, *ica_router)
             }
             Self::RemoveHyperlaneChain { chain_id, .. } => controller.remove_domain(*chain_id),
             Self::SetGasConfig {
@@ -195,7 +206,7 @@ impl Action {
                     vec![call(*gas_oracle, data.abi_encode())],
                 )
             }
-            Self::SetGasMarkup { markup_bps, .. } => controller.gas_markup_bps.write(*markup_bps),
+            Self::SetGasMarkup { markup_bps, .. } => controller.set_gas_markup(*markup_bps),
         }
     }
 }
@@ -228,12 +239,12 @@ impl HyperlaneControllerContract<'_> {
             if self.storage.block_number()?
                 > outbe_chain_constants::approved_action_expiry(unlock_height)
             {
-                return self.emit(IHyperlaneController::ApprovedActionExpired {
+                return self.emit(IHyperlaneController::HyperlaneActionExpired {
                     proposalId: proposal_id,
                 });
             }
             action.apply(self)?;
-            self.emit(IHyperlaneController::ApprovedActionApplied {
+            self.emit(IHyperlaneController::HyperlaneActionApplied {
                 proposalId: proposal_id,
             })
         })
@@ -272,7 +283,7 @@ impl VoteTarget for HyperlaneVoteTarget {
         decode_stored_proposal_payload(payload, "HyperlaneController")?;
         let action = Action::decode(payload, context.chain_id)
             .map_err(|_| VoteTargetError::stored_payload_invalid("HyperlaneController"))?;
-        let controller = HyperlaneControllerContract::new(ctx.storage.clone());
+        let mut controller = HyperlaneControllerContract::new(ctx.storage.clone());
         controller
             .approved_payload
             .write(&proposal_id, keccak256(payload))?;
@@ -283,6 +294,10 @@ impl VoteTarget for HyperlaneVoteTarget {
                 .saturating_add(action.execution_delay_blocks()),
         )?;
         controller.queued_approved_actions.push(proposal_id)?;
+        controller.emit(IHyperlaneController::HyperlaneActionCreated {
+            proposalId: proposal_id,
+            kind: action.kind(),
+        })?;
         Ok(TargetExecutionOutcome::Applied)
     }
 }

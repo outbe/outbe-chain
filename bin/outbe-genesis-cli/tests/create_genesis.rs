@@ -572,6 +572,16 @@ fn seed_stage_end_to_end_and_reproducibility() {
     let err = apply_seed(&mut g, &json!({"gems": [], "vault_routr": {}}), None, None)
         .expect_err("gems unsupported");
     assert!(err.to_string().contains("gems is no longer supported"));
+    let err = apply_seed(
+        &mut g,
+        &json!({"hyperlane_controller": {"admin": "0x01"}}),
+        None,
+        None,
+    )
+    .expect_err("hyperlane_controller.admin");
+    assert!(err
+        .to_string()
+        .contains("renamed to hyperlane_controller.deployer"));
 
     // Reproducibility and stale timestamp check
     let first_dir = tempfile::tempdir().expect("first");

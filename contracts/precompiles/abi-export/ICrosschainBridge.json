@@ -150,26 +150,7 @@
   },
   {
     "type": "event",
-    "name": "Funded",
-    "inputs": [
-      {
-        "name": "from",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "amount",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
-    "name": "LocalCallExecuted",
+    "name": "LocalCallApplied",
     "inputs": [
       {
         "name": "target",
@@ -178,7 +159,7 @@
         "internalType": "address"
       },
       {
-        "name": "value",
+        "name": "valueMinor",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -188,22 +169,41 @@
   },
   {
     "type": "event",
-    "name": "RemoteCallDispatched",
+    "name": "RemoteCallFeeAdded",
     "inputs": [
       {
-        "name": "domain",
-        "type": "uint32",
+        "name": "from",
+        "type": "address",
         "indexed": true,
-        "internalType": "uint32"
+        "internalType": "address"
       },
       {
-        "name": "messageId",
+        "name": "amountMinor",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "RemoteCallSent",
+    "inputs": [
+      {
+        "name": "sendId",
         "type": "bytes32",
         "indexed": true,
         "internalType": "bytes32"
       },
       {
-        "name": "fee",
+        "name": "dstChainId",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
+      },
+      {
+        "name": "feeMinor",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"

@@ -27,11 +27,12 @@ contract SolverEscrowInvariant is Test {
         compact = new MockTheCompact();
         SolverAllocator allocator = Proxies.solverAllocator(address(compact), address(this));
         bytes12 lockTag = allocator.buildLockTag(Scope.ChainSpecific, ResetPeriod.TenMinutes);
-        escrow = Proxies.solverEscrow(address(compact), lockTag, 1000, address(this));
-        allocator.setArbiter(address(escrow));
-
+        // The handler is the IntentRouter of the escrow. It comes after the escrow (2 creations).
+        address handlerAddress = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 2);
+        escrow = Proxies.solverEscrow(address(compact), lockTag, 1000, address(this), handlerAddress);
         handler = new SolverEscrowHandler(escrow, compact, token);
-        escrow.setAuthorizedCaller(address(handler));
+        assertEq(address(handler), handlerAddress);
+        allocator.setArbiter(address(escrow));
 
         targetContract(address(handler));
     }

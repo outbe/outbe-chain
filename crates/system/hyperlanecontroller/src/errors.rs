@@ -20,8 +20,8 @@ pub enum HyperlaneControllerError {
     #[error("local domain {domain} must be included in the ISM table")]
     LocalDomainMissing { domain: u32 },
 
-    #[error("caller {caller} is not the bootstrap admin {admin}")]
-    NotBootstrapAdmin { caller: Address, admin: Address },
+    #[error("caller {caller} is not the deployer {deployer}")]
+    NotDeployer { caller: Address, deployer: Address },
 
     #[error("caller {caller} is not the current owner {owner} of the local ISM")]
     NotIsmOwner { caller: Address, owner: Address },
@@ -119,9 +119,9 @@ impl From<HyperlaneControllerError> for PrecompileError {
                     IHyperlaneController::LocalDomainMissing { domain }.abi_encode(),
                 ))
             }
-            HyperlaneControllerError::NotBootstrapAdmin { caller, admin } => {
+            HyperlaneControllerError::NotDeployer { caller, deployer } => {
                 PrecompileError::RevertBytes(Bytes::from(
-                    IHyperlaneController::NotBootstrapAdmin { caller, admin }.abi_encode(),
+                    IHyperlaneController::NotDeployer { caller, deployer }.abi_encode(),
                 ))
             }
             HyperlaneControllerError::NotIsmOwner { caller, owner } => {
@@ -285,12 +285,12 @@ mod tests {
     #[test]
     fn caller_revert_keeps_address_integer_and_string_fields() {
         let caller = Address::repeat_byte(0x11);
-        let admin = Address::repeat_byte(0x22);
-        let bytes = encoded(HyperlaneControllerError::NotBootstrapAdmin { caller, admin });
+        let deployer = Address::repeat_byte(0x22);
+        let bytes = encoded(HyperlaneControllerError::NotDeployer { caller, deployer });
         let decoded =
-            IHyperlaneController::NotBootstrapAdmin::abi_decode(&bytes).expect("admin payload");
+            IHyperlaneController::NotDeployer::abi_decode(&bytes).expect("deployer payload");
         assert_eq!(decoded.caller, caller);
-        assert_eq!(decoded.admin, admin);
+        assert_eq!(decoded.deployer, deployer);
 
         let contract = Address::repeat_byte(0x33);
         let owner = Address::repeat_byte(0x44);

@@ -88,7 +88,7 @@ contract DeployAll is DeployRouter, DeploySolverEscrow, DeployAuction, Configure
 
         // 4. Wire all contracts together
         console2.log("[4/4] Configure all...");
-        configureAll(routerAddress, auctionAddress, escrowAddress, allocatorAddress);
+        configureAll(routerAddress, auctionAddress, allocatorAddress);
 
         vm.stopBroadcast();
 

@@ -8,7 +8,7 @@ import {ResetPeriod} from "the-compact/src/types/ResetPeriod.sol";
 
 import {Create3Factory} from "@shared/Create3Factory.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
-import {Router} from "../src/router/Router.sol";
+import {IntentRouter} from "../src/router/IntentRouter.sol";
 import {RouterAllocator} from "../src/allocators/RouterAllocator.sol";
 import {SALT_VERSION} from "@shared/SaltVersion.sol";
 import {IntentCreate3} from "./IntentCreate3.sol";
@@ -73,9 +73,12 @@ contract DeployRouter is Script {
         router = IntentCreate3.predict(factory, deployer, IntentCreate3.ROUTER, salt);
         if (router.code.length == 0) {
             address routerOwner = vm.envAddress("ROUTER_OWNER");
-            address impl = address(new Router(bridge, compact, lockTag, escrow, auction));
+            address impl = address(new IntentRouter(bridge, compact, lockTag, escrow, auction));
             Create3Proxy.deploy(
-                Create3Factory(factory), getRouterSalt(salt), impl, abi.encodeCall(Router.initialize, (routerOwner))
+                Create3Factory(factory),
+                getRouterSalt(salt),
+                impl,
+                abi.encodeCall(IntentRouter.initialize, (routerOwner))
             );
         }
     }

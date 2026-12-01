@@ -9,7 +9,9 @@
 use alloy_primitives::{address, Address, Bytes, B256, U256};
 use alloy_sol_types::{SolCall, SolError, SolEvent, SolValue};
 use outbe_hyperlanecontroller::precompile::{dispatch as hub_dispatch, IHyperlaneController};
-use outbe_hyperlanecontroller::sol_ext::{IInterchainAccountRouter, IOwnable, IStorageMultisigIsm};
+use outbe_hyperlanecontroller::sol_ext::{
+    IHyperlaneRouter, IInterchainAccountRouter, IOwnable, IStorageMultisigIsm,
+};
 use outbe_hyperlanecontroller::HyperlaneControllerContract;
 
 use crate::precompile::ICrosschainBridge::Call;
@@ -62,10 +64,16 @@ fn provider() -> HashMapStorageProvider {
 fn stub_pre_initialize(p: &mut HashMapStorageProvider) {
     StorageHandle::enter(p, |storage| {
         HyperlaneControllerContract::new(storage)
-            .bootstrap_admin
+            .deployer
             .write(deployer())
             .unwrap();
     });
+    // The deployer enrolled the ICA router of each remote chain.
+    p.stub_sub_call_at_selector(
+        ica_router(),
+        IHyperlaneRouter::routersCall::SELECTOR,
+        Bytes::from(Address::repeat_byte(0xe0).into_word().abi_encode()),
+    );
     p.stub_sub_call_at_selector(
         ica_router(),
         IInterchainAccountRouter::quoteGasPaymentCall::SELECTOR,
@@ -189,7 +197,7 @@ fn fund_is_the_only_payable_selector() {
     });
     assert_eq!(
         *topics(&p).last().unwrap(),
-        ICrosschainBridge::Funded::SIGNATURE_HASH
+        ICrosschainBridge::RemoteCallFeeAdded::SIGNATURE_HASH
     );
 }
 
@@ -323,16 +331,17 @@ fn a_remote_call_pays_for_its_gas_limit() {
             (U256::from(750_000), hook_metadata(750_000)),
         ]
     );
-    let limits: Vec<U256> = p
+    // The Hyperlane message id comes first, then the destination.
+    let sent: Vec<(B256, U256)> = p
         .get_events(CROSSCHAIN_BRIDGE_ADDRESS)
         .iter()
         .map(|log| {
-            ICrosschainBridge::RemoteCallDispatched::decode_log_data(log)
-                .unwrap()
-                .gasLimit
+            let sent = ICrosschainBridge::RemoteCallSent::decode_log_data(log).unwrap();
+            (sent.sendId, sent.gasLimit)
         })
         .collect();
-    assert_eq!(limits, [U256::from(200_000), U256::from(750_000)]);
+    let id = B256::repeat_byte(0xaa);
+    assert_eq!(sent, [(id, U256::from(200_000)), (id, U256::from(750_000))]);
 }
 
 #[test]

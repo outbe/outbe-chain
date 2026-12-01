@@ -30,9 +30,14 @@ interface ICrosschainBridge {
     error InsufficientBalance(uint256 required, uint256 available);
     error UndecodableReturn(string value);
 
-    event RemoteCallDispatched(uint32 indexed domain, bytes32 indexed messageId, uint256 fee, uint256 gasLimit);
-    event LocalCallExecuted(address indexed target, uint256 value);
-    event Funded(address indexed from, uint256 amount);
+    /// A remote call through the Interchain Account router. `sendId` is the Hyperlane message
+    /// id, `dstChainId` is the Hyperlane domain of the destination. `feeMinor` pays for
+    /// `gasLimit` gas on the destination.
+    event RemoteCallSent(bytes32 indexed sendId, uint32 indexed dstChainId, uint256 feeMinor, uint256 gasLimit);
+    /// A call on Outbe as the owner: a Hyperlane controller call or an approved upgrade.
+    event LocalCallApplied(address indexed target, uint256 valueMinor);
+    /// `from` adds COEN to the balance that pays the fees of the remote calls.
+    event RemoteCallFeeAdded(address indexed from, uint256 amountMinor);
 
     /// Tops up the balance that pays Interchain Account dispatch fees (IGP quote).
     function fund() external payable;

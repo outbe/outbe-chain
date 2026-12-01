@@ -7,7 +7,7 @@ import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-Interope
 /// @dev Loopback ERC-7786 bridge mock that substitutes for the `crosschain` hub's `ERC7786Bridge`.
 /// Each instance represents one chain (`localChainId`). `sendMessage` routes by destination
 /// chainId to that chain's bridge. That bridge delivers to the recipient encoded in the message
-/// as that bridge (so the Router's `msg.sender == bridge` check passes).
+/// as that bridge (so the IntentRouter's `msg.sender == bridge` check passes).
 contract MockERC7786Bridge is IERC7786GatewaySource {
     using InteroperableAddress for bytes;
 
