@@ -202,6 +202,7 @@ While the daemon waits for the controller, `/health` returns 200.
 | `signer_error` | Why `H` is not the accepted checkpoint signer, or `null`. |
 | `miss_count` | `missCount(V)` on the controller. |
 | `relayer.delivered` | `process` transactions that this relayer sent, since the start. A sent transaction can still revert or be cancelled. |
+| `relayer.underpaid` | Messages that the relayer dropped for their IGP payment, since the start. |
 | `relayer.last_delivery` | Origin domain, leaf index, destination domain, transaction hash and Unix time of the last one, or `null`. |
 | `submitted`, `failed` | `submitReport` counters since the start. `submitted` counts only transactions with a successful receipt. A revert or no receipt is a failure. |
 | `last_submit_time` | Unix time of the last successful `submitReport` receipt. `0` before the first one. |
@@ -443,9 +444,9 @@ When the first relayer works, the others send nothing.
 | Gas price | EIP-1559 fees. On a chain with no base fee or a zero base fee, a legacy transaction with the gas price of the node. |
 | Fee cap on Outbe | A delivery to Outbe has a fee cap of 10 base fees. It pays the base fee of its block, not the cap. A delivery that stays in the pool also stops every `submitReport` of `H` behind it, because `H` has one nonce sequence. ZeroFee removes the fee, not the place in that sequence. |
 | Storage locations | Only `s3+http://` and `s3+https://` locations. Only status 200 is an object. No redirect, a 10 second timeout, a 50 KiB body. An ISM validator chooses its location: the relayer does not refuse a private address. |
-| Largest delivery | 3,000,000 gas. There is no gas payment check yet, so `H` pays each delivery, and `H` also pays the liveness transactions. |
+| Largest delivery | 3,000,000 gas. `H` pays each delivery, and `H` also pays the liveness transactions. |
 | ISM limits | At most 13 ISMs in a row. The validator set must have 1 to 50 validators and a threshold above 0. |
-| Payment | The relayer does not check the IGP payment. It delivers every message that the ISM accepts. |
+| Payment | The relayer delivers a message only when its sender paid the IGP of the origin chain for one half of the gas of the delivery or more. It drops a message with a smaller payment. The messages of the ICA router of Outbe need no payment. |
 
 ## Limits
 
@@ -458,5 +459,5 @@ When the first relayer works, the others send nothing.
 | Relayer gas price | No gas price escalation of a delivery. A transaction of `H` that is the first one in the pool of a chain for one turn (40 seconds) is cancelled: the relayer sends an empty transaction of `H` to itself with the same nonce and higher fees, 12.5% more for each try, at most 3 estimates of the node. The next relayer has the turn and delivers the message. Without the cancel, that transaction stops every later transaction of `H` on the chain, also the `submitReport` on Outbe. A cancel costs the gas of a transfer. The relayer looks at the pool at each poll, also with no message to send. |
 | Relayer ISM | Only the multisig ISM of the HyperlaneController for the destination domain, also behind routing ISMs. A recipient with its own ISM gets no delivery from this relayer: its owner must run a relayer. |
 | Dropped rows | The relayer reads `delivered(id)` for a dropped row once an hour and removes the row when someone delivered the message. |
-| Relayer differences from upstream | No cache of contract reads and checkpoints. No gas payment check. The delivery is final at a final block of the destination (`reorg_period`), not after a fixed 10 minutes. The Classic submit path, not Lander. |
+| Relayer differences from upstream | No cache of contract reads and checkpoints. The gas payment check reads only the block of the dispatch. The delivery is final at a final block of the destination (`reorg_period`), not after a fixed 10 minutes. The Classic submit path, not Lander. |
 | Private key | The key is plaintext in the config file. |

@@ -17,6 +17,7 @@ const HEADER_LEN: usize = 1 + 4 + 4 + 32 + 4 + 32;
 pub struct Message {
     pub nonce: u32,
     pub origin: u32,
+    pub sender: B256,
     pub destination: u32,
     pub recipient: B256,
 }
@@ -31,6 +32,7 @@ impl Message {
         Ok(Self {
             nonce: u32_at(1),
             origin: u32_at(5),
+            sender: B256::from_slice(&raw[9..41]),
             destination: u32_at(41),
             recipient: B256::from_slice(&raw[45..77]),
         })
@@ -60,6 +62,7 @@ mod tests {
             Message {
                 nonce: 7,
                 origin: 54322345,
+                sender: B256::repeat_byte(0xaa),
                 destination: 97,
                 recipient: B256::repeat_byte(0xbb),
             }

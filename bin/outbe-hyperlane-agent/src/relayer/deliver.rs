@@ -17,7 +17,13 @@
 //! - No gas price escalation of a delivery. A delivery that is not in a
 //!   block after one turn is cancelled: the next relayer has the turn, and
 //!   the nonce of the key must be free. See [`cancel_stuck`].
-//! - No gas payment check.
+//! - The gas payment check is the upstream `OnChainFeeQuoting` policy with
+//!   its default of one half (`msg/gas_payment/policies`). Changes: no
+//!   payment index in the store, the relayer reads the `GasPayment` logs of
+//!   the dispatch block for each message, so a later payment does not
+//!   count. A message with too small a payment is dropped at once. The gas
+//!   that earlier attempts used is not subtracted. The IGP address comes
+//!   from the hooks of the Mailbox, not from the configuration.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -28,17 +34,23 @@ use alloy_eips::{BlockId, BlockNumberOrTag};
 use alloy_network::EthereumWallet;
 use alloy_primitives::{keccak256, Address, Bytes, B256, U256};
 use alloy_provider::{DynProvider, Provider, ProviderBuilder};
-use alloy_rpc_types::TransactionRequest;
-use alloy_sol_types::SolCall;
+use alloy_rpc_types::{Filter, TransactionRequest};
+use alloy_sol_types::{SolCall, SolEvent};
 use eyre::Result;
 use tracing::{debug, warn};
 
-use crate::abi::{IIsm, IMailbox, IValidatorAnnounce};
+use crate::abi::{
+    IAggregationHook, IInterchainGasPaymaster, IIsm, IMailbox, IPostDispatchHook,
+    IValidatorAnnounce,
+};
 use crate::client::{eth_call, send_lock};
 use crate::config::ReorgPeriod;
 use crate::errors::RelayError;
 use crate::sync::Origin;
 
+/// `IPostDispatchHook.HookTypes`.
+const HOOK_AGGREGATION: u8 = 2;
+const HOOK_IGP: u8 = 4;
 /// `IInterchainSecurityModule.Types`.
 const ISM_ROUTING: u8 = 1;
 const ISM_MESSAGE_ID_MULTISIG: u8 = 5;
@@ -224,6 +236,8 @@ pub struct Chain {
     current: AtomicUsize,
     /// The transactions of the key that are not in a block yet.
     pool: Mutex<Pool>,
+    /// The IGP of the Mailbox of this chain. See [`Chain::igp`].
+    igp: tokio::sync::OnceCell<Address>,
 }
 
 impl Chain {
@@ -242,11 +256,25 @@ impl Chain {
             outbe,
             current: AtomicUsize::new(0),
             pool: Mutex::default(),
+            igp: tokio::sync::OnceCell::new(),
         }
     }
 
     pub fn provider(&self) -> &DynProvider {
         &self.providers[self.current.load(Ordering::Relaxed) % self.providers.len()]
+    }
+
+    /// The IGP that takes the payments of the messages from this chain: the
+    /// IGP in the required hook or in the default hook of the Mailbox, also
+    /// one level inside an aggregation hook. Only its `GasPayment` events
+    /// count. The first successful read stays for the life of this entry.
+    pub async fn igp(&self) -> Result<Address> {
+        let find = || async {
+            find_igp(self.provider(), self.origin.mailbox)
+                .await?
+                .ok_or_else(|| RelayError::NoIgp(self.origin.domain).into())
+        };
+        self.igp.get_or_try_init(find).await.copied()
     }
 
     /// The index of the provider in use.
@@ -444,16 +472,82 @@ pub fn metadata(hook: Address, root: B256, index: u32, signatures: &[[u8; 65]]) 
     v
 }
 
+async fn hook_type(provider: &DynProvider, hook: Address) -> Result<u8> {
+    let call = IPostDispatchHook::hookTypeCall {}.abi_encode();
+    let out = eth_call(provider, hook, call, BlockId::latest()).await?;
+    Ok(IPostDispatchHook::hookTypeCall::abi_decode_returns(&out)?)
+}
+
+/// The IGP in the required hook or in the default hook of `mailbox`, also
+/// one level inside an aggregation hook. `None`: these hooks have no IGP.
+async fn find_igp(provider: &DynProvider, mailbox: Address) -> Result<Option<Address>> {
+    let call = IMailbox::requiredHookCall {}.abi_encode();
+    let out = eth_call(provider, mailbox, call, BlockId::latest()).await?;
+    let required = IMailbox::requiredHookCall::abi_decode_returns(&out)?;
+    let call = IMailbox::defaultHookCall {}.abi_encode();
+    let out = eth_call(provider, mailbox, call, BlockId::latest()).await?;
+    let default = IMailbox::defaultHookCall::abi_decode_returns(&out)?;
+    for hook in [required, default] {
+        let hooks = match hook_type(provider, hook).await? {
+            HOOK_AGGREGATION => {
+                let call = IAggregationHook::hooksCall {
+                    message: Bytes::new(),
+                };
+                let out = eth_call(provider, hook, call.abi_encode(), BlockId::latest()).await?;
+                IAggregationHook::hooksCall::abi_decode_returns(&out)?
+            }
+            _ => vec![hook],
+        };
+        for hook in hooks {
+            if hook_type(provider, hook).await? == HOOK_IGP {
+                return Ok(Some(hook));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// The destination gas that the sender paid to the IGP of `origin` for the
+/// message `id` to `destination`, in the block `block` of its dispatch.
+pub async fn paid_gas(origin: &Chain, id: B256, destination: u32, block: u64) -> Result<U256> {
+    let filter = Filter::new()
+        .address(origin.igp().await?)
+        .event_signature(IInterchainGasPaymaster::GasPayment::SIGNATURE_HASH)
+        .topic1(id)
+        .topic2(B256::left_padding_from(&destination.to_be_bytes()))
+        .from_block(block)
+        .to_block(block);
+    let mut paid = U256::ZERO;
+    for log in origin.provider().get_logs(&filter).await? {
+        let event = IInterchainGasPaymaster::GasPayment::decode_log_data(log.data())?;
+        paid = paid.saturating_add(event.gasAmount);
+    }
+    Ok(paid)
+}
+
+/// As the upstream `OnChainFeeQuoting` policy with its default: the sender
+/// paid for one half of the gas of the delivery or more. The estimate of the
+/// node is higher than the real use, and the sender set its gas limit before
+/// the state of the recipient changed, so the two values are never equal.
+fn paid_enough(paid: U256, gas: u64) -> bool {
+    paid.saturating_mul(U256::from(2)) >= U256::from(gas)
+}
+
 /// Sends `process(metadata, message)` to the destination Mailbox and returns
 /// the transaction hash. It does not wait for the receipt: the caller reads
 /// `delivered` on a later look. Returns `None` when the pool of the chain
 /// has [`MAX_IN_POOL`] transactions of the key. An error means that the
 /// destination rejects the message now.
+///
+/// `paid` is the gas that the sender paid to the IGP. `None`: the message
+/// needs no payment. [`RelayError::Underpaid`] when the payment is less than
+/// one half of the gas estimate.
 pub async fn process(
     dest: &Chain,
     wallet: &EthereumWallet,
     metadata: Vec<u8>,
     message: &[u8],
+    paid: Option<U256>,
 ) -> Result<Option<B256>> {
     let provider = dest.provider();
     let from = wallet.default_signer().address();
@@ -474,6 +568,9 @@ pub async fn process(
             limit: MAX_DELIVERY_GAS,
         }
         .into());
+    }
+    if let Some(paid) = paid.filter(|paid| !paid_enough(*paid, gas)) {
+        return Err(RelayError::Underpaid { paid, gas }.into());
     }
     // An RPC error here is an error of the attempt: a legacy transaction
     // has no fee cap.
@@ -714,6 +811,16 @@ mod tests {
             cancel_now(&mut stuck, 7, late + CANCEL_AFTER, None),
             Some(1)
         );
+    }
+
+    #[test]
+    fn one_half_of_the_gas_is_enough() {
+        let gas = 180_000;
+        assert!(paid_enough(U256::from(180_000), gas));
+        assert!(paid_enough(U256::from(90_000), gas));
+        assert!(!paid_enough(U256::from(89_999), gas));
+        assert!(!paid_enough(U256::ZERO, gas));
+        assert!(paid_enough(U256::MAX, gas));
     }
 
     #[test]

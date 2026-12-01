@@ -36,6 +36,17 @@ pub(crate) enum RelayError {
     /// The delivery needs more gas than the relayer pays for one message.
     #[error("the delivery needs {gas} gas, the relayer pays at most {limit}")]
     GasAboveLimit { gas: u64, limit: u64 },
+    /// The sender paid the IGP for less gas than the relayer accepts.
+    #[error(
+        "the sender paid for {paid} gas, the delivery needs {gas}: less than one half is paid"
+    )]
+    Underpaid {
+        paid: alloy_primitives::U256,
+        gas: u64,
+    },
+    /// The hooks of the origin Mailbox have no IGP.
+    #[error("the Mailbox of domain {0} has no IGP in its required hook and its default hook: no delivery from this domain")]
+    NoIgp(u32),
     /// The domain of a relayer task is not in the running domains.
     #[error("domain {0} is not a running domain")]
     NoChain(u32),

@@ -14,24 +14,24 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use alloy_eips::BlockId;
 use alloy_network::EthereumWallet;
-use alloy_primitives::{Address, B256};
+use alloy_primitives::{Address, B256, U256};
 use alloy_provider::{DynProvider, Provider};
 use alloy_sol_types::SolCall;
 use eyre::Result;
 use futures::stream::{self, StreamExt};
 use tracing::{debug, error, info, warn};
 
-use crate::abi::IValidatorSet;
+use crate::abi::{IHyperlaneController, IValidatorSet};
 use crate::client::eth_call;
 use crate::errors::RelayError;
 use crate::http::health::ValidatorHealth;
 use crate::store::{RelayRow, Store};
 use crate::sync::{finalized_block, Origin};
-use crate::validator::liveness::VALIDATOR_SET_ADDRESS;
+use crate::validator::liveness::{HYPERLANE_CONTROLLER_ADDRESS, VALIDATOR_SET_ADDRESS};
 use crate::validator::signer::DomainSigner;
 
 use deliver::{
-    announced, cancel_stuck, delivered, is_contract, metadata, multisig_ism, process,
+    announced, cancel_stuck, delivered, is_contract, metadata, multisig_ism, paid_gas, process,
     turn_position, Chain, Chains, MAX_IN_POOL, RELAY_TURN_SECS,
 };
 use fetch::{Fetcher, Quorum, Want};
@@ -173,6 +173,22 @@ impl Relayer {
             )
             .await?;
             let active = IValidatorSet::getActiveValidatorsCall::abi_decode_returns(&out)?;
+            // The messages of the ICA router of Outbe are the messages of
+            // the controller. They need no payment.
+            let free_sender = match chain.outbe {
+                true => {
+                    let out = eth_call(
+                        &self.outbe,
+                        HYPERLANE_CONTROLLER_ADDRESS,
+                        IHyperlaneController::icaRouterCall {}.abi_encode(),
+                        BlockId::latest(),
+                    )
+                    .await?;
+                    let router = IHyperlaneController::icaRouterCall::abi_decode_returns(&out)?;
+                    Some(router.into_word())
+                }
+                false => None,
+            };
             // The looks run at the same time: the reads of one message do
             // not delay the next one. The sends to one chain go one at a
             // time (`send_lock`), in the order in which the looks get there.
@@ -189,7 +205,8 @@ impl Relayer {
                         }
                         // As upstream, every error counts as a failed attempt,
                         // also an RPC error: the relayer does not sort the errors.
-                        let outcome = match self.look(index, &row, id, now, active).await {
+                        let look = self.look(index, &row, id, now, active, free_sender);
+                        let outcome = match look.await {
                             Ok(outcome) => outcome,
                             Err(error) => Outcome::Retry {
                                 fast: false,
@@ -308,6 +325,7 @@ impl Relayer {
         id: B256,
         now: u64,
         active: &[Address],
+        free_sender: Option<B256>,
     ) -> Result<Outcome> {
         let message = Message::decode(&row.message)?;
         // As upstream, a message to a chain that does not run is no failed
@@ -327,6 +345,18 @@ impl Relayer {
         if let ControlFlow::Break(outcome) = my_turn.await.map_err(rotate)? {
             return Ok(outcome);
         }
+        // Before the other reads: a message with no payment costs one read.
+        let paid = match free_sender == Some(message.sender) {
+            true => None,
+            false => Some(self.paid(index, id, message.destination).await?),
+        };
+        if paid == Some(U256::ZERO) {
+            self.health.record_underpaid();
+            return Ok(Outcome::Drop(format!(
+                "no gas payment for domain {} at the IGP of domain {}",
+                message.destination, self.origin.domain
+            )));
+        }
         let ism = self.controller_ism(&dest, &message, &row.message);
         let (validators, threshold) = match ism.await.map_err(rotate)? {
             ControlFlow::Continue(set) => set,
@@ -338,14 +368,38 @@ impl Relayer {
             ControlFlow::Break(outcome) => return Ok(outcome),
         };
         let metadata = metadata(self.origin.hook, root, index, &signatures);
-        let sent = process(&dest, &self.wallet, metadata, &row.message);
-        let Some(hash) = sent.await.map_err(rotate)? else {
-            return Ok(Outcome::Wait);
+        let sent = process(&dest, &self.wallet, metadata, &row.message, paid);
+        let hash = match sent.await {
+            Ok(Some(hash)) => hash,
+            Ok(None) => return Ok(Outcome::Wait),
+            Err(error) if matches!(error.downcast_ref(), Some(RelayError::Underpaid { .. })) => {
+                self.health.record_underpaid();
+                return Ok(Outcome::Drop(format!("{error:#}")));
+            }
+            Err(error) => return Err(rotate(error)),
         };
         self.health
             .record_delivery(self.origin.domain, index, message.destination, hash);
         info!(domain = self.origin.domain, index, %id, destination = message.destination, %hash, "delivery sent");
         Ok(Outcome::Sent)
+    }
+
+    /// The destination gas that the sender of the message at `index` paid to
+    /// the IGP of the origin chain.
+    async fn paid(&self, index: u32, id: B256, destination: u32) -> Result<U256> {
+        let domain = self.origin.domain;
+        let origin = self.chains.get(domain).ok_or(RelayError::NoChain(domain))?;
+        let leaf = self
+            .store
+            .leaf(domain, index)?
+            .ok_or(RelayError::NoDispatch {
+                domain,
+                index,
+                block: 0,
+            })?;
+        paid_gas(&origin, id, destination, leaf.block)
+            .await
+            .inspect_err(|_| origin.rotate())
     }
 
     /// The checks before a send. `Break`: the message is delivered, or this
