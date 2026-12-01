@@ -360,7 +360,8 @@ The call has these parts:
   check.
 
 The two lists hold 23 addresses together. A validator that a quorum names in
-a list gets a liveness miss. A validator that gave a report and did not name
+`notServing` gets a liveness miss. A validator that a quorum names in
+`notDelivered` gets no miss: the controller only shows it in the event. A validator that gave a report and did not name
 a validator that a quorum named in `notServing` gets a miss too. `notDelivered`
 has no such rule: the delivery check uses `reorg_period` of the local
 configuration, so two honest daemons can get different results. When a check did not run, the daemon tries
