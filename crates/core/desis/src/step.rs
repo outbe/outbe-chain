@@ -47,9 +47,9 @@ impl outbe_primitives::block::ProtocolModule for DesisModule {
     }
 }
 
-/// Runs the auctions when the wake time came, then one cleanup page. Each part rolls back alone on
-/// a revert, a halt or its budget, and the next block tries it again. Any other error fails the
-/// block.
+/// Runs the auctions when the wake time came, then one cleanup page. A part that fails rolls back
+/// alone, and the next block tries it again. Only a failure of this node, or the step running out
+/// of gas, ends the step.
 pub(crate) fn run(ctx: &BlockRuntimeContext<'_>) -> Result<()> {
     let now = ctx.block.timestamp;
     if crate::runtime::wake_due(&ctx.storage, now)? {
@@ -94,16 +94,22 @@ pub(crate) fn isolated(
         PART_GAS_SAMPLES.with(|samples| samples.borrow_mut().push((part, consumed)));
     }
     match result {
-        Err(
-            error @ (PrecompileError::Revert(_)
-            | PrecompileError::RevertBytes(_)
-            | PrecompileError::TriggerBudgetExceeded { .. }
-            | PrecompileError::Halt(_)
-            | PrecompileError::WriteProtection),
-        ) => {
-            tracing::warn!(target: "outbe::desis", part, block_number = ctx.block.block_number, error = ?error, "desis step part rolled back");
+        Err(error) if !ends_the_step(&error) => {
+            tracing::error!(target: "outbe::desis", part, block_number = ctx.block.block_number, error = ?error, "desis step part rolled back");
             Ok(())
         }
         result => result,
     }
+}
+
+/// A failure of this node, a corrupt read of its own store, a misused work budget, or the step out
+/// of gas. Every other failure rolls back only its part.
+fn ends_the_step(error: &PrecompileError) -> bool {
+    error.is_node_local()
+        || matches!(
+            error,
+            PrecompileError::BodyReadCorruption(_)
+                | PrecompileError::TriggerScope(_)
+                | PrecompileError::OutOfGas
+        )
 }

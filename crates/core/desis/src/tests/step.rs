@@ -1,4 +1,5 @@
-//! The parts of the block step of Desis roll back a recoverable failure without masking corruption.
+//! A part of the block step of Desis that fails rolls back alone; only a failure of the node ends
+//! the step.
 
 use super::*;
 use outbe_primitives::block::{BlockContext, BlockRuntimeContext};
@@ -85,34 +86,47 @@ fn a_revert_a_budget_overrun_and_a_panic_roll_the_part_back() {
 }
 
 #[test]
-fn a_corrupt_cleanup_queue_fails_the_block() {
+fn a_corrupt_cleanup_queue_rolls_back_only_the_cleanup() {
     metered_storage(|s| {
         let ctx = block(&s);
-        ctx.storage
-            .contract::<DesisContract>()
-            .cleanup_tail
-            .write(MARK_DAY)
-            .unwrap();
-        assert!(matches!(
-            crate::step::run(&ctx),
-            Err(PrecompileError::Fatal(_))
-        ));
+        let contract = ctx.storage.contract::<DesisContract>();
+        contract.cleanup_tail.write(MARK_DAY).unwrap();
+        crate::step::run(&ctx).unwrap();
+        assert_eq!(contract.cleanup_tail.read().unwrap(), MARK_DAY);
+        assert_eq!(contract.cleanup_head.read().unwrap(), 0);
+        assert_ne!(contract.next_wake_at.read().unwrap(), 0);
     });
 }
 
 #[test]
-fn fatal_node_local_and_out_of_gas_errors_are_not_recoverable() {
+fn a_fatal_error_rolls_back_only_its_part() {
     metered_storage(|s| {
         let ctx = block(&s);
         for error in [
             PrecompileError::Fatal("fatal".into()),
             PrecompileError::FatalWithCause(Box::new(PrecompileError::revert("cause"))),
+            PrecompileError::SubCall(outbe_primitives::storage::SubCallError::NotAvailable),
+            PrecompileError::Unsupported,
+        ] {
+            crate::step::isolated(&ctx, Some(100_000), "test", |ctx| {
+                write_page(ctx)?;
+                Err(error)
+            })
+            .unwrap();
+            assert!(rolled_back(&ctx));
+        }
+    });
+}
+
+#[test]
+fn a_failure_of_the_node_or_the_step_out_of_gas_ends_the_step() {
+    metered_storage(|s| {
+        let ctx = block(&s);
+        for error in [
             PrecompileError::OutOfGas,
             PrecompileError::Storage("backend".into()),
             PrecompileError::BodyReadCorruption("body".into()),
             PrecompileError::EnclaveUnavailable("unavailable".into()),
-            PrecompileError::SubCall(outbe_primitives::storage::SubCallError::NotAvailable),
-            PrecompileError::Unsupported,
         ] {
             let expected = std::mem::discriminant(&error);
             let actual = crate::step::isolated(&ctx, Some(100_000), "test", |ctx| {

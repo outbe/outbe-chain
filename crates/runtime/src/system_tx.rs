@@ -85,6 +85,11 @@ pub const ORACLE_SLASH_STEP_GAS_LIMIT: u64 = 701_035_000;
 pub const HYPERLANE_STEP_GAS_LIMIT: u64 = 1_362_315_000;
 /// 64 sends through CrosschainBridge, each with its quote, its IGP payment and its dispatch.
 pub const INTEX_OUTBOX_STEP_GAS_LIMIT: u64 = 200_000_000;
+/// The outbox limit plus the work budgets of the auctions and of the cleanup of Desis.
+pub const DESIS_STEP_GAS_LIMIT: u64 = INTEX_OUTBOX_STEP_GAS_LIMIT
+    + outbe_desis::constants::ADVANCE_AUCTIONS_BUDGET_GAS
+    + outbe_desis::constants::CLEARING_BUDGET_GAS
+    + outbe_desis::constants::CLEANUP_BUDGET_GAS;
 /// Bounds factory work while retaining headroom for wide first-write batches and nested calls.
 pub const END_BLOCK_FACTORY_STEP_GAS_LIMIT: u64 = 500_000_000;
 
@@ -123,7 +128,9 @@ pub const BEGIN_BLOCK_ORDER: &[ProtocolStep] = &[
         .soft_fail()
         .with_gas_limit(HYPERLANE_STEP_GAS_LIMIT),
     begin_step::<outbe_cycle::CycleModule>().with_validators(),
-    begin_step::<outbe_desis::DesisModule>(),
+    begin_step::<outbe_desis::DesisModule>()
+        .soft_fail()
+        .with_gas_limit(DESIS_STEP_GAS_LIMIT),
     begin_step::<outbe_intexfactory::IntexFactoryOutboxModule>()
         .soft_fail()
         .with_gas_limit(INTEX_OUTBOX_STEP_GAS_LIMIT),
