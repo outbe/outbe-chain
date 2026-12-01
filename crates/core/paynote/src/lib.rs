@@ -2,11 +2,8 @@
 //!
 //! A **deposit** does these steps:
 //! 1. The pool pulls the ERC20 from the caller and keeps it.
-//! 2. It appends a locked transfer note to a depth-32 incremental Merkle tree.
-//!
-//! The depositor names the recipient in the lock, as in a transfer. They name
-//! themselves to deposit for themselves. `IPayNote.resolveTransfer` turns the
-//! locked note into an ordinary note that can be spent.
+//! 2. It appends an ordinary note to a depth-32 incremental Merkle tree, under
+//!    the note serial the depositor supplies.
 //!
 //! The runtime derives the commitment from the transfer it actually performed.
 //! The circuit binds the asset in the *commitment* rather than the serial
@@ -32,8 +29,8 @@
 //! to that recipient, as the ERC20 of the note or as native COEN.
 //!
 //! A spend or a withdrawal also takes an `outbe.paynote.claim_spend` proof,
-//! which spends a locked transfer note directly. Thus the holder of a deposit
-//! or a transfer pays with one proof and no `IPayNote.resolveTransfer` first.
+//! which spends a locked transfer note directly. Thus the recipient of a
+//! transfer pays with one proof and no `IPayNote.resolveTransfer` first.
 //! The rest of the locked note becomes an ordinary change note under a serial
 //! the prover picks.
 //!
@@ -50,7 +47,7 @@
 //! The pool hides who owns a note. It cannot hide who sends a transaction, so
 //! the two parties of a payment can still learn each other's address:
 //! - The recipient knows the locked commitment. They see the sender of the
-//!   `deposit` or the `transfer` that created it.
+//!   `transfer` that created it.
 //! - The sender chose `rho`, so they know the nullifier of the locked note.
 //!   They see the sender of the transaction that resolves it. With an
 //!   `outbe.paynote.claim_spend` proof they also see the recipient of the

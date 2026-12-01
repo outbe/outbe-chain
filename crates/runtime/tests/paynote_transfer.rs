@@ -2,10 +2,9 @@
 //! `IPayNote.resolveTransfer`.
 //!
 //! Runs the whole transfer flow through the real EVM with real proofs, on
-//! native COEN notes. Alice deposits for herself, locks part of the note to
-//! Bob's public key, and the locked note is then accepted, declined or
-//! refunded. Alice also deposits straight to Bob, with no transfer proof, and
-//! Bob withdraws from that deposit with one proof.
+//! native COEN notes. Alice deposits a note, locks part of it to Bob's public
+//! key, and the locked note is then accepted, declined or refunded. Bob also
+//! withdraws straight from the locked note with one proof.
 //!
 //! What this pins that unit tests cannot:
 //!   * the note an accept, decline or refund creates is an ordinary note: its
@@ -22,8 +21,8 @@ use outbe_paynote::hash::note_sn;
 use outbe_paynote::precompile::IPayNote;
 use outbe_paynote::runtime::PAYNOTE_TRANSFER_TIMELOCK_SECS;
 use outbe_paynote::test_support::{
-    change_note, claim_proof, claim_spend_proof, locked_note, note, self_claim, self_deposit,
-    spend_proof, transfer_proof, LockedNote, Note,
+    change_note, claim_proof, claim_spend_proof, deposit_call, locked_note, note, spend_proof,
+    transfer_proof, LockedNote, Note,
 };
 use outbe_paynote::{Field, PayNoteTree};
 use outbe_primitives::chain::CHAIN_ID;
@@ -46,10 +45,9 @@ const BOB_KEY: u64 = 21;
 const ALICE_REFUND_KEY: u64 = 22;
 /// Key of the note Bob accepts into.
 const BOB_NOTE_KEY: u64 = 23;
-/// Leaves after the transfer: Alice's deposit, her note, the locked note, her
-/// change.
-const LOCKED_LEAF: u32 = 2;
-const RESOLVED_LEAF: u32 = 4;
+/// Leaves after the transfer: Alice's note, the locked note, her change.
+const LOCKED_LEAF: u32 = 1;
+const RESOLVED_LEAF: u32 = 3;
 
 fn call(world: &mut EvmWorld, caller: Address, value: U256, calldata: Vec<u8>) -> bool {
     let input = SubCallInput {
@@ -104,20 +102,19 @@ fn locked_to_bob() -> LockedNote {
     )
 }
 
-/// Alice deposits `NOTE_AMOUNT` of native COEN for herself, accepts it, and
-/// locks `SENT` of it to Bob. Returns the world, the pool tree and the locked
+/// Alice deposits a note of `NOTE_AMOUNT` native COEN and locks `SENT` of it
+/// to Bob. Returns the world, the pool tree and the locked
 /// note.
 fn transferred() -> (EvmWorld, PayNoteTree, LockedNote) {
     let mut world = world();
     let amount = U256::from(NOTE_AMOUNT);
-    let (deposit, deposited) = self_deposit(CHAIN_ID, ALICE_KEY, TIMESTAMP, Address::ZERO, amount);
+    let (deposit, source) = deposit_call(CHAIN_ID, ALICE_KEY, Address::ZERO, amount);
     assert!(call(&mut world, ALICE, amount, deposit.abi_encode()));
     let mut tree = outbe_paynote::client::new_tree(CHAIN_ID).unwrap();
-    let (claim, source) = self_claim(CHAIN_ID, &mut tree, ALICE_KEY, &deposited);
-    assert!(call(&mut world, RELAYER, U256::ZERO, claim.abi_encode()));
+    tree.append(source.commitment).unwrap();
 
     let locked = locked_to_bob();
-    let proof = transfer_proof(CHAIN_ID, &tree, 1, &source, &locked);
+    let proof = transfer_proof(CHAIN_ID, &tree, 0, &source, &locked);
     let transfer = IPayNote::transferCall {
         proof: proof.into(),
     };
@@ -220,71 +217,24 @@ fn the_sender_refunds_only_after_the_timelock() {
     withdraw_all(&mut world, tree, &refund, ALICE);
 }
 
-/// A deposit names its recipient. Thus Alice pays Bob in one call and with no
-/// proof, and Bob accepts the note as he accepts a transfer.
+/// Bob withdraws part of a transfer with one proof and no accept first. The
+/// rest stays in the pool as his change note.
 #[test]
-fn a_deposit_to_the_recipient_is_accepted_and_withdrawn() {
-    let mut world = world();
-    let locked = locked_to_bob();
-    let deposit = IPayNote::depositCall {
-        asset: Address::ZERO,
-        amount: locked.amount,
-        lock: field_to_b256(&locked.lock).unwrap(),
-        deadline: DEADLINE,
-    };
-    assert!(call(&mut world, ALICE, locked.amount, deposit.abi_encode()));
-    let mut tree = outbe_paynote::client::new_tree(CHAIN_ID).unwrap();
-    tree.append(locked.commitment).unwrap();
-
-    // Alice is the sender, so she cannot take the deposit back before the
-    // deadline.
-    let refunded = note(CHAIN_ID, ALICE_REFUND_KEY, Address::ZERO, locked.amount);
-    let refund_auth = (ALICE_REFUND_KEY, DEADLINE);
-    let proof = claim_proof(CHAIN_ID, &tree, 0, &locked, refund_auth, &refunded);
-    let data = IPayNote::resolveTransferCall {
-        proof: proof.into(),
-    };
-    assert!(!call(&mut world, RELAYER, U256::ZERO, data.abi_encode()));
-
-    let claimed = note(CHAIN_ID, BOB_NOTE_KEY, Address::ZERO, locked.amount);
-    let proof = claim_proof(CHAIN_ID, &tree, 0, &locked, (BOB_KEY, 0), &claimed);
-    let data = IPayNote::resolveTransferCall {
-        proof: proof.into(),
-    };
-    assert!(call(&mut world, RELAYER, U256::ZERO, data.abi_encode()));
-    tree.append(claimed.commitment).unwrap();
-
-    let context = withdraw_context(BOB).unwrap();
-    let proof = spend_proof(CHAIN_ID, &tree, 1, &claimed, context, claimed.amount);
-    let data = IPayNote::withdrawCall {
-        proof: proof.into(),
-        recipient: BOB,
-    };
-    assert!(call(&mut world, RELAYER, U256::ZERO, data.abi_encode()));
-    assert_eq!(native_balance(&mut world, BOB), locked.amount);
-    assert_eq!(native_balance(&mut world, PAYNOTE_ADDRESS), U256::ZERO);
-}
-
-/// Bob withdraws part of Alice's deposit with one proof and no accept first.
-/// The rest stays in the pool as his change note.
-#[test]
-fn the_recipient_withdraws_from_a_deposit_with_one_proof() {
-    let mut world = world();
-    let locked = locked_to_bob();
-    let deposit = IPayNote::depositCall {
-        asset: Address::ZERO,
-        amount: locked.amount,
-        lock: field_to_b256(&locked.lock).unwrap(),
-        deadline: DEADLINE,
-    };
-    assert!(call(&mut world, ALICE, locked.amount, deposit.abi_encode()));
-    let mut tree = outbe_paynote::client::new_tree(CHAIN_ID).unwrap();
-    tree.append(locked.commitment).unwrap();
+fn the_recipient_withdraws_from_a_transfer_with_one_proof() {
+    let (mut world, mut tree, locked) = transferred();
+    let pool = U256::from(NOTE_AMOUNT);
     let paid = U256::from(150);
     let spend = |auth, recipient: Address| {
         let payment = (withdraw_context(recipient).unwrap(), paid);
-        let (proof, change) =
-            claim_spend_proof(CHAIN_ID, &tree, 0, &locked, auth, payment, BOB_NOTE_KEY);
+        let (proof, change) = claim_spend_proof(
+            CHAIN_ID,
+            &tree,
+            LOCKED_LEAF,
+            &locked,
+            auth,
+            payment,
+            BOB_NOTE_KEY,
+        );
         let data = IPayNote::withdrawCall {
             proof: proof.into(),
             recipient,
@@ -300,22 +250,29 @@ fn the_recipient_withdraws_from_a_deposit_with_one_proof() {
     let (withdraw, change) = spend((BOB_KEY, 0), BOB);
     assert!(call(&mut world, RELAYER, U256::ZERO, withdraw.clone()));
     assert_eq!(native_balance(&mut world, BOB), paid);
-    assert_eq!(
-        native_balance(&mut world, PAYNOTE_ADDRESS),
-        locked.amount - paid
-    );
+    assert_eq!(native_balance(&mut world, PAYNOTE_ADDRESS), pool - paid);
     assert!(is_spent(&mut world, locked.nullifier));
     assert!(!call(&mut world, RELAYER, U256::ZERO, withdraw));
 
     // The change is an ordinary note: Bob withdraws the rest of it.
     tree.append(change.commitment).unwrap();
     let context = withdraw_context(BOB).unwrap();
-    let proof = spend_proof(CHAIN_ID, &tree, 1, &change, context, change.amount);
+    let proof = spend_proof(
+        CHAIN_ID,
+        &tree,
+        RESOLVED_LEAF,
+        &change,
+        context,
+        change.amount,
+    );
     let data = IPayNote::withdrawCall {
         proof: proof.into(),
         recipient: BOB,
     };
     assert!(call(&mut world, RELAYER, U256::ZERO, data.abi_encode()));
     assert_eq!(native_balance(&mut world, BOB), locked.amount);
-    assert_eq!(native_balance(&mut world, PAYNOTE_ADDRESS), U256::ZERO);
+    assert_eq!(
+        native_balance(&mut world, PAYNOTE_ADDRESS),
+        pool - locked.amount
+    );
 }

@@ -20,7 +20,7 @@ use outbe_evm::test_support::{install_code, runtime_code, seed_storage, EvmWorld
 use outbe_paynote::api::withdraw_context;
 use outbe_paynote::precompile::IPayNote;
 use outbe_paynote::test_support::{
-    change_note, merge_proof, note, self_claim, self_deposit, spend_proof, Note,
+    change_note, deposit_call, merge_proof, note, spend_proof, Note,
 };
 use outbe_paynote::PayNoteTree;
 use outbe_primitives::chain::CHAIN_ID;
@@ -110,20 +110,14 @@ fn succeeded(out: &SubCallOutput) -> bool {
     matches!(out.status, SubCallStatus::Success)
 }
 
-/// `ALICE` deposits `NOTE_AMOUNT` in `asset` for herself and accepts it into a
-/// note under spend key `key`. `tree` gains the locked leaf, then the note.
+/// `ALICE` deposits `NOTE_AMOUNT` in `asset` as a note under spend key `key`.
+/// `tree` gains the note.
 fn deposit(world: &mut EvmWorld, tree: &mut PayNoteTree, key: u64, asset: Address) -> Note {
     let amount = U256::from(NOTE_AMOUNT);
-    let (deposit, locked) = self_deposit(CHAIN_ID, key, TIMESTAMP, asset, amount);
+    let (deposit, paid) = deposit_call(CHAIN_ID, key, asset, amount);
     let value = if asset.is_zero() { amount } else { U256::ZERO };
     assert!(succeeded(&call(world, ALICE, value, deposit.abi_encode())));
-    let (claim, paid) = self_claim(CHAIN_ID, tree, key, &locked);
-    assert!(succeeded(&call(
-        world,
-        RELAYER,
-        U256::ZERO,
-        claim.abi_encode()
-    )));
+    tree.append(paid.commitment).unwrap();
     paid
 }
 
@@ -135,7 +129,7 @@ fn deposit_and_prove(world: &mut EvmWorld, asset: Address, recipient: Address) -
     let proof = spend_proof(
         CHAIN_ID,
         &tree,
-        1,
+        0,
         &paid,
         withdraw_context(recipient).unwrap(),
         U256::from(SPEND_AMOUNT),
@@ -194,7 +188,7 @@ fn an_erc20_withdrawal_pays_the_bound_recipient_once_and_keeps_the_change() {
     assert_eq!(balances(&mut world), funded);
     assert_eq!(
         world.view(ALICE, PAYNOTE_ADDRESS, IPayNote::leafCountCall {}),
-        2
+        1
     );
 
     let out = withdraw(&mut world, &proof, BOB);
@@ -280,7 +274,7 @@ fn merged_native_notes_withdraw_as_one_note() {
     let proof = spend_proof(
         CHAIN_ID,
         &tree,
-        4,
+        2,
         &merged,
         withdraw_context(BOB).unwrap(),
         spend,

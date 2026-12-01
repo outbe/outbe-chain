@@ -77,7 +77,7 @@ pub fn dispatch(
                         storage.clone(),
                         caller,
                         (c.asset, c.amount, value),
-                        (c.lock, c.deadline),
+                        c.noteSn,
                     )
                 },
             ),
