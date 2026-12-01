@@ -69,7 +69,8 @@ pub(crate) fn set_target_chain(
     chain_id: u32,
     mode: TargetMode,
 ) -> Result<()> {
-    let current = targets::target_mode(storage, chain_id)?.unwrap_or(TargetMode::Off);
+    let entry = targets::target_mode(storage, chain_id)?;
+    let current = entry.unwrap_or(TargetMode::Off);
     if current == mode {
         return Err(DesisError::TargetChainModeUnchanged(chain_id, mode as u8).into());
     }
@@ -80,13 +81,11 @@ pub(crate) fn set_target_chain(
         if ism.is_zero() {
             return Err(DesisError::TargetChainUnknownToHyperlane(chain_id).into());
         }
-        if IntexFactoryContract::new(storage.clone())
-            .outbox()
-            .len(chain_id)?
-            != 0
-            || DesisContract::new(storage.clone()).outbox().len(chain_id)? != 0
-        {
+        if !outboxes_empty(storage, chain_id)? {
             return Err(DesisError::TargetChainOutboxNotEmpty(chain_id).into());
+        }
+        if entry.is_none() && targets::is_full(storage)? {
+            free_an_entry(storage)?;
         }
     }
     if mode == TargetMode::Off {
@@ -100,6 +99,24 @@ pub(crate) fn set_target_chain(
         }
     }
     targets::set_target_chain(storage, chain_id, mode)
+}
+
+fn outboxes_empty(storage: &StorageHandle<'_>, chain_id: u32) -> Result<bool> {
+    Ok(IntexFactoryContract::new(storage.clone())
+        .outbox()
+        .len(chain_id)?
+        == 0
+        && DesisContract::new(storage.clone()).outbox().len(chain_id)? == 0)
+}
+
+/// Removes the first chain in Off with nothing left to drop; with none, the registry stays full.
+fn free_an_entry(storage: &StorageHandle<'_>) -> Result<()> {
+    for chain_id in targets::off_target_chains(storage)? {
+        if outboxes_empty(storage, chain_id)? {
+            return targets::remove_off_target_chain(storage, chain_id);
+        }
+    }
+    Ok(())
 }
 
 /// Validator-only, zero-value vote target of Desis.

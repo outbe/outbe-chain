@@ -104,6 +104,31 @@ pub fn set_target_chain(
     )
 }
 
+/// Whether the registry has no room for a new chain.
+pub fn is_full(storage: &StorageHandle<'_>) -> Result<bool> {
+    let len = IntexFactoryContract::new(storage.clone())
+        .target_chains
+        .len()?;
+    Ok(len as usize >= MAX_TARGET_CHAINS)
+}
+
+/// Removes a chain in Off from the registry; the last entry takes its place.
+pub fn remove_off_target_chain(storage: &StorageHandle<'_>, chain_id: u32) -> Result<()> {
+    let list = IntexFactoryContract::new(storage.clone()).target_chains;
+    let words = list.read_all()?;
+    let Some((index, _)) = (0u32..)
+        .zip(&words)
+        .find(|(_, word)| unpack_target(**word) == (chain_id, TargetMode::Off))
+    else {
+        return Err(IntexFactoryError::InvalidTargetChain(chain_id).into());
+    };
+    if let Some(&last) = words.last() {
+        list.set(index, last)?;
+    }
+    list.pop()?;
+    Ok(())
+}
+
 /// The chains in Off that the registry keeps.
 pub fn off_target_chains(storage: &StorageHandle<'_>) -> Result<Vec<u32>> {
     Ok(IntexFactoryContract::new(storage.clone())

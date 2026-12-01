@@ -340,6 +340,32 @@ fn the_registry_takes_no_zero_chain_and_no_seventeenth_entry() {
 }
 
 #[test]
+fn only_a_chain_in_off_leaves_the_registry() {
+    with_factory(|s| {
+        register(
+            &s,
+            &[
+                (97, TargetMode::Off),
+                (98, TargetMode::Series),
+                (99, TargetMode::Auctions),
+            ],
+        );
+        assert!(targets::remove_off_target_chain(&s, 98).is_err());
+        targets::remove_off_target_chain(&s, 97).unwrap();
+        assert_eq!(
+            IntexFactoryContract::new(s.clone())
+                .target_chains
+                .read_all()
+                .unwrap(),
+            vec![
+                pack_target(99, TargetMode::Auctions),
+                pack_target(98, TargetMode::Series)
+            ]
+        );
+    });
+}
+
+#[test]
 fn a_chain_that_leaves_off_gets_each_live_series_once_with_its_call() {
     with_factory(|s| {
         let issued = open_series(&s, 7, EXPECTED_TRIGGER);

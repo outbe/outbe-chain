@@ -108,6 +108,53 @@ fn a_chain_leaves_off_only_when_hyperlane_knows_it_and_its_outboxes_are_empty() 
 }
 
 #[test]
+fn a_new_chain_takes_the_entry_of_an_off_chain_with_nothing_left_to_drop() {
+    const QUEUED: u32 = 2;
+    const DRAINED: u32 = 3;
+    with_targets(&[SRC_CHAIN], |s| {
+        targets::set_target_chain(&s, QUEUED, TargetMode::Off).unwrap();
+        targets::set_target_chain(&s, DRAINED, TargetMode::Off).unwrap();
+        for chain in 4..=16 {
+            targets::set_target_chain(&s, chain, TargetMode::Series).unwrap();
+        }
+        s.contract::<DesisContract>()
+            .outbox()
+            .push(message(QUEUED))
+            .unwrap();
+        known_to_hyperlane(&s, JOINING);
+        known_to_hyperlane(&s, JOINING + 1);
+
+        set_target_chain(&s, JOINING, TargetMode::Series).unwrap();
+
+        assert_eq!(targets::target_mode(&s, DRAINED).unwrap(), None);
+        assert_eq!(
+            targets::target_mode(&s, 16).unwrap(),
+            Some(TargetMode::Series),
+            "the last entry moves into the freed one"
+        );
+        assert_eq!(
+            targets::target_mode(&s, QUEUED).unwrap(),
+            Some(TargetMode::Off)
+        );
+        assert_eq!(
+            targets::target_mode(&s, JOINING).unwrap(),
+            Some(TargetMode::Series)
+        );
+        assert!(targets::is_full(&s).unwrap());
+        assert_eq!(
+            set_target_chain(&s, JOINING + 1, TargetMode::Series)
+                .unwrap_err()
+                .to_string(),
+            PrecompileError::from(
+                outbe_intexfactory::errors::IntexFactoryError::TooManyTargetChains
+            )
+            .to_string(),
+            "an Off chain with messages left keeps its entry"
+        );
+    });
+}
+
+#[test]
 fn a_chain_goes_to_off_only_from_series_and_with_no_open_day() {
     with_targets(&[SRC_CHAIN], |s| {
         refused(
