@@ -5,19 +5,23 @@ import {console2} from "forge-std/console2.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 
+import {DeployScript} from "@shared/DeployScript.sol";
 import {SALT_VERSION} from "@shared/SaltVersion.sol";
 import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
 import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
 import {LayerZeroGatewayAdapter} from "src/adapters/LayerZeroGatewayAdapter.sol";
 import {DeployAdapters} from "./1_DeployAdapters.s.sol";
 import {DeployBridge} from "./2_DeployBridge.s.sol";
-import {HandOver, IEndpointDelegates} from "./4_HandOver.s.sol";
+
+interface IEndpointDelegates {
+    function delegates(address oapp) external view returns (address);
+}
 
 /// @dev Deploys the hub on one chain, then reads every owner and remote back:
 ///   1. Adapters - each deployed only when its endpoint env is set (`LZ_ENDPOINT` / `HYPERLANE_MAILBOX`),
 ///      with the adapters of the chains of `REMOTE_CHAIN_IDS`, this one included (Outbe is its own target)
 ///   2. Bridge, with the active gateway and the hubs of the same chains
-/// The owner of each contract, and the LayerZero OApp delegate, is governance (see HandOver), or the
+/// The owner of each contract, and the LayerZero OApp delegate, is governance (see DeployScript), or the
 /// deployer with `KEEP_DEPLOYER_AS_OWNER`. The remote addresses equal the local CREATE3 addresses,
 /// so they are known before the other chains are deployed. A proxy that already exists is kept,
 /// and a re-run only checks. This script does not deploy the CREATE3 factory.
@@ -27,7 +31,7 @@ import {HandOver, IEndpointDelegates} from "./4_HandOver.s.sol";
 ///   Outbe unless `KEEP_DEPLOYER_AS_OWNER` is true.
 /// Optional: `ACTIVE_GATEWAY` ("lz" | "hyperlane"), `REMOTE_CHAIN_IDS` (csv), `REMOTE_EIDS` (csv,
 ///   parallel) for LayerZero, `KEEP_DEPLOYER_AS_OWNER`.
-contract DeployAll is DeployAdapters, DeployBridge, HandOver {
+contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
     struct Config {
         address owner;
         address lzEndpoint;
@@ -44,7 +48,7 @@ contract DeployAll is DeployAdapters, DeployBridge, HandOver {
         address gateway;
     }
 
-    function run() public override(DeployAdapters, DeployBridge, HandOver) {
+    function run() public override(DeployAdapters, DeployBridge) {
         uint256 deployerPk = vm.envUint("DEPLOYER_PK");
         string memory salt = vm.envOr("CONTRACT_SALT", SALT_VERSION);
         address factory = vm.envAddress("CREATE3_FACTORY_ADDRESS");

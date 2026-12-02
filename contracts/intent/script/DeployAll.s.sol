@@ -5,6 +5,7 @@ import {console2} from "forge-std/console2.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 
+import {DeployScript} from "@shared/DeployScript.sol";
 import {SALT_VERSION} from "@shared/SaltVersion.sol";
 import {IntentAuction} from "../src/IntentAuction.sol";
 import {SolverEscrow} from "../src/SolverEscrow.sol";
@@ -14,7 +15,7 @@ import {IntentRouter} from "../src/router/IntentRouter.sol";
 import {DeploySolverEscrow} from "./1_DeploySolverEscrow.s.sol";
 import {DeployAuction} from "./2_DeployAuction.s.sol";
 import {DeployRouter} from "./3_DeployRouter.s.sol";
-import {HandOver} from "./5_HandOver.s.sol";
+import {IntentCreate3} from "./IntentCreate3.sol";
 
 /// @dev Deploys the intent contracts on one chain, each a UUPS proxy at its CREATE3 address, then
 ///      reads every link, setting and owner back. Every link, remote router and setting comes with
@@ -24,13 +25,13 @@ import {HandOver} from "./5_HandOver.s.sol";
 ///   2. IntentAuction
 ///   3. RouterAllocator + IntentRouter, paired with the chains of `REMOTE_CHAIN_IDS`, this one included
 ///
-/// The owner is governance (see HandOver), or the deployer with `KEEP_DEPLOYER_AS_OWNER`.
+/// The owner is governance (see DeployScript), or the deployer with `KEEP_DEPLOYER_AS_OWNER`.
 ///
 /// Env: `DEPLOYER_PK`, `CONTRACT_SALT` (default SALT_VERSION), `CREATE3_FACTORY_ADDRESS`, `BRIDGE_ADDRESS`,
 ///   `COMPACT_ADDRESS`, `REMOTE_CHAIN_IDS`, `OUTBE_CHAIN_ID`, `OUTBE_RPC_URL` on a chain other than
 ///   Outbe; optional `COLLATERAL_BPS` (default 1000), `WCOEN_ADDRESS`, the auction settings of
 ///   DeployAuction and `KEEP_DEPLOYER_AS_OWNER`.
-contract DeployAll is DeployRouter, DeploySolverEscrow, DeployAuction, HandOver {
+contract DeployAll is DeployScript, DeployRouter, DeploySolverEscrow, DeployAuction {
     struct Config {
         address owner;
         address compact;
@@ -40,7 +41,7 @@ contract DeployAll is DeployRouter, DeploySolverEscrow, DeployAuction, HandOver 
         AuctionSettings auction;
     }
 
-    function run() public override(DeployRouter, DeploySolverEscrow, DeployAuction, HandOver) {
+    function run() public override(DeployRouter, DeploySolverEscrow, DeployAuction) {
         uint256 deployerPk = vm.envUint("DEPLOYER_PK");
         address deployer = vm.addr(deployerPk);
         string memory salt = vm.envOr("CONTRACT_SALT", SALT_VERSION);
@@ -53,7 +54,7 @@ contract DeployAll is DeployRouter, DeploySolverEscrow, DeployAuction, HandOver 
         deployAll(factory, salt, deployer, c);
         vm.stopBroadcast();
 
-        checkStack(stack(deployer), c);
+        checkStack(stack(factory, salt, deployer), c);
         console2.log("=== DeployAll complete ===");
     }
 
@@ -86,7 +87,18 @@ contract DeployAll is DeployRouter, DeploySolverEscrow, DeployAuction, HandOver 
         console2.log("IntentRouter:", router);
     }
 
-    /// @dev Reverts unless every proxy of `s` (see HandOver.stack) holds the links, settings and
+    /// @dev The five intent proxies of `deployer`, the Router last.
+    function stack(address factory, string memory salt, address deployer) public view returns (address[5] memory) {
+        return [
+            IntentCreate3.predict(factory, deployer, IntentCreate3.AUCTION, salt),
+            IntentCreate3.predict(factory, deployer, IntentCreate3.SOLVER_ESCROW, salt),
+            IntentCreate3.predict(factory, deployer, IntentCreate3.ROUTER_ALLOCATOR, salt),
+            IntentCreate3.predict(factory, deployer, IntentCreate3.SOLVER_ALLOCATOR, salt),
+            IntentCreate3.predict(factory, deployer, IntentCreate3.ROUTER, salt)
+        ];
+    }
+
+    /// @dev Reverts unless every proxy of `s` (see stack) holds the links, settings and
     ///      owner that `c` asks for.
     function checkStack(address[5] memory s, Config memory c) public view {
         (address auction, address escrow, address routerAllocator, address solverAllocator, address router) =

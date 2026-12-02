@@ -30,8 +30,7 @@ import {IntexCreate3} from "./IntexCreate3.sol";
 ///   5. IntexAuctionTargetRouter, for the Interchain Account of Outbe on this chain
 ///
 /// Hyperlane must know this chain before this runs. The owner is governance (CrosschainBridge on
-/// Outbe, its Interchain Account elsewhere), or the deployer with `KEEP_DEPLOYER_AS_OWNER`;
-/// 6_HandOver gives such a stack to governance later.
+/// Outbe, its Interchain Account elsewhere), or the deployer with `KEEP_DEPLOYER_AS_OWNER`.
 ///
 /// Env: `DEPLOYER_PK`, `CREATE3_FACTORY_ADDRESS`, `CONTRACT_SALT`, `OUTBE_CHAIN_ID`, `OUTBE_RPC_URL`,
 ///   `BRIDGE_ADDRESS`, `WCOEN_BRIDGE`, `COMPACT_ADDRESS`, `WCOEN_TOKEN`, `REMOTE_CHAIN_IDS`.

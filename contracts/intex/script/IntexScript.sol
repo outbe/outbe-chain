@@ -34,7 +34,7 @@ abstract contract IntexScript is DeployScript {
     ///      know this chain and its router first.
     function outbeAccount() public returns (address account) {
         uint32 domain = _domain(block.chainid);
-        account = _remoteAccount(domain);
+        account = _governanceAccount(domain);
         if (account == address(0)) revert NoOutbeAccount(domain);
     }
 
@@ -47,14 +47,5 @@ abstract contract IntexScript is DeployScript {
             Create3Factory(create3Factory()), IntexCreate3.salt(label, saltVersion()), implementation, initData
         );
         if (proxy != predicted) revert AddressMismatch(label, predicted, proxy);
-    }
-
-    function _governanceAccount(uint32 domain) internal override returns (address) {
-        return _remoteAccount(domain);
-    }
-
-    /// @dev `virtual` so a test harness can supply the Interchain Account.
-    function _remoteAccount(uint32 domain) internal virtual returns (address) {
-        return _readGovernanceAccount(domain);
     }
 }

@@ -17,9 +17,8 @@ import {SALT_VERSION} from "@shared/SaltVersion.sol";
 /// dropped on arrival (the bridge rejects them). They must be sent again from the source through
 /// the new gateway.
 ///
-/// After `4_HandOver`, governance owns the bridge, and a gateway switch is a governance proposal.
-/// This script works only while the deployer still owns the bridge (a local network, or a deploy
-/// that stopped before the hand-over).
+/// Governance owns the bridge, and a gateway switch is a governance proposal. This script works
+/// only while the deployer owns the bridge (a hub deployed with `KEEP_DEPLOYER_AS_OWNER`).
 ///
 /// Required env (DEPLOYER_PK must be the bridge owner):
 ///   DEPLOYER_PK, CONTRACT_SALT (default SALT_VERSION), CREATE3_FACTORY_ADDRESS, ACTIVE_GATEWAY ("lz" | "hyperlane").
