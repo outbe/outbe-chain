@@ -219,7 +219,8 @@ impl EnclaveRegistryContract<'_> {
         }
 
         // 5. The manifest and its provider.
-        let (provider_id, base_url_hash) = self.check_manifest(call.manifest.as_ref(), rm_digest)?;
+        let (provider_id, base_url_hash) =
+            self.check_manifest(call.manifest.as_ref(), rm_digest)?;
 
         // 6. The record.
         let block_number = self.storage.block_number()?;

@@ -76,14 +76,19 @@ impl EnclaveRegistryContract<'_> {
         vcek: &[u8],
         product: u8,
     ) -> Result<(B256, B256, u64, u8)> {
-        let fields =
-            verify_snp_report(report, vcek, product).map_err(|_| EnclaveRegistryError::ReportRefused)?;
+        let fields = verify_snp_report(report, vcek, product)
+            .map_err(|_| EnclaveRegistryError::ReportRefused)?;
         let line = fields.product.id();
         verify_identity_binding(&fields, enclave_pk, rm_digest)?;
         verify_report_policy(&fields)?;
         let chip = keccak256(fields.chip_id);
         self.verify_chip_and_tcb(chip, line, fields.reported_tcb)?;
-        Ok((keccak256(fields.measurement), chip, fields.reported_tcb, line))
+        Ok((
+            keccak256(fields.measurement),
+            chip,
+            fields.reported_tcb,
+            line,
+        ))
     }
 
     fn verify_chip_and_tcb(&self, chip: B256, line: u8, reported_tcb: u64) -> Result<()> {
