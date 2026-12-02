@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.30;
 
-import {Script} from "forge-std/Script.sol";
 import {console2} from "forge-std/console2.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 
 import {Create3Factory} from "@shared/Create3Factory.sol";
-import {CROSSCHAIN_BRIDGE, ICrosschainBridge} from "@precompiles/ICrosschainBridge.sol";
+import {DeployScript} from "@shared/DeployScript.sol";
 import {LayerZeroGatewayAdapter} from "src/adapters/LayerZeroGatewayAdapter.sol";
 import {SALT_VERSION} from "@shared/SaltVersion.sol";
 
@@ -22,11 +21,9 @@ interface IEndpointDelegates {
 ///      is a governance proposal.
 ///
 /// Required env: `DEPLOYER_PK` (the current owner), `CONTRACT_SALT` (default `SALT_VERSION`), `CREATE3_FACTORY_ADDRESS`,
-///   `OUTBE_CHAIN_ID`.
-/// Optional env: `LZ_ENDPOINT`, `HYPERLANE_MAILBOX` (select the adapters, as in the
-///   deploy), `OUTBE_RPC` (an `rpc_endpoints` alias, default `outbe-testnet`).
-contract HandOver is Script {
-    error DomainTooLarge(uint256 chainId);
+///   `OUTBE_CHAIN_ID`, and `OUTBE_RPC_URL` on a chain other than Outbe.
+/// Optional env: `LZ_ENDPOINT`, `HYPERLANE_MAILBOX` (select the adapters, as in the deploy).
+contract HandOver is DeployScript {
     error NotHandedOver(address target, address holder);
     error UnexpectedOwner(address target, address holder);
 
@@ -47,13 +44,6 @@ contract HandOver is Script {
         vm.startBroadcast(deployerPk);
         handOver(deployer, governance, _predict(factory, salt, deployer, "ERC7786Bridge"), lz, hl);
         vm.stopBroadcast();
-    }
-
-    /// @dev Governance on this chain: CrosschainBridge on Outbe, its Interchain Account elsewhere.
-    function governanceOwner() public returns (address) {
-        if (block.chainid == vm.envUint("OUTBE_CHAIN_ID")) return CROSSCHAIN_BRIDGE;
-        if (block.chainid > type(uint32).max) revert DomainTooLarge(block.chainid);
-        return _governanceAccount(uint32(block.chainid));
     }
 
     /// @dev Requires an active broadcast. Each contract must still belong to the deployer or already
@@ -87,22 +77,6 @@ contract HandOver is Script {
             if (all[i] != address(0)) _require(all[i], Ownable(all[i]).owner(), governance);
         }
         console2.log("handed over to governance:", governance);
-    }
-
-    /// @dev Asks CrosschainBridge on Outbe for its Interchain Account on `domain`. A fork cannot run
-    ///      the precompile, so this is a raw `eth_call` to the Outbe node, as in
-    ///      `contracts/tokens/script/routes/BaseRoute.sol`. `virtual` so a test harness can supply
-    ///      the account.
-    function _governanceAccount(uint32 domain) internal virtual returns (address) {
-        string memory params = string.concat(
-            '[{"to":"',
-            vm.toString(CROSSCHAIN_BRIDGE),
-            '","data":"',
-            vm.toString(abi.encodeCall(ICrosschainBridge.remoteAccount, (domain))),
-            '"},"latest"]'
-        );
-        string memory outbe = vm.envOr("OUTBE_RPC", string("outbe-testnet"));
-        return abi.decode(vm.rpc(outbe, "eth_call", params), (address));
     }
 
     function _require(address target, address holder, address governance) private pure {

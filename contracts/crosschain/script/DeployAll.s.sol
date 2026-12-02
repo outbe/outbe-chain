@@ -20,11 +20,11 @@ import {SALT_VERSION} from "@shared/SaltVersion.sol";
 /// Remote addresses are deterministic, so step 3 is safe even before other chains are deployed.
 ///
 /// Required env: `DEPLOYER_PK`, `CONTRACT_SALT` (default `SALT_VERSION`), `CREATE3_FACTORY_ADDRESS`, `OUTBE_CHAIN_ID`, at
-///   least one of `LZ_ENDPOINT` / `HYPERLANE_MAILBOX`.
+///   least one of `LZ_ENDPOINT` / `HYPERLANE_MAILBOX`, and `OUTBE_RPC_URL` on a chain other than Outbe
+///   unless `KEEP_DEPLOYER_AS_OWNER` is true.
 /// Optional: `ACTIVE_GATEWAY` ("lz" | "hyperlane"),
 ///   `REMOTE_CHAIN_IDS` (csv, step 3 is a no-op if unset), `REMOTE_EIDS` (csv, parallel) for
 ///   LayerZero,
-///   `OUTBE_RPC` (an `rpc_endpoints` alias to read the governance account, default `outbe-testnet`),
 ///   `KEEP_DEPLOYER_AS_OWNER` (skip step 4 and keep the deployer as the owner. Run `4_HandOver`
 ///   later).
 contract DeployAll is DeployAdapters, DeployBridge, ConfigureBridge, HandOver {

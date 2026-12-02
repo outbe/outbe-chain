@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {Script} from "forge-std/Script.sol";
 import {console2} from "forge-std/console2.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
-import {CROSSCHAIN_BRIDGE, ICrosschainBridge} from "@precompiles/ICrosschainBridge.sol";
+import {DeployScript} from "@shared/DeployScript.sol";
 import {SALT_VERSION} from "@shared/SaltVersion.sol";
 import {IntentCreate3} from "./IntentCreate3.sol";
 
@@ -18,8 +17,7 @@ import {IntentCreate3} from "./IntentCreate3.sol";
 /// Required env: `DEPLOYER_PK` (the current owner), `OUTBE_CHAIN_ID`, `CREATE3_FACTORY_ADDRESS`,
 ///   `CONTRACT_SALT` (default `SALT_VERSION`), and on another chain `OUTBE_RPC_URL`. The contract
 ///   addresses come from CREATE3.
-contract HandOver is Script {
-    error DomainTooLarge(uint256 chainId);
+contract HandOver is DeployScript {
     error NotHandedOver(address target, address owner);
 
     function run() public virtual {
@@ -37,13 +35,6 @@ contract HandOver is Script {
         handOver(governance, owned);
         vm.stopBroadcast();
         console2.log("handed over to governance:", governance);
-    }
-
-    /// @dev Governance on this chain: CrosschainBridge on Outbe, its Interchain Account elsewhere.
-    function governanceOwner() public returns (address) {
-        if (block.chainid == vm.envUint("OUTBE_CHAIN_ID")) return CROSSCHAIN_BRIDGE;
-        if (block.chainid > type(uint32).max) revert DomainTooLarge(block.chainid);
-        return _governanceAccount(uint32(block.chainid));
     }
 
     /// @dev Requires an active broadcast from the current owner. A contract that governance
@@ -67,19 +58,5 @@ contract HandOver is Script {
             IntentCreate3.predict(factory, deployer, IntentCreate3.SOLVER_ALLOCATOR, salt),
             IntentCreate3.predict(factory, deployer, IntentCreate3.ROUTER, salt)
         ];
-    }
-
-    /// @dev Asks CrosschainBridge on Outbe for its Interchain Account on `domain`. A fork cannot run
-    ///      the precompile, so this is a raw `eth_call` to the Outbe node. `virtual` so a test
-    ///      harness can supply the account.
-    function _governanceAccount(uint32 domain) internal virtual returns (address) {
-        string memory params = string.concat(
-            '[{"to":"',
-            vm.toString(CROSSCHAIN_BRIDGE),
-            '","data":"',
-            vm.toString(abi.encodeCall(ICrosschainBridge.remoteAccount, (domain))),
-            '"},"latest"]'
-        );
-        return abi.decode(vm.rpc(vm.envString("OUTBE_RPC_URL"), "eth_call", params), (address));
     }
 }
