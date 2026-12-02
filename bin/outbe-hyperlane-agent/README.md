@@ -358,6 +358,8 @@ The call has these parts:
   not later than the delivery. Each relayer serves the hash of its
   transaction as `attempt_<index>.json`. The transaction can be a failed one:
   the relayer with the first turn sends it also when the dry run fails.
+  When the check finds more than half of the other validators, the daemon
+  names nobody: that is an overload of the relayers.
   The message is ready at the time of the origin block that makes its block
   final (`reorg_period` blocks later). Only chain data decides, so every
   daemon gets the same result. An origin with a finality tag has no delivery

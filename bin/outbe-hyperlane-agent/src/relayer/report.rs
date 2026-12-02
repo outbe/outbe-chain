@@ -16,6 +16,7 @@ use alloy_rpc_types::TransactionTrait as _;
 use alloy_sol_types::SolCall;
 use eyre::{eyre, Result};
 use futures::future::join_all;
+use tracing::warn;
 
 use crate::abi::IMailbox;
 use crate::client::eth_call;
@@ -112,6 +113,9 @@ impl ReportChecks {
     /// at the first message whose first turn that validator has. This
     /// validator does not check itself.
     ///
+    /// When the check finds more than half of the other validators, the
+    /// result is empty: see [`most_are_named`].
+    ///
     /// An error means that the check did not run.
     pub async fn not_delivered(
         &self,
@@ -155,6 +159,16 @@ impl ReportChecks {
             {
                 bad.push(owner);
             }
+        }
+        let others = active.iter().filter(|validator| **validator != me).count();
+        if most_are_named(bad.len(), others) {
+            warn!(
+                domain,
+                named = bad.len(),
+                others,
+                "the delivery check found most of the other validators: it names nobody"
+            );
+            return Ok(Vec::new());
         }
         bad.sort_unstable();
         Ok(bad)
@@ -259,6 +273,14 @@ async fn sent_process(
         && call.is_some_and(|call| call.message.as_ref() == raw))
 }
 
+/// True when the delivery check found more than half of the other
+/// validators. That is an overload, not the fault of a validator: when more
+/// messages arrive than the relayers deliver, no relayer sends in its turn.
+/// One relayer that does not work is still named.
+fn most_are_named(named: usize, others: usize) -> bool {
+    named * 2 > others
+}
+
 /// True when the account `processor` is the signer of an active validator
 /// that is not `owner`. False for the zero address (nobody delivered), for
 /// the signer of `owner`, and for an account that is no active validator.
@@ -338,6 +360,11 @@ mod tests {
         assert!(!after_turn(1_005, 1_000));
         assert!(!after_turn(1_020, 1_000));
         assert!(after_turn(1_021, 1_000));
+        // 8 other validators: 4 named are no overload, 5 are.
+        assert!(!most_are_named(1, 8));
+        assert!(!most_are_named(4, 8));
+        assert!(most_are_named(5, 8));
+        assert!(!most_are_named(0, 0));
     }
 
     #[test]
