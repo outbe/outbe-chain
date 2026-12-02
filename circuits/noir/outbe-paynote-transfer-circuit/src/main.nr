@@ -5,6 +5,10 @@
 // the lock never leave the private witness. The pool checks `deadline` against
 // its clock.
 //
+// `context` is an opaque public commitment to the announcement that the pool
+// publishes with the transfer. The circuit authenticates it and rejects zero.
+// It does not interpret the preimage.
+//
 // The circuit does not open `lock`. A sender who commits to a lock nobody can
 // open loses only their own note.
 mod tests;
@@ -23,6 +27,7 @@ fn main(
     deadline: pub u64,
     locked_commitment: pub Field,
     change_commitment: pub Field,
+    context: pub Field,
     note_amount: U256,
     note_spend_key: Field,
     leaf_index: u32,
@@ -39,6 +44,7 @@ fn main(
     assert(nullifier != 0);
     assert(note_spend_key != 0);
     assert(lock != 0);
+    assert(context != 0);
     asset.validate();
 
     let serial = note_sn(note_spend_key);

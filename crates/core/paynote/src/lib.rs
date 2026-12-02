@@ -39,8 +39,14 @@
 //! which is the note serial of a key the recipient holds. The recipient
 //! resolves it with `IPayNote.resolveTransfer`: into a note of their own, or,
 //! to decline, into the sender's refund serial. After the 30-day timelock the
-//! sender may resolve it too. The sender gives the recipient the note details
-//! off-chain. They do not let anyone spend.
+//! sender may resolve it too.
+//!
+//! The recipient needs the note details to resolve the note. The sender
+//! encrypts them to the recipient's view key and `IPayNote.transfer` publishes
+//! them in `NoteTransferred`, as an ERC-5564 announcement. The recipient scans
+//! these events with [`client::open_announcement`]. The details do not let
+//! anyone spend. The transfer proof binds the announcement, so a relayer cannot
+//! replace it.
 //!
 //! # Address privacy
 //!
@@ -68,8 +74,9 @@
 //!
 //! TODO: the pool does not pay the relayer. Bind a relayer and a fee in the
 //! proof and pay the fee from the note. `withdraw` can carry both in the unused
-//! slots of [`context::withdraw_context`]. `transfer`, `resolveTransfer` and
-//! `mergePayNotes` need new circuit versions.
+//! slots of [`context::withdraw_context`]. `transfer` can extend
+//! [`context::transfer_context`]. `resolveTransfer` and `mergePayNotes` need
+//! new circuit versions.
 //!
 //! The hash/tree formulas mirror the frozen noir circuit's `paynote.nr`. The
 //! runtime operates over persistent EVM storage.
@@ -77,7 +84,8 @@
 //! Layout: [`hash`] (formula mirror), [`schema`] (frozen V1 storage table),
 //! [`runtime`] (transition core), [`api`] (cross-module surface),
 //! [`precompile`] (ABI dispatch, value policy, selector-sensitive gas),
-//! [`errors`], [`context`] (settlement statement), [`client`] (off-chain membership witnesses).
+//! [`errors`], [`context`] (statement bound into a proof), [`client`] (off-chain
+//! membership witnesses and transfer announcements).
 
 pub mod api;
 pub mod client;

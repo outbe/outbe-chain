@@ -1,25 +1,32 @@
 use super::*;
+use crate::client::{open_announcement, TransferDetails};
 use crate::runtime::PAYNOTE_TRANSFER_TIMELOCK_SECS;
-use crate::test_support::{change_note, claim_proof, locked_note, transfer_proof};
+use crate::test_support::{announcement, change_note, claim_proof, locked_note, transfer_proof};
+use alloy_primitives::Bytes;
+use alloy_sol_types::SolEvent;
+use outbe_system_common::addresses::PAYNOTE_ADDRESS;
+use outbe_zk::primitive::curve::{mul_generator, Affine, Scalar};
 
 const NOW: u64 = 1_700_000_000;
 const DEADLINE: u64 = NOW + PAYNOTE_TRANSFER_TIMELOCK_SECS;
 const BOB_KEY: u64 = 21;
 const ALICE_REFUND_KEY: u64 = 22;
+/// Bob's view secret. Alice knows only its public key.
+const BOB_VIEW_KEY: u64 = 5;
 
 #[test]
 fn the_transfer_circuits_are_pinned() {
     use outbe_zk::paynote_claim::PaynoteClaim;
     use outbe_zk::paynote_transfer::PaynoteTransfer;
     assert_eq!(PaynoteTransfer::LABEL, "outbe.paynote.transfer");
-    assert_eq!(PaynoteTransfer::VERSION, "1.0.0");
+    assert_eq!(PaynoteTransfer::VERSION, "1.1.0");
     assert_eq!(
         PaynoteTransfer::CIRCUIT_HASH,
-        alloy_primitives::hex!("82b931931f5b32a97519b5b7a16381ac2776493dbcc224271f98929dbb6ffeda")
+        alloy_primitives::hex!("26519b37eb3cde904e5deea9af92bd5829614b40649b3aaca52a8402c224de88")
     );
     assert_eq!(
         PaynoteTransfer::VK_HASH,
-        alloy_primitives::hex!("2a298d3c99eb1592ea78add2e7c849adb1af48515d52ad4dd722fbd6d16c3dee")
+        alloy_primitives::hex!("7f44d9c2b6758590dce4c47faec47303e5b5b4b93c77f0438caa6f7762de4d18")
     );
     assert_eq!(PaynoteClaim::LABEL, "outbe.paynote.claim");
     assert_eq!(PaynoteClaim::VERSION, "1.0.0");
@@ -50,7 +57,13 @@ fn a_transfer_locks_a_note_that_only_a_timely_proof_resolves() {
     );
     let mut tree = new_tree(CHAIN_ID).unwrap();
     tree.append(source.commitment).unwrap();
-    let transfer = transfer_proof(CHAIN_ID, &tree, 0, &source, &locked);
+    let bob_view = Scalar::from(BOB_VIEW_KEY);
+    let sealed = announcement(CHAIN_ID, &locked, Affine::from(mul_generator(&bob_view)), 9);
+    let transfer = transfer_proof(CHAIN_ID, &tree, 0, &source, (&locked, &sealed));
+    let (key, metadata): (Bytes, Bytes) = (
+        sealed.ephemeral_pub_key.clone().into(),
+        sealed.metadata.clone().into(),
+    );
 
     let mut provider = HashMapStorageProvider::new(CHAIN_ID);
     seed_pool(&mut provider, CHAIN_ID, tree.leaves());
@@ -58,25 +71,58 @@ fn a_transfer_locks_a_note_that_only_a_timely_proof_resolves() {
         // One second late leaves the recipient less than the timelock.
         storage.set_block_timestamp(U256::from(NOW + 1)).unwrap();
         assert_revert(
-            runtime::transfer(&storage, &transfer),
+            runtime::transfer(&storage, &transfer, &key, &metadata),
             "PayNote transfer deadline is earlier than the 30-day timelock",
         );
         storage.set_block_timestamp(U256::from(NOW)).unwrap();
+        // A relayer cannot swap the announcement: the proof binds it.
+        let mut forged = sealed.metadata.clone();
+        forged[1] ^= 1;
+        let forged = runtime::transfer(&storage, &transfer, &key, &forged.into());
+        assert!(
+            matches!(&forged, Err(PrecompileError::Revert(message)) if message.contains("does not match the expected")),
+            "{forged:?}"
+        );
+        assert_revert(
+            runtime::transfer(&storage, &transfer, &key, &metadata.slice(1..)),
+            "PayNote transfer announcement must be a 64-byte key and 113 bytes of metadata",
+        );
         let data = IPayNote::transferCall {
             proof: transfer.clone().into(),
+            ephemeralPubKey: key.clone(),
+            metadata: metadata.clone(),
         }
         .abi_encode();
         assert_eq!(base_gas(&data), crate::precompile::PAYNOTE_MERGE_BASE_GAS);
         dispatch(storage.clone(), &data, WBTC, U256::ZERO).unwrap(); // unrelated relayer
+
         let c: PayNoteContract<'_> = storage.contract();
         assert!(c.spent_nullifiers.read(&b256(source.nullifier)).unwrap());
         assert_eq!(c.leaf_count.read().unwrap(), 3);
         assert!(c.commitments.read(&b256(locked.commitment)).unwrap());
         assert_revert(
-            runtime::transfer(&storage, &transfer),
+            runtime::transfer(&storage, &transfer, &key, &metadata),
             "PayNote nullifier has already been spent",
         );
     });
+    // Bob finds the note in the event with his view key. Another key does not.
+    let event = provider
+        .get_events(PAYNOTE_ADDRESS)
+        .iter()
+        .find_map(|log| IPayNote::NoteTransferred::decode_log_data(log).ok())
+        .unwrap();
+    assert_eq!(
+        open_announcement(&bob_view, bob_pk, CHAIN_ID, &event),
+        Some(TransferDetails {
+            amount: locked.amount,
+            sender_serial: locked.sender_serial,
+            rho: locked.rho,
+        })
+    );
+    assert_eq!(
+        open_announcement(&Scalar::from(6_u64), bob_pk, CHAIN_ID, &event),
+        None
+    );
     tree.append(locked.commitment).unwrap();
     let change = change_note(CHAIN_ID, &source, locked.amount).unwrap();
     tree.append(change.commitment).unwrap();

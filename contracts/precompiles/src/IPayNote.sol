@@ -92,15 +92,24 @@ interface IPayNote {
     /// @param recipient Receiver of the funds. Must not be zero or this pool.
     function withdraw(bytes calldata proof, address recipient) external;
 
-    /// @notice Lock part of one note to a recipient. Any address may relay the
-    /// proof.
+    /// @notice Lock part of one note to a recipient and announce it to them.
+    /// Any address may relay the proof.
     /// @dev Accepts the active `outbe.paynote.transfer` combined proof. Nullifies
     /// the note and appends a locked transfer note and, for a partial transfer,
     /// the change note. Amounts and both parties remain private. No tokens move.
     /// The recipient can resolve the locked note at once. The sender can
     /// refund it from the proof's public `deadline` on, which must be at least
     /// 30 days after the block timestamp.
-    function transfer(bytes calldata proof) external;
+    ///
+    /// The announcement follows ERC-5564. The pool does not open it. It only
+    /// checks both lengths and that the proof's public `context` commits to
+    /// both values, so a relayer cannot replace them.
+    /// @param proof The combined transfer proof.
+    /// @param ephemeralPubKey The sender's one-time Grumpkin public key, 64
+    /// bytes: `x || y`.
+    /// @param metadata 113 bytes. Byte 0 is the view tag. The rest is the note
+    /// details, encrypted to the recipient's view key.
+    function transfer(bytes calldata proof, bytes calldata ephemeralPubKey, bytes calldata metadata) external;
 
     /// @notice Turn a locked transfer note into an ordinary note. Any address
     /// may relay the proof.
@@ -158,13 +167,21 @@ interface IPayNote {
     event NoteWithdrawn(address indexed asset, address indexed recipient, bytes32 indexed nullifier, uint256 amount);
 
     /// @notice A note was locked to a recipient. `NewNote` follows for the
-    /// locked note and for the change note, if there is one.
+    /// locked note and for the change note, if there is one. A recipient scans
+    /// these events with their view key to find the notes locked to them.
     /// @param asset The note's bound ERC20, or zero for COEN (indexed).
     /// @param lockedCommitment The locked transfer note (indexed).
     /// @param nullifier The spent nullifier (indexed).
     /// @param deadline Unix time from which the sender may refund the note.
+    /// @param ephemeralPubKey The sender's one-time Grumpkin public key.
+    /// @param metadata The view tag, then the encrypted note details.
     event NoteTransferred(
-        address indexed asset, bytes32 indexed lockedCommitment, bytes32 indexed nullifier, uint64 deadline
+        address indexed asset,
+        bytes32 indexed lockedCommitment,
+        bytes32 indexed nullifier,
+        uint64 deadline,
+        bytes ephemeralPubKey,
+        bytes metadata
     );
 
     /// @notice A locked transfer note became an ordinary note: accepted,

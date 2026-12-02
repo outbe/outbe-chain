@@ -23,7 +23,7 @@ use crate::schema::PayNoteContract;
 pub use crate::runtime::PayNoteClaim;
 
 pub use crate::context::{
-    intex_holding_target, settlement_context, withdraw_context, SettlementDomain,
+    intex_holding_target, settlement_context, transfer_context, withdraw_context, SettlementDomain,
 };
 
 /// Verify a `outbe.paynote@1.4.0` spend proof and return the validated claim.

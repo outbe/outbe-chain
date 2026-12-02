@@ -11,6 +11,7 @@ global KEY: Field = 17;
 global AMOUNT: Field = 100;
 global LOCK: Field = 555;
 global DEADLINE: u64 = 1_700_000_000;
+global CONTEXT: Field = 777;
 
 fn asset() -> EthAddress {
     EthAddress::from_field(0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48)
@@ -42,6 +43,16 @@ fn change(nullifier: Field, sent: Field) -> Field {
 
 /// Transfers `sent` under `lock`, publishing `locked_commitment` and `change_commitment`.
 fn run(sent: Field, lock: Field, locked_commitment: Field, change_commitment: Field) {
+    run_with_context(sent, lock, locked_commitment, change_commitment, CONTEXT);
+}
+
+fn run_with_context(
+    sent: Field,
+    lock: Field,
+    locked_commitment: Field,
+    change_commitment: Field,
+    context: Field,
+) {
     let (root, nullifier, path) = fixture();
     main(
         CHAIN_ID,
@@ -51,6 +62,7 @@ fn run(sent: Field, lock: Field, locked_commitment: Field, change_commitment: Fi
         DEADLINE,
         locked_commitment,
         change_commitment,
+        context,
         U256::from(AMOUNT),
         KEY,
         0,
@@ -88,6 +100,11 @@ fn zero_lock() {
 }
 
 #[test(should_fail)]
+fn zero_context() {
+    run_with_context(AMOUNT, LOCK, locked(LOCK, AMOUNT), 0, 0);
+}
+
+#[test(should_fail)]
 fn locked_note_for_more_than_was_taken() {
     let (_, nullifier, _) = fixture();
     run(40, LOCK, locked(LOCK, 41), change(nullifier, 40));
@@ -115,6 +132,7 @@ fn wrong_spend_key() {
         DEADLINE,
         locked(LOCK, AMOUNT),
         0,
+        CONTEXT,
         U256::from(AMOUNT),
         KEY + 1,
         0,

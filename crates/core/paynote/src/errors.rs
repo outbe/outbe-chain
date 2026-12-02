@@ -32,7 +32,7 @@ pub enum PayNoteError {
     CommitmentExists,
     #[error("PayNote caller may not spend notes")]
     UnauthorizedSpender,
-    #[error("PayNote context {actual} does not match settlement {expected}")]
+    #[error("PayNote context {actual} does not match the expected {expected}")]
     ContextMismatch {
         expected: alloy_primitives::B256,
         actual: alloy_primitives::B256,
