@@ -138,7 +138,7 @@ pub const CROSSCHAIN_BRIDGE_ADDRESS: Address =
     address!("0x000000000000000000000000000000000000EE15");
 
 // ---------------------------------------------------------------------------
-// Bank-Data-Provider / Fingerprint Service native precompiles (0xEE16..0xEE19)
+// Bank-Data-Provider / Fingerprint Service native precompiles (0xEE16..0xEE17)
 // ---------------------------------------------------------------------------
 
 /// AttestersRegistry precompile address (`IAttestersRegistry`).
@@ -148,14 +148,6 @@ pub const ATTESTERS_REGISTRY_ADDRESS: Address =
 /// EnclaveRegistry precompile address (`IEnclaveRegistry`).
 pub const ENCLAVE_REGISTRY_ADDRESS: Address =
     address!("0x000000000000000000000000000000000000EE17");
-
-/// FsEpochRegistry precompile address (`IFsEpochRegistry`).
-pub const FS_EPOCH_REGISTRY_ADDRESS: Address =
-    address!("0x000000000000000000000000000000000000EE18");
-
-/// SpendingUnitV2 precompile address (`ISpendingUnitV2`).
-pub const SPENDING_UNIT_V2_ADDRESS: Address =
-    address!("0x000000000000000000000000000000000000EE19");
 
 /// Genesis-reserved two-byte class for dynamic stablecoin token addresses.
 pub const STABLECOIN_ADDRESS_PREFIX: [u8; 2] = RESERVED_DYNAMIC_PRECOMPILE_PREFIX;

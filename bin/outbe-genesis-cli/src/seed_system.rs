@@ -6,9 +6,8 @@ use crate::error::GenesisError;
 use crate::seed_alloc::{seed_code_registry, seed_governments_descriptor};
 use crate::seed_codec::{
     address_bytes, compute_tee_policy_hash, parse_u64, StorageBuilder, ACCOUNTING_PROGRESS_ADDRESS,
-    ATTESTERS_REGISTRY_ADDRESS, CODE_REGISTRY_ADDRESS, ENCLAVE_REGISTRY_ADDRESS,
-    FS_EPOCH_REGISTRY_ADDRESS, MARKER_CODE, SPENDING_UNIT_V2_ADDRESS, TEE_REGISTRY_ADDRESS,
-    ZEROFEE_ADDRESS,
+    ATTESTERS_REGISTRY_ADDRESS, CODE_REGISTRY_ADDRESS, ENCLAVE_REGISTRY_ADDRESS, MARKER_CODE,
+    TEE_REGISTRY_ADDRESS, ZEROFEE_ADDRESS,
 };
 use crate::seed_economy::merge_storage_into_alloc;
 
@@ -146,7 +145,7 @@ pub fn seed_bdp(seed: &Value, alloc: &mut Map<String, Value>) -> Result<(), Gene
         .get("max_schema")
         .map(parse_u64)
         .transpose()?
-        .unwrap_or(6);
+        .unwrap_or(8);
     let min_registration_version = cfg
         .get("min_registration_version")
         .map(parse_u64)
@@ -154,18 +153,11 @@ pub fn seed_bdp(seed: &Value, alloc: &mut Map<String, Value>) -> Result<(), Gene
         .unwrap_or(2);
 
     let attesters_word = address_word_hex(ATTESTERS_REGISTRY_ADDRESS)?;
-    let enclave_word = address_word_hex(ENCLAVE_REGISTRY_ADDRESS)?;
-    let fs_epoch_word = address_word_hex(FS_EPOCH_REGISTRY_ADDRESS)?;
 
     // AttestersRegistry: slot 0 = admin
     let mut attesters_storage = StorageBuilder::new();
     attesters_storage.set_raw_slot_hex(0u64, &admin_word)?;
     merge_storage_into_alloc(alloc, ATTESTERS_REGISTRY_ADDRESS, &attesters_storage)?;
-
-    // FsEpochRegistry: slot 0 = admin
-    let mut fs_storage = StorageBuilder::new();
-    fs_storage.set_raw_slot_hex(0u64, &admin_word)?;
-    merge_storage_into_alloc(alloc, FS_EPOCH_REGISTRY_ADDRESS, &fs_storage)?;
 
     // EnclaveRegistry: slot 0 = admin, slot 2 = attesters_registry, slot 3 = retiring_grace,
     // slot 4 = max_schema, slot 5 = devnet_admin_register, slot 6 = min_registration_version
@@ -177,15 +169,6 @@ pub fn seed_bdp(seed: &Value, alloc: &mut Map<String, Value>) -> Result<(), Gene
     enclave_storage.set_slot(5u64, u64::from(devnet_admin_register));
     enclave_storage.set_slot(6u64, min_registration_version);
     merge_storage_into_alloc(alloc, ENCLAVE_REGISTRY_ADDRESS, &enclave_storage)?;
-
-    // SpendingUnitV2: slot 0 = owner, slot 2 = attester_registry,
-    // slot 3 = enclave_registry, slot 4 = fs_epoch_registry
-    let mut su_storage = StorageBuilder::new();
-    su_storage.set_raw_slot_hex(0u64, &admin_word)?;
-    su_storage.set_raw_slot_hex(2u64, &attesters_word)?;
-    su_storage.set_raw_slot_hex(3u64, &enclave_word)?;
-    su_storage.set_raw_slot_hex(4u64, &fs_epoch_word)?;
-    merge_storage_into_alloc(alloc, SPENDING_UNIT_V2_ADDRESS, &su_storage)?;
 
     Ok(())
 }

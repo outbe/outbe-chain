@@ -10,7 +10,7 @@ mod views;
 
 pub use errors::EnclaveRegistryError;
 pub use precompile::IEnclaveRegistry;
-pub use runtime::{verify_ed25519_strict, DEFAULT_RETIRING_GRACE, MIN_SCHEMA};
+pub use runtime::{verify_ed25519_strict, DEFAULT_MAX_SCHEMA, DEFAULT_RETIRING_GRACE, MIN_SCHEMA};
 pub use schema::{DeploymentRecord, EnclaveRegistryContract, ProviderPolicyRecord};
 
 #[cfg(test)]

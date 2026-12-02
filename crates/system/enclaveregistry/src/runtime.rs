@@ -17,6 +17,7 @@ use crate::snp::{MAX_CERT_LEN, REPORT_LEN};
 
 pub const DEFAULT_RETIRING_GRACE: u64 = 7200;
 pub const MIN_SCHEMA: u16 = 6;
+pub const DEFAULT_MAX_SCHEMA: u16 = 8;
 pub const REGISTRATION_VERSION: u8 = 1;
 pub const REGISTRATION_VERSION_BOUND: u8 = 2;
 
@@ -70,7 +71,7 @@ impl EnclaveRegistryContract<'_> {
         }
         self.admin.write(admin)?;
         self.attesters_registry.write(attesters_registry)?;
-        self.max_schema.write(MIN_SCHEMA)?;
+        self.max_schema.write(DEFAULT_MAX_SCHEMA)?;
         self.min_registration_version
             .write(REGISTRATION_VERSION_BOUND)?;
         self.retiring_grace.write(DEFAULT_RETIRING_GRACE)?;

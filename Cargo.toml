@@ -43,8 +43,6 @@ members = [
     "crates/system/crosschainbridge",
     "crates/system/attestersregistry",
     "crates/system/enclaveregistry",
-    "crates/system/fsepochregistry",
-    "crates/system/spendingunitv2",
     # core outbe
     "crates/core/gratis",
     "crates/core/promis",
@@ -135,8 +133,6 @@ default-members = [
     "crates/system/crosschainbridge",
     "crates/system/attestersregistry",
     "crates/system/enclaveregistry",
-    "crates/system/fsepochregistry",
-    "crates/system/spendingunitv2",
     # core outbe
     "crates/core/gratis",
     "crates/core/promis",
@@ -245,8 +241,6 @@ outbe-hyperlanecontroller = { path = "crates/system/hyperlanecontroller" }
 outbe-crosschainbridge = { path = "crates/system/crosschainbridge" }
 outbe-attestersregistry = { path = "crates/system/attestersregistry" }
 outbe-enclaveregistry = { path = "crates/system/enclaveregistry" }
-outbe-fsepochregistry = { path = "crates/system/fsepochregistry" }
-outbe-spendingunitv2 = { path = "crates/system/spendingunitv2" }
 outbe-coderegistry = { path = "crates/system/coderegistry" }
 outbe-update = { path = "crates/system/update" }
 outbe-vote = { path = "crates/system/vote" }

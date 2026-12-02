@@ -198,7 +198,6 @@ where
                 let tee_enclave_health = tee_canary_status_for_rpc.clone();
                 move |ctx| {
                     use crate::domain_rpc::OutbeDomainApiServer as _;
-                    use crate::fs_epoch_rpc::FsEpochApiServer as _;
                     use outbe_rpc::OutbeApiServer as _;
                     let provider = Arc::new(ctx.provider().clone());
                     let context_provider = Arc::clone(&provider);
@@ -227,16 +226,12 @@ where
                         .ok_or(outbe_consensus::protocol_state::EngineProtocolError::NotInstalled)?);
                     let outbe_rpc = outbe_api.into_rpc();
                     let domain_rpc = domain_api.into_rpc();
-                    let fs_epoch_rpc =
-                        crate::fs_epoch_rpc::FsEpochRpcHandler::new(Arc::clone(&provider))
-                            .into_rpc();
                     let eth = ctx.registry.module_for(&eth_module_selection());
                     stage_founding_lifecycle(eth, &outbe_rpc)?;
                     crate::domain_rpc::register_outbe_rpc_if_configured(
                         ctx.modules,
                         outbe_rpc,
                         domain_rpc,
-                        fs_epoch_rpc,
                     )?;
                     info!("outbe_* RPC namespace registered where configured");
                     Ok(())
