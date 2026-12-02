@@ -26,7 +26,7 @@ contract Send is Routes {
         address factory = vm.envAddress("CREATE3_FACTORY_ADDRESS");
         string memory salt = vm.envOr("CONTRACT_SALT", SALT_VERSION);
 
-        uint32 destinationDomain = _toDomain(vm.envUint("DEST_CHAIN_ID"));
+        uint32 destinationDomain = _domain(vm.envUint("DEST_CHAIN_ID"));
         address recipient = vm.envAddress("RECIPIENT");
         uint256 amount = vm.envUint("SEND_AMOUNT_LD");
 

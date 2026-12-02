@@ -26,7 +26,7 @@ contract DeployAll is DeployRoutes {
         string memory salt = vm.envOr("CONTRACT_SALT", SALT_VERSION);
 
         console2.log("Salt:", salt);
-        console2.log(_isOutbe() ? "Role: Outbe" : "Role: external chain");
+        console2.log(onOutbe() ? "Role: Outbe" : "Role: external chain");
 
         vm.startBroadcast(_pk());
 

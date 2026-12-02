@@ -83,7 +83,7 @@ abstract contract BaseRoute is DeployScript {
         for (uint256 i = 0; i < remotes.length; i++) {
             if (remotes[i] != block.chainid) {
                 peers[count++] = ERC20Router.RemoteRouter(
-                    _toDomain(remotes[i]), InteroperableAddress.formatEvmV1(remotes[i], tokenBridge)
+                    _domain(remotes[i]), InteroperableAddress.formatEvmV1(remotes[i], tokenBridge)
                 );
             }
         }
@@ -94,14 +94,8 @@ abstract contract BaseRoute is DeployScript {
         return recipient != address(0) ? recipient : _deployer();
     }
 
-    /// @dev The chain is Outbe iff it is the chain the operator declared as Outbe. `envUint`, not `envOr`: an unset
-    ///      value must not silently mean "external" and deploy the Outbe half onto the wrong chain.
-    function _isOutbe() internal view returns (bool) {
-        return block.chainid == vm.envUint("OUTBE_CHAIN_ID");
-    }
-
     function _isCanonicalHere(RouteSpec memory spec) internal view returns (bool) {
-        return _isOutbe() == spec.canonicalOnOutbe;
+        return onOutbe() == spec.canonicalOnOutbe;
     }
 
     // ==================================================== Salt =====================================================
@@ -130,11 +124,6 @@ abstract contract BaseRoute is DeployScript {
 
     function _requireCode(address target) internal view {
         if (target.code.length == 0) revert MissingCode(target);
-    }
-
-    function _toDomain(uint256 chainId) internal pure returns (uint32) {
-        if (chainId > type(uint32).max) revert DomainTooLarge(chainId);
-        return uint32(chainId);
     }
 
     /// @dev Nothing may be deployed onto a chain the operator did not declare as one end of a route. A wrong
