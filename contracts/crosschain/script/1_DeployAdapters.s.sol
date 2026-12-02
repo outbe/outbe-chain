@@ -10,11 +10,9 @@ import {LayerZeroGatewayAdapter} from "src/adapters/LayerZeroGatewayAdapter.sol"
 import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
 import {SALT_VERSION} from "@shared/SaltVersion.sol";
 
-/// @dev Deploys the gateway adapters as UUPS proxies via CREATE3 (same address on every chain), each
-///      with its owner and the adapters of the chains of `REMOTE_CHAIN_IDS`, this one included (Outbe
-///      is its own target): an adapter of another chain shares the local CREATE3 address, and a
-///      Hyperlane domain is the chain id.
-///      `run()` deploys each adapter only if its endpoint env is set:
+/// @dev Deploys the gateway adapters as UUPS proxies via CREATE3, each with its owner and the adapters
+///      of the chains of `REMOTE_CHAIN_IDS`, this one included. `run()` deploys each adapter only if
+///      its endpoint env is set:
 ///      - LayerZero when `LZ_ENDPOINT` is present, with `REMOTE_EIDS` parallel to `REMOTE_CHAIN_IDS`.
 ///      - Hyperlane when `HYPERLANE_MAILBOX` is present.
 ///      A proxy that already exists is kept. The deployer owns what `run()` deploys.

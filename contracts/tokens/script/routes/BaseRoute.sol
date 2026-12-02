@@ -43,9 +43,9 @@ struct RouteSpec {
 ///      before the remote chain is deployed.
 ///
 /// Required env: `DEPLOYER_PK`, `CONTRACT_SALT` (default `SALT_VERSION`), `BRIDGE_ADDRESS`, `OUTBE_CHAIN_ID`, `EXTERNAL_CHAIN_ID`,
-///   `REMOTE_CHAIN_IDS`.
-/// Optional env: `CREATE3_FACTORY_ADDRESS`, `OUTBE_RPC_URL` (required on a chain other than Outbe unless
-///   `KEEP_DEPLOYER_AS_OWNER` is true), `KEEP_DEPLOYER_AS_OWNER`, the route's `canonicalTokenEnv`, `INITIAL_MINT_AMOUNT`, `INITIAL_MINT_RECIPIENT`.
+///   `REMOTE_CHAIN_IDS`, and `OUTBE_RPC_URL` on a chain other than Outbe unless `KEEP_DEPLOYER_AS_OWNER` is true.
+/// Optional env: `CREATE3_FACTORY_ADDRESS`, `KEEP_DEPLOYER_AS_OWNER`, the route's `canonicalTokenEnv`, `INITIAL_MINT_AMOUNT`,
+///   `INITIAL_MINT_RECIPIENT`.
 abstract contract BaseRoute is DeployScript {
     error MissingCode(address target);
     error UndeclaredChain(uint256 chainId);

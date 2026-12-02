@@ -4,8 +4,8 @@ pragma solidity ^0.8.30;
 import {Script} from "forge-std/Script.sol";
 import {CROSSCHAIN_BRIDGE, ICrosschainBridge} from "@precompiles/ICrosschainBridge.sol";
 
-/// @dev What every deploy script reads from Outbe. Env: `OUTBE_CHAIN_ID`, and `OUTBE_RPC_URL` wherever
-///      the Interchain Account of governance is read.
+/// @dev The base of the deploy scripts: the governance owner and the read-back. Env: `OUTBE_CHAIN_ID`, and
+///      `OUTBE_RPC_URL` where the Interchain Account of governance is read.
 abstract contract DeployScript is Script {
     error DomainTooLarge(uint256 chainId);
     error OutbeRpcChainMismatch(uint256 outbeChainId, uint256 rpcChainId);
