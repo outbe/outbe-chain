@@ -1,4 +1,8 @@
-//! Local PayNote state: the wallet keys and the secrets of every note.
+//! Local PayNote state: the wallet seed and the secrets of every note.
+//!
+//! Every key comes from the seed in `wallet.json`, so the seed alone
+//! reproduces them. The note secrets are stored too, because the amounts and
+//! the transfer parties cannot be derived.
 //!
 //! The files hold secrets only. Whether a note is on chain or spent is always
 //! asked from the pool, so no local status can go stale.
@@ -8,7 +12,7 @@ use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
 
-use alloy_primitives::{Address, B256, U256};
+use alloy_primitives::{keccak256, Address, B256, U256};
 use eyre::{ensure, Result, WrapErr};
 use outbe_paynote::client::{LockedNote, Note, ReceiverBundle};
 use outbe_paynote::Field;
@@ -36,42 +40,63 @@ pub fn random_field() -> Field {
     }
 }
 
-/// The long-lived keys behind the receiver bundle.
+/// `keccak256(secret ‖ label ‖ index)`, reduced into the field.
+fn derive(secret: &B256, label: &str, index: u64) -> Field {
+    let preimage = [secret.as_slice(), label.as_bytes(), &index.to_be_bytes()].concat();
+    field_from_be32(&keccak256(preimage).0)
+}
+
+/// The refund key, the `rho` and the ephemeral scalar of the transfer that
+/// spends the note under `spend_key`.
+///
+/// A note is spent once, so each transfer gets its own values, and the sender
+/// can compute them again from the spend key.
+pub fn transfer_secrets(spend_key: &Field) -> Result<(Field, Field, Scalar)> {
+    let key = word(spend_key)?;
+    Ok((
+        derive(&key, "refund", 0),
+        derive(&key, "rho", 0),
+        base_to_scalar(&derive(&key, "ephemeral", 0)),
+    ))
+}
+
+/// The seed that every key of the wallet is derived from.
 #[derive(Serialize, Deserialize)]
 pub struct Wallet {
     pub chain_id: u64,
-    /// Its `note_sn` is the `recipient_pk` that senders lock notes to.
-    receive_key: B256,
-    /// Opens the announcements of incoming transfers.
-    view_secret: B256,
+    seed: B256,
+    /// Index of the next note key to hand out.
+    next_note: u64,
 }
 
 impl Wallet {
     fn create(chain_id: u64) -> Result<Self> {
         Ok(Self {
             chain_id,
-            receive_key: word(&random_field())?,
-            view_secret: word(&random_field())?,
+            seed: word(&random_field())?,
+            next_note: 0,
         })
     }
 
-    pub fn receive_key(&self) -> Result<Field> {
-        Ok(field_from_b256(&self.receive_key)?)
+    /// Its `note_sn` is the `recipient_pk` that senders lock notes to.
+    pub fn receive_key(&self) -> Field {
+        derive(&self.seed, "receive", 0)
     }
 
-    pub fn view_secret(&self) -> Result<Scalar> {
-        Ok(base_to_scalar(&field_from_b256(&self.view_secret)?))
+    /// Opens the announcements of incoming transfers.
+    pub fn view_secret(&self) -> Scalar {
+        base_to_scalar(&derive(&self.seed, "view", 0))
     }
 
     pub fn recipient_pk(&self) -> Result<Field> {
-        Ok(outbe_paynote::hash::note_sn(self.receive_key()?)?)
+        Ok(outbe_paynote::hash::note_sn(self.receive_key())?)
     }
 
     pub fn bundle(&self) -> Result<ReceiverBundle> {
         Ok(ReceiverBundle {
             chain_id: self.chain_id,
             recipient_pk: self.recipient_pk()?,
-            view_key: public_key_from_secret(&self.view_secret()?),
+            view_key: public_key_from_secret(&self.view_secret()),
         })
     }
 }
@@ -269,6 +294,18 @@ impl Store {
             wallet.chain_id
         );
         Ok(wallet)
+    }
+
+    /// A key for a new note. The counter is saved before the key is returned,
+    /// so a crash never hands out one key twice.
+    pub fn next_note_key(&self, chain_id: u64) -> Result<Field> {
+        let mut wallet = self.wallet(chain_id)?;
+        let index = wallet.next_note;
+        wallet.next_note = index
+            .checked_add(1)
+            .ok_or_else(|| eyre::eyre!("note key counter overflows"))?;
+        self.write(WALLET_FILE, &wallet)?;
+        Ok(derive(&wallet.seed, "note", index))
     }
 
     pub fn notes(&self, chain_id: u64) -> Result<Vec<Held>> {

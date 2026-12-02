@@ -48,3 +48,6 @@ target-docker/
 **/node_modules/
 **/.yarn/
 **/dist/
+
+# outbe-cli paynote wallet seed and note secrets
+.paynotes/
