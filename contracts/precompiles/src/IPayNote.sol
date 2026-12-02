@@ -11,8 +11,8 @@ pragma solidity ^0.8.0;
 /// transfer it actually performed. Opaque caller-supplied commitments are
 /// prohibited, so Merkle membership attests both the asset and the amount.
 ///
-/// Spending consumes a frozen `outbe.paynote`, version 1.0.0, UltraHonkKeccak
-/// proof. Only the settlement factories (NodFactory, GemFactory, IntexFactory)
+/// Spending consumes a frozen `outbe.paynote` UltraHonkKeccak proof.
+/// Only the settlement factories (NodFactory, GemFactory, IntexFactory)
 /// may call `consume`. An EOA pays with a note through the factory's
 /// `settle…WithPayNote` method. Any address may relay a `withdraw`.
 ///

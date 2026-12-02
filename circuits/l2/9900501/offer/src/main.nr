@@ -1,4 +1,4 @@
-// Offer claim circuit — chain 9900501 (Niflheim), claim `offer`, version 1.0.0.
+// Offer claim circuit — chain 9900501 (Niflheim), claim `offer`.
 //
 // This is pso-zk-circuits' `full_proof` 1.0.0, the circuit Niflheim wallets
 // prove with, registered under the key L1 verifies with. Self-contained by
