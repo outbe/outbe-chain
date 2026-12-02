@@ -32,12 +32,11 @@ import {ISolverEscrow} from "./interfaces/ISolverEscrow.sol";
 /// Invariant: balanceOf(escrow, id) == sum(live locks on id) + slashedPool[id]
 ///
 /// Setup:
-///   1. Deploy SolverAllocator(_compact)
+///   1. Deploy SolverAllocator(_compact, escrow) with the escrow's CREATE3 address as its arbiter
 ///   2. lockTag = allocator.buildLockTag(Scope.ChainSpecific, ResetPeriod.ThirtyDays)
 ///   3. Deploy SolverEscrow(_compact, lockTag, wcoen) behind a proxy, initialize(owner, collateralBps)
-///   4. allocator.setArbiter(address(escrow))
-///   5. Deploy IntentRouter at the address that the escrow got in its constructor
-///   6. Each solver: COMPACT.setOperator(address(escrow), true)
+///   4. Deploy IntentRouter at the address that the escrow got in its constructor
+///   5. Each solver: COMPACT.setOperator(address(escrow), true)
 ///
 /// UUPS upgradeable behind an ERC1967 proxy. The Compact, the lock tag, WCOEN and the IntentRouter
 /// are implementation immutables, so every upgrade must pass the same values.
