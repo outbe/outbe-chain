@@ -16,8 +16,8 @@ import {HandOver, IEndpointDelegates} from "./4_HandOver.s.sol";
 
 /// @dev Deploys the hub on one chain, then reads every owner and remote back:
 ///   1. Adapters - each deployed only when its endpoint env is set (`LZ_ENDPOINT` / `HYPERLANE_MAILBOX`),
-///      with the adapters of the other chains of `REMOTE_CHAIN_IDS`
-///   2. Bridge, with the active gateway and the hubs of the other chains
+///      with the adapters of the chains of `REMOTE_CHAIN_IDS`, this one included (Outbe is its own target)
+///   2. Bridge, with the active gateway and the hubs of the same chains
 /// The owner of each contract, and the LayerZero OApp delegate, is governance (see HandOver), or the
 /// deployer with `KEEP_DEPLOYER_AS_OWNER`. The remote addresses equal the local CREATE3 addresses,
 /// so they are known before the other chains are deployed. A proxy that already exists is kept,
@@ -110,7 +110,6 @@ contract DeployAll is DeployAdapters, DeployBridge, HandOver {
         }
         for (uint256 i = 0; i < c.remoteChainIds.length; i++) {
             uint256 chainId = c.remoteChainIds[i];
-            if (chainId == block.chainid) continue;
             bytes memory remote = bridge.remoteBridge(InteroperableAddress.formatEvmV1(chainId));
             bytes memory expected = InteroperableAddress.formatEvmV1(chainId, hub.bridge);
             DeployCheck.check(hub.bridge, keccak256(remote) == keccak256(expected), "remoteBridge");

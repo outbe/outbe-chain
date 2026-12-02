@@ -11,8 +11,9 @@ import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol"
 import {SALT_VERSION} from "@shared/SaltVersion.sol";
 
 /// @dev Deploys the gateway adapters as UUPS proxies via CREATE3 (same address on every chain), each
-///      with its owner and the adapters of the other chains of `REMOTE_CHAIN_IDS`: an adapter of
-///      another chain shares the local CREATE3 address, and a Hyperlane domain is the chain id.
+///      with its owner and the adapters of the chains of `REMOTE_CHAIN_IDS`, this one included (Outbe
+///      is its own target): an adapter of another chain shares the local CREATE3 address, and a
+///      Hyperlane domain is the chain id.
 ///      `run()` deploys each adapter only if its endpoint env is set:
 ///      - LayerZero when `LZ_ENDPOINT` is present, with `REMOTE_EIDS` parallel to `REMOTE_CHAIN_IDS`.
 ///      - Hyperlane when `HYPERLANE_MAILBOX` is present.
@@ -85,37 +86,34 @@ contract DeployAdapters is Script {
         );
     }
 
-    /// @dev The LayerZero peer of each chain of `remoteChainIds` but this one, with the eid at the
-    ///      same index of `remoteEids`.
+    /// @dev The LayerZero peer of each chain of `remoteChainIds`, with the eid at the same index of
+    ///      `remoteEids`.
     function layerZeroPeers(address adapter, uint256[] memory remoteChainIds, uint256[] memory remoteEids)
         public
-        view
+        pure
         returns (LayerZeroGatewayAdapter.RemotePeer[] memory peers)
     {
         require(remoteEids.length == remoteChainIds.length, "REMOTE_EIDS/REMOTE_CHAIN_IDS length mismatch");
-        peers = new LayerZeroGatewayAdapter.RemotePeer[](_others(remoteChainIds));
-        uint256 n;
+        peers = new LayerZeroGatewayAdapter.RemotePeer[](remoteChainIds.length);
         for (uint256 i = 0; i < remoteChainIds.length; i++) {
-            if (remoteChainIds[i] == block.chainid) continue;
             // forge-lint: disable-next-line(unsafe-typecast) -- a LayerZero eid is a uint32
-            peers[n++] = LayerZeroGatewayAdapter.RemotePeer(uint32(remoteEids[i]), _bytes32(adapter), remoteChainIds[i]);
+            peers[i] = LayerZeroGatewayAdapter.RemotePeer(uint32(remoteEids[i]), _bytes32(adapter), remoteChainIds[i]);
         }
     }
 
-    /// @dev The Hyperlane router of each chain of `remoteChainIds` but this one; its domain is its chain id.
+    /// @dev The Hyperlane router of each chain of `remoteChainIds`, this one included; its domain is
+    ///      its chain id.
     function hyperlaneRouters(address adapter, uint256[] memory remoteChainIds)
         public
-        view
+        pure
         returns (HyperlaneGatewayAdapter.RemoteRouter[] memory routers)
     {
-        routers = new HyperlaneGatewayAdapter.RemoteRouter[](_others(remoteChainIds));
-        uint256 n;
+        routers = new HyperlaneGatewayAdapter.RemoteRouter[](remoteChainIds.length);
         for (uint256 i = 0; i < remoteChainIds.length; i++) {
             uint256 chainId = remoteChainIds[i];
-            if (chainId == block.chainid) continue;
             require(chainId <= type(uint32).max, "a Hyperlane domain is a uint32 chain id");
             // forge-lint: disable-next-line(unsafe-typecast) -- checked above to fit uint32
-            routers[n++] = HyperlaneGatewayAdapter.RemoteRouter(uint32(chainId), _bytes32(adapter), chainId);
+            routers[i] = HyperlaneGatewayAdapter.RemoteRouter(uint32(chainId), _bytes32(adapter), chainId);
         }
     }
 
@@ -125,12 +123,6 @@ contract DeployAdapters is Script {
         returns (address)
     {
         return Create3Factory(factory).predict(deployer, keccak256(abi.encodePacked(label, salt)));
-    }
-
-    function _others(uint256[] memory chainIds) internal view returns (uint256 count) {
-        for (uint256 i = 0; i < chainIds.length; i++) {
-            if (chainIds[i] != block.chainid) count++;
-        }
     }
 
     function _bytes32(address account) internal pure returns (bytes32) {

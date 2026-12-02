@@ -11,8 +11,8 @@ import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
 import {SALT_VERSION} from "@shared/SaltVersion.sol";
 
 /// @dev Deploys the {ERC7786Bridge} facade as a UUPS proxy via CREATE3, with one adapter as the active
-///      gateway and the hub of each other chain of `REMOTE_CHAIN_IDS`, which shares the local CREATE3
-///      address. The script derives the adapter address deterministically (CREATE3), so the bridge
+///      gateway and the hub of each chain of `REMOTE_CHAIN_IDS`, this one included (Outbe is its own
+///      target), which shares the local CREATE3 address. The script derives the adapter address deterministically (CREATE3), so the bridge
 ///      does not depend on the adapter script's output. A proxy that already exists is kept. The
 ///      deployer owns what `run()` deploys.
 ///
@@ -56,21 +56,15 @@ contract DeployBridge is Script {
         );
     }
 
-    /// @dev The hub of each chain of `remoteChainIds` but this one, at `bridge` on that chain.
+    /// @dev The hub of each chain of `remoteChainIds`, this one included, at `bridge` on that chain.
     function remoteBridges(address bridge, uint256[] memory remoteChainIds)
         public
-        view
+        pure
         returns (bytes[] memory remotes)
     {
-        uint256 count;
+        remotes = new bytes[](remoteChainIds.length);
         for (uint256 i = 0; i < remoteChainIds.length; i++) {
-            if (remoteChainIds[i] != block.chainid) count++;
-        }
-        remotes = new bytes[](count);
-        count = 0;
-        for (uint256 i = 0; i < remoteChainIds.length; i++) {
-            if (remoteChainIds[i] == block.chainid) continue;
-            remotes[count++] = InteroperableAddress.formatEvmV1(remoteChainIds[i], bridge);
+            remotes[i] = InteroperableAddress.formatEvmV1(remoteChainIds[i], bridge);
         }
     }
 

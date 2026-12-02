@@ -3,7 +3,9 @@ pragma solidity ^0.8.30;
 
 import {Test} from "forge-std/Test.sol";
 import {Create3Factory} from "@shared/Create3Factory.sol";
+import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 import {DeployCheck} from "@shared/DeployCheck.sol";
+import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
 import {LayerZeroGatewayAdapter} from "src/adapters/LayerZeroGatewayAdapter.sol";
 import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
 import {DeployAll} from "script/DeployAll.s.sol";
@@ -40,6 +42,16 @@ contract DeployAllTest is Test {
         assertEq(hub.gateway, hub.hl, "the active gateway");
         assertEq(LayerZeroGatewayAdapter(hub.lz).chainIdToEid(REMOTE), REMOTE_EID, "LayerZero chain");
         assertEq(HyperlaneGatewayAdapter(hub.hl).chainIdToDomain(REMOTE), REMOTE, "Hyperlane domain");
+        assertEq(
+            ERC7786Bridge(hub.bridge).remoteBridge(InteroperableAddress.formatEvmV1(block.chainid)),
+            InteroperableAddress.formatEvmV1(block.chainid, hub.bridge),
+            "own chain hub"
+        );
+        assertEq(
+            HyperlaneGatewayAdapter(hub.hl).routers(uint32(block.chainid)),
+            bytes32(uint256(uint160(hub.hl))),
+            "own chain router"
+        );
     }
 
     function test_Deploy_SecondRunKeepsTheHub() public {

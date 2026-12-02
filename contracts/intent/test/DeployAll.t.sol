@@ -52,6 +52,11 @@ contract DeployAllTest is Test {
             InteroperableAddress.formatEvmV1(REMOTE, router),
             "remote"
         );
+        assertEq(
+            IntentRouter(router).remoteRouter(uint32(block.chainid)),
+            InteroperableAddress.formatEvmV1(block.chainid, router),
+            "own chain"
+        );
     }
 
     function test_Deploy_SecondRunKeepsTheStack() public {

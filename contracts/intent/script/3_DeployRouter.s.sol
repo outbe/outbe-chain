@@ -26,7 +26,7 @@ import {IntentCreate3} from "./IntentCreate3.sol";
 ///   COMPACT_ADDRESS  - The Compact address
 ///   AUCTION_ADDRESS  - deployed Auction (immutable on the router)
 ///   BRIDGE_ADDRESS   - deployed ERC7786Bridge (the cross-chain hub facade)
-///   REMOTE_CHAIN_IDS - chains whose IntentRouter this one is paired with, csv; this chain is skipped
+///   REMOTE_CHAIN_IDS - chains whose IntentRouter this one is paired with, csv, this chain included
 /// Optional: ESCROW_ADDRESS (address(0) disables collateral).
 contract DeployRouter is Script {
     struct RouterLinks {
@@ -95,24 +95,18 @@ contract DeployRouter is Script {
         }
     }
 
-    /// @dev The router of each chain in `remoteChainIds` but this one; CREATE3 puts it at `router`.
+    /// @dev The router of each chain in `remoteChainIds`, this one included; CREATE3 puts it at `router`.
     function remoteRouters(address router, uint256[] memory remoteChainIds)
         public
-        view
+        pure
         returns (IntentRouter.RemoteRouter[] memory routers)
     {
-        uint256 count;
-        for (uint256 i = 0; i < remoteChainIds.length; i++) {
-            if (remoteChainIds[i] != block.chainid) count++;
-        }
-        routers = new IntentRouter.RemoteRouter[](count);
-        count = 0;
+        routers = new IntentRouter.RemoteRouter[](remoteChainIds.length);
         for (uint256 i = 0; i < remoteChainIds.length; i++) {
             uint256 chainId = remoteChainIds[i];
-            if (chainId == block.chainid) continue;
             bytes memory interop = InteroperableAddress.formatEvmV1(chainId, router);
             // forge-lint: disable-next-line(unsafe-typecast) -- the router refuses a chain id it cannot embed
-            routers[count++] = IntentRouter.RemoteRouter({chainId: uint32(chainId), interop: interop});
+            routers[i] = IntentRouter.RemoteRouter({chainId: uint32(chainId), interop: interop});
         }
     }
 }

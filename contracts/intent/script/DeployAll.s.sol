@@ -23,7 +23,7 @@ import {HandOver} from "./5_HandOver.s.sol";
 ///      only checks.
 ///   1. SolverAllocator + SolverEscrow
 ///   2. IntentAuction
-///   3. RouterAllocator + IntentRouter, paired with the other chains of `REMOTE_CHAIN_IDS`
+///   3. RouterAllocator + IntentRouter, paired with the chains of `REMOTE_CHAIN_IDS`, this one included
 ///
 /// The owner is governance (see HandOver), or the deployer with `KEEP_DEPLOYER_AS_OWNER`.
 ///
@@ -113,7 +113,6 @@ contract DeployAll is DeployRouter, DeploySolverEscrow, DeployAuction, HandOver 
         DeployCheck.check(router, address(r.intentAuction()) == auction, "intentAuction");
         for (uint256 i = 0; i < c.remoteChainIds.length; i++) {
             uint256 chainId = c.remoteChainIds[i];
-            if (chainId == block.chainid) continue;
             bytes memory expected = InteroperableAddress.formatEvmV1(chainId, router);
             // forge-lint: disable-next-line(unsafe-typecast) -- the router took this chain id at initialize
             DeployCheck.check(router, keccak256(r.remoteRouter(uint32(chainId))) == keccak256(expected), "remoteRouter");
