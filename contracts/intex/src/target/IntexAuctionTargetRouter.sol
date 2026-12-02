@@ -313,7 +313,7 @@ contract IntexAuctionTargetRouter is
 
         if (page < totalPages) {
             // A run that sent some pages is reported by its pause message instead.
-            if (page == firstPage) emit IntexAuctionBidsSendFailed(emissionDay, page, totalPages, "");
+            if (page == firstPage) revert IntexAuctionBidsSendOutOfGas(emissionDay, page, totalPages);
             return;
         }
 

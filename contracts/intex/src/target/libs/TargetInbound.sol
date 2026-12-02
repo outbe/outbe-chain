@@ -83,7 +83,8 @@ library TargetInbound {
     ///      - a failed day, which found no result in time
     ///      - a day this chain never opened
     ///      A day whose commit stage is still running propagates. Time alone makes the transition
-    ///      valid, so the relayer redelivers. Only the outbound intexAuctionBidsSendState is caught (parked on failure).
+    ///      valid, so the relayer redelivers. A failed outbound send is caught (parked); a round without
+    ///      gas for one page reverts.
     function handleIntexAuctionClearingStart(
         IntexAuctionTargetRouterStorage storage $,
         TargetLinks memory links,
@@ -111,12 +112,11 @@ library TargetInbound {
         }
 
         // Carry the bids as far as this delivery's gas allows, holding back enough to report the rest.
-        // The self-call keeps a failed round from taking the stage flip with it.
+        // A round without gas for one page reverts the delivery, so the relayer's estimate covers a page.
         IntexAuctionBidsSendState storage state = $.intexAuctionBidsSendState[emissionDay];
         if (state.done) return;
         if (gasleft() <= IntexGas.SEND_PAUSE_GAS) {
-            emit IIntexAuctionTargetRouter.IntexAuctionBidsSendFailed(emissionDay, state.nextPage, state.totalPages, "");
-            return;
+            revert IIntexAuctionTargetRouter.IntexAuctionBidsSendOutOfGas(emissionDay, state.nextPage, state.totalPages);
         }
         uint16 pageBefore = state.nextPage;
         try IIntexAuctionTargetRouterShims(address(this))
@@ -124,6 +124,15 @@ library TargetInbound {
             emissionDay
         ) {}
         catch (bytes memory errorData) {
+            // Running out of gas leaves no revert data.
+            if (
+                errorData.length == 0
+                    || _selectorOf(errorData) == IIntexAuctionTargetRouter.IntexAuctionBidsSendOutOfGas.selector
+            ) {
+                revert IIntexAuctionTargetRouter.IntexAuctionBidsSendOutOfGas(
+                    emissionDay, state.nextPage, state.totalPages
+                );
+            }
             emit IIntexAuctionTargetRouter.IntexAuctionBidsSendFailed(
                 emissionDay, state.nextPage, state.totalPages, errorData
             );
