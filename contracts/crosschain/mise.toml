@@ -46,22 +46,15 @@ set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
 forge script script/2_DeployBridge.s.sol:DeployBridge --rpc-url "$NETWORK" --broadcast --verify --slow --legacy -vvv
 '''
 
-[tasks.configure-bridge]
-description = "Wire remote bridges + adapter peers (per REMOTE_CHAIN_IDS / REMOTE_EIDS)"
-run = '''
-set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
-forge script script/3_ConfigureBridge.s.sol:ConfigureBridge --rpc-url "$NETWORK" --broadcast --slow --legacy -vvv --skip-simulation
-'''
-
 [tasks.hand-over]
-description = "Give the bridge and the adapters to governance (run last; deploy-all runs it unless KEEP_DEPLOYER_AS_OWNER=true)"
+description = "Give the bridge and the adapters to governance (a hub deployed with KEEP_DEPLOYER_AS_OWNER)"
 run = '''
 set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
 forge script script/4_HandOver.s.sol:HandOver --rpc-url "$NETWORK" --broadcast --slow --legacy -vvv --skip-simulation
 '''
 
 [tasks.deploy-all]
-description = "Deploy the whole hub (adapters + bridge) on one chain"
+description = "Deploy the whole hub (adapters + bridge) on one chain, owned by governance"
 run = '''
 set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
 forge script script/DeployAll.s.sol:DeployAll --rpc-url "$NETWORK" --broadcast --slow --legacy -vvv --skip-simulation

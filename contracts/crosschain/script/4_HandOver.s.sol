@@ -14,9 +14,9 @@ interface IEndpointDelegates {
     function delegates(address oapp) external view returns (address);
 }
 
-/// @dev Gives the hub and every deployed adapter to governance. The deployer owns them
-///      while it deploys and wires them. This last step transfers each owner role, and the
-///      LayerZero OApp delegate, then reads them back.
+/// @dev Gives the hub and every deployed adapter to governance. DeployAll gives them to governance
+///      already; this script is for a hub deployed with `KEEP_DEPLOYER_AS_OWNER`. It transfers each
+///      owner role, and the LayerZero OApp delegate, then reads them back.
 ///      Governance is the CrosschainBridge precompile on Outbe, and its Interchain Account on
 ///      any other chain. After this step, a gateway switch, a new remote, a gas default or a pause
 ///      is a governance proposal.
