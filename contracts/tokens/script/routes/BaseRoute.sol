@@ -63,8 +63,8 @@ abstract contract BaseRoute is DeployScript {
         return vm.addr(_pk());
     }
 
-    /// @dev The deployer can temporarily retain ownership until governance is initialized. Otherwise,
-    ///      the owner is CrosschainBridge on Outbe and its Interchain Account elsewhere.
+    /// @dev The deployer with `KEEP_DEPLOYER_AS_OWNER`; otherwise CrosschainBridge on Outbe and its
+    ///      Interchain Account elsewhere.
     function _bridgeOwner() internal returns (address) {
         if (vm.envOr("KEEP_DEPLOYER_AS_OWNER", false)) return _deployer();
         return governanceOwner();

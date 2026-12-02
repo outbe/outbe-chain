@@ -28,15 +28,10 @@ abstract contract DeployScript is Script {
         if (account == address(0)) revert NoGovernanceAccount(domain);
     }
 
-    /// @dev The Interchain Account of governance on `domain`. `virtual` so a test harness, which has no
-    ///      Outbe node, can supply it.
-    function _governanceAccount(uint32 domain) internal virtual returns (address) {
-        return _readGovernanceAccount(domain);
-    }
-
     /// @dev Asks CrosschainBridge on the Outbe node for its Interchain Account on `domain`. A fork cannot
     ///      run the precompile, so this is a raw `eth_call`, to a node whose chain id is `OUTBE_CHAIN_ID`.
-    function _readGovernanceAccount(uint32 domain) internal returns (address) {
+    ///      `virtual` so a test harness, which has no Outbe node, can supply the account.
+    function _governanceAccount(uint32 domain) internal virtual returns (address) {
         string memory rpcUrl = vm.envString("OUTBE_RPC_URL");
         uint256 rpcChainId = vm.parseUint(vm.toString(vm.rpc(rpcUrl, "eth_chainId", "[]")));
         if (rpcChainId != outbeChainId()) revert OutbeRpcChainMismatch(outbeChainId(), rpcChainId);
