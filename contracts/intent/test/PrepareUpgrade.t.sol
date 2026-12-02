@@ -62,7 +62,7 @@ contract PrepareUpgradeTest is Test {
             _deploy(
                 IntentCreate3.AUCTION,
                 address(new IntentAuction(routerAddress)),
-                abi.encodeCall(IntentAuction.initialize, (deployer))
+                abi.encodeCall(IntentAuction.initialize, (deployer, 5, 5, 10))
             )
         );
         escrow = SolverEscrow(
@@ -76,7 +76,7 @@ contract PrepareUpgradeTest is Test {
             _deploy(
                 IntentCreate3.ROUTER,
                 address(new IntentRouter(bridge, compact, LOCK_TAG, address(escrow), address(auction))),
-                abi.encodeCall(IntentRouter.initialize, (deployer))
+                abi.encodeCall(IntentRouter.initialize, (deployer, new IntentRouter.RemoteRouter[](0)))
             )
         );
         vm.stopPrank();

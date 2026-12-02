@@ -48,7 +48,7 @@ contract UpgradeTest is Test {
     }
 
     function test_SolverEscrow_KeepsStateAcrossUpgrade() public {
-        SolverAllocator allocator = Proxies.solverAllocator(address(compact), owner);
+        SolverAllocator allocator = Proxies.solverAllocator(address(compact), owner, operator);
         bytes12 lockTag = allocator.buildLockTag(Scope.ChainSpecific, ResetPeriod.TenMinutes);
         SolverEscrow escrow = Proxies.solverEscrow(address(compact), lockTag, 1000, owner, operator);
 
@@ -61,11 +61,10 @@ contract UpgradeTest is Test {
     }
 
     function test_SolverAllocator_KeepsStateAcrossUpgrade() public {
-        SolverAllocator allocator = Proxies.solverAllocator(address(compact), owner);
+        SolverAllocator allocator = Proxies.solverAllocator(address(compact), owner, operator);
         uint96 allocatorId = allocator.ALLOCATOR_ID();
-        allocator.setArbiter(operator);
 
-        _upgrade(address(allocator), address(new SolverAllocator(address(compact))));
+        _upgrade(address(allocator), address(new SolverAllocator(address(compact), operator)));
 
         assertGt(uint256(allocatorId), 0, "registered");
         assertEq(allocator.ALLOCATOR_ID(), allocatorId, "allocator id");
@@ -120,21 +119,24 @@ contract UpgradeTest is Test {
         address[5] memory proxies = _deployAll();
         vm.expectRevert(Initializable.InvalidInitialization.selector);
         SolverEscrow(proxies[1]).initialize(stranger, 1000);
-        for (uint256 i = 0; i < proxies.length; i++) {
-            if (i == 1) continue;
-            vm.expectRevert(Initializable.InvalidInitialization.selector);
-            IntentAuction(proxies[i]).initialize(stranger);
-        }
+        vm.expectRevert(Initializable.InvalidInitialization.selector);
+        IntentAuction(proxies[0]).initialize(stranger, 5, 5, 10);
+        vm.expectRevert(Initializable.InvalidInitialization.selector);
+        SolverAllocator(proxies[2]).initialize(stranger);
+        vm.expectRevert(Initializable.InvalidInitialization.selector);
+        RouterAllocator(proxies[3]).initialize(stranger, new address[](0));
+        vm.expectRevert(Initializable.InvalidInitialization.selector);
+        IntentRouter(proxies[4]).initialize(stranger, new IntentRouter.RemoteRouter[](0));
     }
 
     function test_RevertWhen_ImplementationInitialized() public {
         IntentAuction implementation = new IntentAuction(operator);
         vm.expectRevert(Initializable.InvalidInitialization.selector);
-        implementation.initialize(stranger);
+        implementation.initialize(stranger, 5, 5, 10);
     }
 
     function _deployAll() internal returns (address[5] memory) {
-        SolverAllocator solverAllocator = Proxies.solverAllocator(address(compact), owner);
+        SolverAllocator solverAllocator = Proxies.solverAllocator(address(compact), owner, operator);
         bytes12 lockTag = solverAllocator.buildLockTag(Scope.ChainSpecific, ResetPeriod.TenMinutes);
         (IntentRouter router,) = _router();
         return [
@@ -149,7 +151,8 @@ contract UpgradeTest is Test {
     function _routerAllocator() internal returns (RouterAllocator) {
         return RouterAllocator(
             Proxies.proxy(
-                address(new RouterAllocator(address(compact))), abi.encodeCall(RouterAllocator.initialize, (owner))
+                address(new RouterAllocator(address(compact))),
+                abi.encodeCall(RouterAllocator.initialize, (owner, new address[](0)))
             )
         );
     }
@@ -158,7 +161,11 @@ contract UpgradeTest is Test {
         address bridge = address(new MockERC7786Bridge(block.chainid));
         address auction = address(Proxies.auction(owner, operator));
         implementation = address(new IntentRouter(bridge, address(compact), bytes12(uint96(1)), address(0), auction));
-        router = IntentRouter(Proxies.proxy(implementation, abi.encodeCall(IntentRouter.initialize, (owner))));
+        router = IntentRouter(
+            Proxies.proxy(
+                implementation, abi.encodeCall(IntentRouter.initialize, (owner, new IntentRouter.RemoteRouter[](0)))
+            )
+        );
     }
 
     function _upgrade(address proxy, address implementation) internal {

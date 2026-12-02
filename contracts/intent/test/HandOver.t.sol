@@ -57,23 +57,37 @@ contract HandOverTest is Test {
         assertEq(script.governanceOwner(), address(uint160(0x1CA)), "other chain");
     }
 
-    /// @dev A re-run of a handed-over stack: a IntentRouter governance owns ends the run before any send.
-    function test_Run_StopsWhenTheRouterIsHandedOver() public {
+    /// @dev A stack governance owns already: a run sends no transfer and keeps every owner.
+    function test_Run_KeepsAStackGovernanceOwns() public {
         Create3Factory factory = new Create3Factory();
+        string[5] memory labels = [
+            IntentCreate3.AUCTION,
+            IntentCreate3.SOLVER_ESCROW,
+            IntentCreate3.ROUTER_ALLOCATOR,
+            IntentCreate3.SOLVER_ALLOCATOR,
+            IntentCreate3.ROUTER
+        ];
         address impl = address(new IntentAuction(address(1)));
-        vm.prank(vm.addr(1));
-        Create3Proxy.deploy(
-            factory,
-            IntentCreate3.salt(IntentCreate3.ROUTER, "v-test"),
-            impl,
-            abi.encodeCall(IntentAuction.initialize, (CROSSCHAIN_BRIDGE))
-        );
+        for (uint256 i = 0; i < labels.length; i++) {
+            vm.prank(vm.addr(1));
+            Create3Proxy.deploy(
+                factory,
+                IntentCreate3.salt(labels[i], "v-test"),
+                impl,
+                abi.encodeCall(IntentAuction.initialize, (CROSSCHAIN_BRIDGE, 5, 5, 10))
+            );
+        }
         vm.setEnv("OUTBE_CHAIN_ID", vm.toString(block.chainid));
         vm.setEnv("DEPLOYER_PK", "1");
         vm.setEnv("CREATE3_FACTORY_ADDRESS", vm.toString(address(factory)));
         vm.setEnv("CONTRACT_SALT", "v-test");
 
         script.run();
+
+        address[5] memory stack = script.stack(vm.addr(1));
+        for (uint256 i = 0; i < stack.length; i++) {
+            assertEq(Ownable(stack[i]).owner(), CROSSCHAIN_BRIDGE);
+        }
     }
 
     function test_Stack_PredictsTheRouterLast() public {

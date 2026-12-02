@@ -137,6 +137,21 @@
         "name": "_owner",
         "type": "address",
         "internalType": "address"
+      },
+      {
+        "name": "_commitPeriod",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "_revealPeriod",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "_maxQuotesPerOrder",
+        "type": "uint256",
+        "internalType": "uint256"
       }
     ],
     "outputs": [],

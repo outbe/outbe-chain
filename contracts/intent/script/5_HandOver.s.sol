@@ -8,12 +8,12 @@ import {CROSSCHAIN_BRIDGE, ICrosschainBridge} from "@precompiles/ICrosschainBrid
 import {SALT_VERSION} from "@shared/SaltVersion.sol";
 import {IntentCreate3} from "./IntentCreate3.sol";
 
-/// @dev Gives every intent contract on this chain to governance: the Router, the
-///      Auction, the SolverEscrow and the two allocators. Governance is CrosschainBridge on Outbe and
-///      its Interchain Account on any other chain. Each contract is a plain Ownable, so
-///      `transferOwnership` moves the owner at once. The script reads every owner back.
-///      Run it last: after DeployAll and ConfigureRouter, which need the deployer as the owner.
-///      After it, an upgrade or a configuration change is an `upgradeContracts` vote of Update.
+/// @dev Gives every intent contract on this chain to governance: the IntentRouter, the
+///      IntentAuction, the SolverEscrow and the two allocators. Governance is CrosschainBridge on
+///      Outbe and its Interchain Account on any other chain. DeployAll gives them to governance
+///      already; this script is for a stack deployed with `KEEP_DEPLOYER_AS_OWNER`. Each contract is
+///      a plain Ownable, so `transferOwnership` moves the owner at once. The script reads every owner
+///      back. After it, an upgrade or a configuration change is an `upgradeContracts` vote of Update.
 ///
 /// Required env: `DEPLOYER_PK` (the current owner), `OUTBE_CHAIN_ID`, `CREATE3_FACTORY_ADDRESS`,
 ///   `CONTRACT_SALT` (default `SALT_VERSION`), and on another chain `OUTBE_RPC_URL`. The contract
@@ -25,13 +25,8 @@ contract HandOver is Script {
     function run() public virtual {
         uint256 deployerPk = vm.envUint("DEPLOYER_PK");
         address[5] memory owned = stack(vm.addr(deployerPk));
-        address router = owned[4];
         // Read before the broadcast: on a chain other than Outbe this asks the Outbe node.
         address governance = governanceOwner();
-        if (Ownable(router).owner() == governance) {
-            console2.log("already handed over to governance:", governance);
-            return;
-        }
 
         vm.startBroadcast(deployerPk);
         handOver(governance, owned);

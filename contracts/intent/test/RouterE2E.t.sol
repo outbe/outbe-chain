@@ -156,15 +156,19 @@ contract RouterE2E is BaseTest {
     }
 
     function _router(RouterWithDomain implementation) internal returns (RouterWithDomain) {
-        return
-            RouterWithDomain(Proxies.proxy(address(implementation), abi.encodeCall(IntentRouter.initialize, (owner))));
+        return RouterWithDomain(
+            Proxies.proxy(
+                address(implementation),
+                abi.encodeCall(IntentRouter.initialize, (owner, new IntentRouter.RemoteRouter[](0)))
+            )
+        );
     }
 
     function _deployRouterWithEscrow(MockERC7786Bridge bridge, uint32 fixedDomain, MockTheCompact compact, uint256 bps)
         internal
         returns (RouterWithDomain router, SolverEscrow esc)
     {
-        SolverAllocator alloc = Proxies.solverAllocator(address(compact), address(this));
+        SolverAllocator alloc = Proxies.solverAllocatorForNextEscrow(address(compact), address(this));
         bytes12 tag = alloc.buildLockTag(Scope.ChainSpecific, ResetPeriod.TenMinutes);
 
         // The escrow takes the IntentRouter proxy, which comes after the escrow (2) and the router
@@ -175,8 +179,7 @@ contract RouterE2E is BaseTest {
             new RouterWithDomain(address(bridge), fixedDomain, address(compact), tag, address(esc), address(auction))
         );
         assertEq(address(router), routerAddress);
-        // A call from the test takes a nonce too, so it comes after the predicted creations.
-        alloc.setArbiter(address(esc));
+        assertEq(alloc.arbiter(), address(esc));
     }
 
     function _openOrder() internal returns (bytes32 orderId, OnchainCrossChainOrder memory order) {

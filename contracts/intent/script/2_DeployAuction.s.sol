@@ -17,26 +17,44 @@ import {IntentCreate3} from "./IntentCreate3.sol";
 ///   DEPLOYER_PK      - deployer private key
 ///   CREATE3_FACTORY_ADDRESS - deployed Create3Factory (from contracts/shared)
 ///   CONTRACT_SALT    - salt string for deterministic deployment (default SALT_VERSION)
-///   AUCTION_OWNER    - auction contract owner (admin)
+/// Optional: AUCTION_COMMIT_PERIOD (default 5), AUCTION_REVEAL_PERIOD (default 5), in blocks, and
+///   AUCTION_MAX_QUOTES (default 10).
 contract DeployAuction is Script {
+    struct AuctionSettings {
+        uint256 commitPeriod;
+        uint256 revealPeriod;
+        uint256 maxQuotesPerOrder;
+    }
+
     function run() public virtual {
         uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PK");
         address factory = vm.envAddress("CREATE3_FACTORY_ADDRESS");
         string memory salt = vm.envOr("CONTRACT_SALT", SALT_VERSION);
-        address auctionOwner = vm.envAddress("AUCTION_OWNER");
+        address deployer = vm.addr(deployerPrivateKey);
 
         vm.startBroadcast(deployerPrivateKey);
-        address auction = deployAuction(factory, salt, vm.addr(deployerPrivateKey), auctionOwner);
+        address auction = deployAuction(factory, salt, deployer, deployer, auctionSettings());
         vm.stopBroadcast();
 
         console2.log("Auction deployed at:", auction);
     }
 
-    /// @dev `deployer` sends the factory call.
-    function deployAuction(address factory, string memory salt, address deployer, address auctionOwner)
-        public
-        returns (address auction)
-    {
+    function auctionSettings() public view returns (AuctionSettings memory) {
+        return AuctionSettings({
+            commitPeriod: vm.envOr("AUCTION_COMMIT_PERIOD", uint256(5)),
+            revealPeriod: vm.envOr("AUCTION_REVEAL_PERIOD", uint256(5)),
+            maxQuotesPerOrder: vm.envOr("AUCTION_MAX_QUOTES", uint256(10))
+        });
+    }
+
+    /// @dev `deployer` sends the factory call; `owner` owns the proxy.
+    function deployAuction(
+        address factory,
+        string memory salt,
+        address deployer,
+        address owner,
+        AuctionSettings memory settings
+    ) public returns (address auction) {
         auction = IntentCreate3.predict(factory, deployer, IntentCreate3.AUCTION, salt);
         if (auction.code.length == 0) {
             Create3Proxy.deploy(
@@ -44,9 +62,11 @@ contract DeployAuction is Script {
                 IntentCreate3.salt(IntentCreate3.AUCTION, salt),
                 // The IntentRouter comes later at its CREATE3 address. The auction takes it now.
                 address(new IntentAuction(IntentCreate3.predict(factory, deployer, IntentCreate3.ROUTER, salt))),
-                abi.encodeCall(IntentAuction.initialize, (auctionOwner))
+                abi.encodeCall(
+                    IntentAuction.initialize,
+                    (owner, settings.commitPeriod, settings.revealPeriod, settings.maxQuotesPerOrder)
+                )
             );
         }
-        console2.log("  Auction owner:", IntentAuction(auction).owner());
     }
 }

@@ -70,8 +70,17 @@ contract IntentRouter is BaseRouter, UUPSUpgradeable, IERC7786Recipient {
         _disableInitializers();
     }
 
-    function initialize(address _owner) external initializer {
+    /// @notice The IntentRouter of another chain, as `initialize` takes it.
+    struct RemoteRouter {
+        uint32 chainId;
+        bytes interop;
+    }
+
+    function initialize(address _owner, RemoteRouter[] calldata _remoteRouters) external initializer {
         __Ownable_init(_owner);
+        for (uint256 i = 0; i < _remoteRouters.length; i++) {
+            _setRemoteRouter(_remoteRouters[i].chainId, _remoteRouters[i].interop);
+        }
     }
 
     function _authorizeUpgrade(address) internal override onlyOwner {}
@@ -93,6 +102,10 @@ contract IntentRouter is BaseRouter, UUPSUpgradeable, IERC7786Recipient {
     ///         to remove it.
     /// @param interop ERC-7930 interoperable address of the remote IntentRouter (encodes chainId + address).
     function setRemoteRouter(uint32 chainId, bytes calldata interop) external onlyOwner {
+        _setRemoteRouter(chainId, interop);
+    }
+
+    function _setRemoteRouter(uint32 chainId, bytes calldata interop) private {
         // Inbound auth compares the sender with the order's destination settler, and the outbound
         // send uses this address. Its chain id must be the key.
         if (interop.length != 0) {
