@@ -12,6 +12,7 @@ use std::sync::Arc;
 use alloy_eips::BlockId;
 use alloy_primitives::{Address, B256};
 use alloy_provider::{DynProvider, Provider};
+use alloy_rpc_types::TransactionTrait as _;
 use alloy_sol_types::SolCall;
 use eyre::{eyre, Result};
 use futures::future::join_all;
@@ -132,6 +133,8 @@ impl ReportChecks {
         let active: Vec<Address> = validators.iter().map(|v| v.validator).collect();
         let mut checked = HashSet::from([me]);
         let mut bad = Vec::new();
+        // No later check reads an attempt below `from`.
+        self.store.delete_attempts_below(domain, from)?;
         let end = target.min(from.saturating_add(MAX_DELIVERY_WALK - 1));
         for index in from..=end {
             if checked.len() >= active.len() {
@@ -147,7 +150,7 @@ impl ReportChecks {
                 continue;
             }
             if self
-                .missed_turn(&origin, reorg, &leaf, owner, validators)
+                .missed_turn(&origin, reorg, (index, &leaf), owner, validators)
                 .await?
             {
                 bad.push(owner);
@@ -167,12 +170,14 @@ impl ReportChecks {
     ///
     /// False when nobody delivered the message in a final block, when
     /// `owner` delivered it, or when an account that is no active validator
-    /// delivered it.
+    /// delivered it. Also false when `owner` sent a `process` transaction
+    /// for the message that is in a block not later than the delivery: see
+    /// [`sent_process`].
     async fn missed_turn(
         &self,
         origin: &Chain,
         reorg: u64,
-        leaf: &Leaf,
+        (index, leaf): (u32, &Leaf),
         owner: Address,
         validators: &[ActiveValidator],
     ) -> Result<bool> {
@@ -202,8 +207,56 @@ impl ReportChecks {
         let processed_at: u64 = IMailbox::processedAtCall::abi_decode_returns(&out)?.to();
         let delivered = block_time(provider, processed_at).await?;
         let ready = block_time(origin.provider(), leaf.block + reorg).await?;
-        Ok(after_turn(delivered, ready))
+        let signer = validators.iter().find(|v| v.validator == owner);
+        let signer = signer.map(|v| v.signer);
+        let attempt = self.did_its_turn(origin, &destination, signer, (index, &raw), processed_at);
+        Ok(after_turn(delivered, ready) && !attempt.await?)
     }
+
+    /// True when the storage of `signer` names a transaction that shows its
+    /// turn for the message `raw` at `index`: see [`sent_process`].
+    async fn did_its_turn(
+        &self,
+        origin: &Chain,
+        destination: &Chain,
+        signer: Option<Address>,
+        (index, raw): (u32, &[u8]),
+        delivered_block: u64,
+    ) -> Result<bool> {
+        let Some(signer) = signer else {
+            return Ok(false);
+        };
+        let announce = origin.origin.validator_announce;
+        let locations = announced(origin.provider(), announce, &[signer]).await?;
+        match self.fetcher.attempt(signer, &locations[0], index).await {
+            Some(hash) => sent_process(destination, signer, hash, raw, delivered_block).await,
+            None => Ok(false),
+        }
+    }
+}
+
+/// True when the transaction `hash` shows that `signer` did its turn: it is
+/// a `process` call of `signer` to the Mailbox of `destination` with the
+/// message `raw`, in a block not later than `delivered_block`. The
+/// transaction can be a failed one: a recipient can refuse one relayer.
+async fn sent_process(
+    destination: &Chain,
+    signer: Address,
+    hash: B256,
+    raw: &[u8],
+    delivered_block: u64,
+) -> Result<bool> {
+    let Some(tx) = destination.provider().get_transaction_by_hash(hash).await? else {
+        return Ok(false);
+    };
+    let in_time = tx
+        .block_number
+        .is_some_and(|block| block <= delivered_block);
+    let call = IMailbox::processCall::abi_decode(tx.input()).ok();
+    Ok(in_time
+        && tx.inner.signer() == signer
+        && tx.to() == Some(destination.origin.mailbox)
+        && call.is_some_and(|call| call.message.as_ref() == raw))
 }
 
 /// True when the account `processor` is the signer of an active validator
@@ -283,8 +336,8 @@ mod tests {
 
         // The message was ready at 1000: the first turn ends at 1040.
         assert!(!after_turn(1_005, 1_000));
-        assert!(!after_turn(1_040, 1_000));
-        assert!(after_turn(1_041, 1_000));
+        assert!(!after_turn(1_020, 1_000));
+        assert!(after_turn(1_021, 1_000));
     }
 
     #[test]

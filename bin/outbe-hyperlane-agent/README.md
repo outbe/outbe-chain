@@ -353,15 +353,18 @@ The call has these parts:
   looks at the first message whose first turn that validator has. It reads
   `processor(id)` and `processedAt(id)` of the destination Mailbox at a final
   block. The validator goes to the list only when another active validator
-  delivered the message later than 40 seconds after the message was ready.
+  delivered the message later than 20 seconds after the message was ready,
+  and the validator has no `process` transaction for the message in a block
+  not later than the delivery. Each relayer serves the hash of its
+  transaction as `attempt_<index>.json`. The transaction can be a failed one:
+  the relayer with the first turn sends it also when the dry run fails.
   The message is ready at the time of the origin block that makes its block
   final (`reorg_period` blocks later). Only chain data decides, so every
   daemon gets the same result. An origin with a finality tag has no delivery
   check.
 
 The two lists hold 23 addresses together. A validator that a quorum names in
-`notServing` gets a liveness miss. A validator that a quorum names in
-`notDelivered` gets no miss: the controller only shows it in the event. A validator that gave a report and did not name
+a list gets a liveness miss. A validator that gave a report and did not name
 a validator that a quorum named in `notServing` gets a miss too. `notDelivered`
 has no such rule: the delivery check uses `reorg_period` of the local
 configuration, so two honest daemons can get different results. When a check did not run, the daemon tries
@@ -424,14 +427,14 @@ Delivery order. Every validator runs a relayer, so the relayers take turns:
   `keccak256(message id || validator address)`. Every relayer gets the same
   order. The order is different for each message.
 - The first validator of the order sends at once.
-- Each next validator waits 40 seconds more, and sends only when the
-  message is still not delivered. The 40 seconds are a constant of the agent,
+- Each next validator waits 20 seconds more, and sends only when the
+  message is still not delivered. The 20 seconds are a constant of the agent,
   the same for every validator and every chain.
 - The relayers do not talk to each other. Each one reads `delivered(id)`
   before it sends.
 
 Example with four validators: the first relayer
-sends at 0 s, the second at 40 s, the third at 80 s, the fourth at 120 s.
+sends at 0 s, the second at 20 s, the third at 40 s, the fourth at 60 s.
 When the first relayer works, the others send nothing.
 
 | Rule | Detail |
@@ -441,7 +444,7 @@ When the first relayer works, the others send nothing.
 | Retry | A failed attempt follows the upstream schedule: 5 s, 10 s, 30 s, 60 s, then 3 minutes, and longer pauses later. Missing signatures get three fast retries of 2 s. Every error counts as a failed attempt, also an RPC error. The relayer then reads from the next RPC endpoint. |
 | Order | Messages with no failed attempt go first, then the retries by the time of their next attempt. |
 | Dropped | After 66 attempts (about two weeks) the row stays as dropped. `/status` counts it. Anyone can still deliver the message by hand. |
-| Transactions in the pool | The relayer sends a `process` transaction and does not wait for the receipt. Up to 16 transactions of `H` can be in the pool of one chain. The relayer does the reads for up to 16 messages at the same time, so the transactions do not always go in the order of the messages. A sent message is looked at again after one turn (40 seconds), and the send counts as an attempt of the retry schedule. The nonce comes from the node. On one chain, the relayer, the liveness and the announce never read a nonce at the same time. |
+| Transactions in the pool | The relayer sends a `process` transaction and does not wait for the receipt. Up to 16 transactions of `H` can be in the pool of one chain. The relayer does the reads for up to 16 messages at the same time, so the transactions do not always go in the order of the messages. A sent message is looked at again after one turn (20 seconds), and the send counts as an attempt of the retry schedule. The nonce comes from the node. On one chain, the relayer, the liveness and the announce never read a nonce at the same time. |
 | Gas price | EIP-1559 fees. On a chain with no base fee or a zero base fee, a legacy transaction with the gas price of the node. |
 | Fee cap on Outbe | A delivery to Outbe has a fee cap of 10 base fees. It pays the base fee of its block, not the cap. A delivery that stays in the pool also stops every `submitReport` of `H` behind it, because `H` has one nonce sequence. ZeroFee removes the fee, not the place in that sequence. |
 | Storage locations | Only `s3+http://` and `s3+https://` locations. Only status 200 is an object. No redirect, a 10 second timeout, a 50 KiB body. An ISM validator chooses its location: the relayer does not refuse a private address. |
@@ -457,7 +460,7 @@ When the first relayer works, the others send nothing.
 | Outbe `eth_getLogs` | The Outbe RPC rejects ranges above 100,000 blocks. The sync uses at most 100,000 and halves the range after a range error. |
 | `metadata_latest.json` | Not served. The relayer does not read it. |
 | Relayer history | The relayer takes in the older messages after the new ones, 32 leaves for each poll and only while fewer than 32 messages are in the queue: one `delivered` call for each old message. An old leaf whose `Dispatch` log no RPC endpoint of the chain has is passed with an error in the log. |
-| Relayer gas price | No gas price escalation of a delivery. A transaction of `H` that is the first one in the pool of a chain for one turn (40 seconds) is cancelled: the relayer sends an empty transaction of `H` to itself with the same nonce and higher fees, 12.5% more for each try, at most 3 estimates of the node. The next relayer has the turn and delivers the message. Without the cancel, that transaction stops every later transaction of `H` on the chain, also the `submitReport` on Outbe. A cancel costs the gas of a transfer. The relayer looks at the pool at each poll, also with no message to send. |
+| Relayer gas price | No gas price escalation of a delivery. A transaction of `H` that is the first one in the pool of a chain for one turn (20 seconds) is cancelled: the relayer sends an empty transaction of `H` to itself with the same nonce and higher fees, 12.5% more for each try, at most 3 estimates of the node. The next relayer has the turn and delivers the message. Without the cancel, that transaction stops every later transaction of `H` on the chain, also the `submitReport` on Outbe. A cancel costs the gas of a transfer. The relayer looks at the pool at each poll, also with no message to send. |
 | Relayer ISM | Only the multisig ISM of the HyperlaneController for the destination domain, also behind routing ISMs. A recipient with its own ISM gets no delivery from this relayer: its owner must run a relayer. |
 | Dropped rows | The relayer reads `delivered(id)` for a dropped row once an hour and removes the row when someone delivered the message. |
 | Relayer differences from upstream | No cache of contract reads and checkpoints. The gas payment check reads only the block of the dispatch. The delivery is final at a final block of the destination (`reorg_period`), not after a fixed 10 minutes. The Classic submit path, not Lander. |

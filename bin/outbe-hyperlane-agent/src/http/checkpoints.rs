@@ -123,15 +123,25 @@ fn read(bucket: &Bucket, domain: &str, key: &str) -> Result<Option<Vec<u8>>> {
             })
             .transpose()?);
     }
-    let index = key
+    // The `process` transaction that the relayer sent for a message. The
+    // other validators read it in their delivery check.
+    let attempt = key
+        .strip_prefix("attempt_")
+        .and_then(|rest| rest.strip_suffix(".json"))
+        .and_then(canonical_u32);
+    let checkpoint = key
         .strip_prefix("checkpoint_")
         .and_then(|rest| rest.strip_suffix("_with_id.json"))
         .and_then(canonical_u32);
-    match index {
-        Some(index) => Ok(stored_checkpoint(store, domain, hook, index)?
+    match (attempt, checkpoint) {
+        (Some(index), _) => Ok(store
+            .attempt(domain, index)?
+            .map(|tx| serde_json::to_vec(&serde_json::json!({ "tx": tx })))
+            .transpose()?),
+        (None, Some(index)) => Ok(stored_checkpoint(store, domain, hook, index)?
             .map(|signed| serde_json::to_vec(&signed))
             .transpose()?),
-        None => Ok(None),
+        (None, None) => Ok(None),
     }
 }
 

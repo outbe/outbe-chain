@@ -68,6 +68,11 @@ const CANCEL_AFTER: Duration = Duration::from_secs(RELAY_TURN_SECS);
 /// 16 transactions of one account that a block can take, by default. It is
 /// also the number of messages that the relayer looks at at the same time.
 pub const MAX_IN_POOL: u64 = 16;
+/// The gas limit of a `process` transaction that the relayer sends after a
+/// failed dry run. See [`Delivery::prove`]. The transaction fails, so the
+/// limit must only be above the base cost of the transaction (21,000 gas and
+/// the call data), or the node does not accept it.
+const ATTEMPT_GAS: u64 = 100_000;
 /// The fee limit of a cancel, in estimates of the node. As upstream Lander,
 /// `GAS_PRICE_CAP_MULTIPLIER`.
 const CANCEL_FEE_CAP: u128 = 3;
@@ -218,7 +223,7 @@ fn cancel_now(
 /// every validator and every chain: a validator also uses it to decide if
 /// another validator did not deliver a message in its turn, and all
 /// validators must decide the same.
-pub const RELAY_TURN_SECS: u64 = 40;
+pub const RELAY_TURN_SECS: u64 = 20;
 
 /// One running domain: the origin of its messages and the destination of the
 /// messages of the other domains.
@@ -533,6 +538,42 @@ fn paid_enough(paid: U256, gas: u64) -> bool {
     paid.saturating_mul(U256::from(2)) >= U256::from(gas)
 }
 
+/// One `process` call that the relayer sends.
+pub struct Delivery<'a> {
+    pub metadata: Vec<u8>,
+    pub message: &'a [u8],
+    /// The gas that the sender paid to the IGP. `None`: the message needs no
+    /// payment.
+    pub paid: Option<U256>,
+    /// Send also when the dry run fails, with [`ATTEMPT_GAS`]. The relayer
+    /// with the first turn sets it: a recipient can refuse one relayer, and
+    /// the transaction in a block shows the other validators that this
+    /// relayer did its turn.
+    pub prove: bool,
+}
+
+/// The gas limit of a `process` transaction from the result of its dry run.
+/// A failed dry run is an error, but not with `prove`: then the relayer
+/// sends the transaction with [`ATTEMPT_GAS`].
+fn gas_limit(estimate: Result<u64>, paid: Option<U256>, prove: bool) -> Result<u64> {
+    let gas = match estimate {
+        Ok(gas) => gas,
+        Err(_) if prove => return Ok(ATTEMPT_GAS),
+        Err(error) => return Err(error),
+    };
+    if gas > MAX_DELIVERY_GAS {
+        return Err(RelayError::GasAboveLimit {
+            gas,
+            limit: MAX_DELIVERY_GAS,
+        }
+        .into());
+    }
+    if let Some(paid) = paid.filter(|paid| !paid_enough(*paid, gas)) {
+        return Err(RelayError::Underpaid { paid, gas }.into());
+    }
+    Ok(gas.saturating_add(GAS_LIMIT_BUFFER))
+}
+
 /// Sends `process(metadata, message)` to the destination Mailbox and returns
 /// the transaction hash. It does not wait for the receipt: the caller reads
 /// `delivered` on a later look. Returns `None` when the pool of the chain
@@ -545,10 +586,14 @@ fn paid_enough(paid: U256, gas: u64) -> bool {
 pub async fn process(
     dest: &Chain,
     wallet: &EthereumWallet,
-    metadata: Vec<u8>,
-    message: &[u8],
-    paid: Option<U256>,
+    delivery: Delivery<'_>,
 ) -> Result<Option<B256>> {
+    let Delivery {
+        metadata,
+        message,
+        paid,
+        prove,
+    } = delivery;
     let provider = dest.provider();
     let from = wallet.default_signer().address();
     let call = IMailbox::processCall {
@@ -561,21 +606,12 @@ pub async fn process(
         .input(Bytes::from(call.abi_encode()).into());
     // The dry run immediately before the send: a message that another
     // relayer delivered, or that the ISM rejects, reverts here and costs no gas.
-    let gas = provider.estimate_gas(tx.clone()).await?;
-    if gas > MAX_DELIVERY_GAS {
-        return Err(RelayError::GasAboveLimit {
-            gas,
-            limit: MAX_DELIVERY_GAS,
-        }
-        .into());
-    }
-    if let Some(paid) = paid.filter(|paid| !paid_enough(*paid, gas)) {
-        return Err(RelayError::Underpaid { paid, gas }.into());
-    }
+    let estimate = provider.estimate_gas(tx.clone()).await;
+    let gas_limit = gas_limit(estimate.map_err(Into::into), paid, prove)?;
     // An RPC error here is an error of the attempt: a legacy transaction
     // has no fee cap.
     let fees = Fees::estimate(dest).await?;
-    let mut tx = fees.apply(tx.gas_limit(gas.saturating_add(GAS_LIMIT_BUFFER)));
+    let mut tx = fees.apply(tx.gas_limit(gas_limit));
     let lock = send_lock(provider.get_chain_id().await?);
     let _one_at_a_time = lock.lock().await;
     let first = provider.get_transaction_count(from).await?;
@@ -821,6 +857,20 @@ mod tests {
         assert!(!paid_enough(U256::from(89_999), gas));
         assert!(!paid_enough(U256::ZERO, gas));
         assert!(paid_enough(U256::MAX, gas));
+    }
+
+    #[test]
+    fn a_failed_dry_run_gets_a_fixed_gas_limit_only_with_prove() {
+        let paid = Some(U256::from(90_000));
+        assert_eq!(gas_limit(Ok(180_000), paid, false).unwrap(), 255_000);
+        assert_eq!(gas_limit(Ok(180_000), None, true).unwrap(), 255_000);
+        // The payment check and the gas limit stay for a good dry run.
+        assert!(gas_limit(Ok(180_001), paid, true).is_err());
+        assert!(gas_limit(Ok(MAX_DELIVERY_GAS + 1), None, true).is_err());
+        // The relayer with the first turn sends also after a failed dry run.
+        let failed = || Err(eyre::eyre!("execution reverted"));
+        assert_eq!(gas_limit(failed(), paid, true).unwrap(), ATTEMPT_GAS);
+        assert!(gas_limit(failed(), paid, false).is_err());
     }
 
     #[test]

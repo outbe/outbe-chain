@@ -180,6 +180,22 @@ impl Fetcher {
         }
     }
 
+    /// The hash of the `process` transaction that `validator` sent for the
+    /// message at `index`, from its storage. `None`: the storage has no such
+    /// object or does not answer.
+    pub async fn attempt(
+        &self,
+        validator: Address,
+        locations: &[String],
+        index: u32,
+    ) -> Option<B256> {
+        let url = storage(validator, locations)?;
+        let key = format!("attempt_{index}.json");
+        let body = self.object(&url, &key, FETCH_TIMEOUT).await.ok()??;
+        let object: serde_json::Value = serde_json::from_slice(&body).ok()?;
+        serde_json::from_value(object["tx"].clone()).ok()
+    }
+
     /// True when the storage of `validator` serves the checkpoint of `want`
     /// with the root `root` and the signature of `validator`.
     pub async fn serves(
