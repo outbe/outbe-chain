@@ -10,6 +10,7 @@ abstract contract DeployScript is Script {
     error DomainTooLarge(uint256 chainId);
     error OutbeRpcChainMismatch(uint256 outbeChainId, uint256 rpcChainId);
     error NoGovernanceAccount(uint32 domain);
+    error LinkMismatch(address proxy, string link);
 
     function outbeChainId() public view virtual returns (uint32) {
         return _domain(vm.envUint("OUTBE_CHAIN_ID"));
@@ -47,6 +48,11 @@ abstract contract DeployScript is Script {
             '"},"latest"]'
         );
         return abi.decode(vm.rpc(rpcUrl, "eth_call", params), (address));
+    }
+
+    /// @dev The read-back after a deploy: each link, setting and owner of a proxy must hold.
+    function _check(address proxy, bool holds, string memory link) internal pure {
+        if (!holds) revert LinkMismatch(proxy, link);
     }
 
     function _domain(uint256 chainId) internal pure returns (uint32) {

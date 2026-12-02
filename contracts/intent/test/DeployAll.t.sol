@@ -4,7 +4,7 @@ pragma solidity 0.8.30;
 import {Test} from "forge-std/Test.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 import {Create3Factory} from "@shared/Create3Factory.sol";
-import {DeployCheck} from "@shared/DeployCheck.sol";
+import {DeployScript} from "@shared/DeployScript.sol";
 import {DeployAll} from "../script/DeployAll.s.sol";
 import {DeployAuction} from "../script/2_DeployAuction.s.sol";
 import {IntentCreate3} from "../script/IntentCreate3.sol";
@@ -74,7 +74,7 @@ contract DeployAllTest is Test {
         c.owner = address(script);
         address[5] memory stack = _stack();
 
-        vm.expectRevert(abi.encodeWithSelector(DeployCheck.LinkMismatch.selector, stack[0], "owner"));
+        vm.expectRevert(abi.encodeWithSelector(DeployScript.LinkMismatch.selector, stack[0], "owner"));
         script.checkStack(stack, c);
     }
 

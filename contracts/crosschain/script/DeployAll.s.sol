@@ -5,7 +5,6 @@ import {console2} from "forge-std/console2.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 
-import {DeployCheck} from "@shared/DeployCheck.sol";
 import {SALT_VERSION} from "@shared/SaltVersion.sol";
 import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
 import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
@@ -96,31 +95,31 @@ contract DeployAll is DeployAdapters, DeployBridge, HandOver {
     /// @dev Reverts unless every contract of `hub` holds the owner, endpoint, gateway and remotes `c` asks for.
     function checkHub(Hub memory hub, Config memory c) public view {
         ERC7786Bridge bridge = ERC7786Bridge(hub.bridge);
-        DeployCheck.check(hub.bridge, bridge.owner() == c.owner, "owner");
-        DeployCheck.check(hub.bridge, bridge.getGateway() == hub.gateway, "gateway");
+        _check(hub.bridge, bridge.owner() == c.owner, "owner");
+        _check(hub.bridge, bridge.getGateway() == hub.gateway, "gateway");
         if (hub.lz != address(0)) {
-            DeployCheck.check(hub.lz, Ownable(hub.lz).owner() == c.owner, "owner");
+            _check(hub.lz, Ownable(hub.lz).owner() == c.owner, "owner");
             address endpoint = address(LayerZeroGatewayAdapter(hub.lz).endpoint());
-            DeployCheck.check(hub.lz, endpoint == c.lzEndpoint, "endpoint");
-            DeployCheck.check(hub.lz, IEndpointDelegates(endpoint).delegates(hub.lz) == c.owner, "delegate");
+            _check(hub.lz, endpoint == c.lzEndpoint, "endpoint");
+            _check(hub.lz, IEndpointDelegates(endpoint).delegates(hub.lz) == c.owner, "delegate");
         }
         if (hub.hl != address(0)) {
-            DeployCheck.check(hub.hl, Ownable(hub.hl).owner() == c.owner, "owner");
-            DeployCheck.check(hub.hl, address(HyperlaneGatewayAdapter(hub.hl).MAILBOX()) == c.mailbox, "MAILBOX");
+            _check(hub.hl, Ownable(hub.hl).owner() == c.owner, "owner");
+            _check(hub.hl, address(HyperlaneGatewayAdapter(hub.hl).MAILBOX()) == c.mailbox, "MAILBOX");
         }
         for (uint256 i = 0; i < c.remoteChainIds.length; i++) {
             uint256 chainId = c.remoteChainIds[i];
             bytes memory remote = bridge.remoteBridge(InteroperableAddress.formatEvmV1(chainId));
             bytes memory expected = InteroperableAddress.formatEvmV1(chainId, hub.bridge);
-            DeployCheck.check(hub.bridge, keccak256(remote) == keccak256(expected), "remoteBridge");
+            _check(hub.bridge, keccak256(remote) == keccak256(expected), "remoteBridge");
             if (hub.hl != address(0)) {
                 HyperlaneGatewayAdapter hl = HyperlaneGatewayAdapter(hub.hl);
                 // forge-lint: disable-next-line(unsafe-typecast) -- the adapter took this domain at initialize
-                DeployCheck.check(hub.hl, hl.routers(uint32(chainId)) == _bytes32(hub.hl), "router");
+                _check(hub.hl, hl.routers(uint32(chainId)) == _bytes32(hub.hl), "router");
             }
             if (hub.lz != address(0)) {
                 LayerZeroGatewayAdapter lz = LayerZeroGatewayAdapter(hub.lz);
-                DeployCheck.check(hub.lz, lz.peers(lz.chainIdToEid(chainId)) == _bytes32(hub.lz), "peer");
+                _check(hub.lz, lz.peers(lz.chainIdToEid(chainId)) == _bytes32(hub.lz), "peer");
             }
         }
     }

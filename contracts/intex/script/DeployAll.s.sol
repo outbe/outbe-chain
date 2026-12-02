@@ -16,7 +16,6 @@ import {DeployIntexNFT1155Router} from "./2_DeployIntexNFT1155Router.s.sol";
 import {DeployEscrowAdapter} from "./3_DeployEscrowAdapter.s.sol";
 import {DeployIntexAuction} from "./4_DeployIntexAuction.s.sol";
 import {DeployIntexAuctionTargetRouter} from "./5_DeployIntexAuctionTargetRouter.s.sol";
-import {DeployCheck} from "@shared/DeployCheck.sol";
 import {IntexCreate3} from "./IntexCreate3.sol";
 
 /// @dev Deploys the five Intex contracts on one chain, Outbe included, each a UUPS proxy at its
@@ -153,9 +152,5 @@ contract DeployAll is
         _check(s.intexAuctionTargetRouter, address(router.erc20Router()) == c.transport.wcoenBridge, "erc20Router");
         _check(s.intexAuctionTargetRouter, address(router.BRIDGE()) == c.transport.bridge, "BRIDGE");
         _check(s.intexAuctionTargetRouter, router.OUTBE_CHAIN_ID() == c.transport.outbeChainId, "OUTBE_CHAIN_ID");
-    }
-
-    function _check(address proxy, bool holds, string memory link) private pure {
-        DeployCheck.check(proxy, holds, link);
     }
 }

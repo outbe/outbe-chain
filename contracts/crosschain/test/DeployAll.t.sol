@@ -4,7 +4,7 @@ pragma solidity ^0.8.30;
 import {Test} from "forge-std/Test.sol";
 import {Create3Factory} from "@shared/Create3Factory.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
-import {DeployCheck} from "@shared/DeployCheck.sol";
+import {DeployScript} from "@shared/DeployScript.sol";
 import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
 import {LayerZeroGatewayAdapter} from "src/adapters/LayerZeroGatewayAdapter.sol";
 import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
@@ -69,7 +69,7 @@ contract DeployAllTest is Test {
         DeployAll.Hub memory hub = script.deployHub(factory, SALT, address(script), c);
         c.owner = address(script);
 
-        vm.expectRevert(abi.encodeWithSelector(DeployCheck.LinkMismatch.selector, hub.bridge, "owner"));
+        vm.expectRevert(abi.encodeWithSelector(DeployScript.LinkMismatch.selector, hub.bridge, "owner"));
         script.checkHub(hub, c);
     }
 }

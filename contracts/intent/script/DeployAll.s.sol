@@ -5,7 +5,6 @@ import {console2} from "forge-std/console2.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 
-import {DeployCheck} from "@shared/DeployCheck.sol";
 import {SALT_VERSION} from "@shared/SaltVersion.sol";
 import {IntentAuction} from "../src/IntentAuction.sol";
 import {SolverEscrow} from "../src/SolverEscrow.sol";
@@ -93,29 +92,29 @@ contract DeployAll is DeployRouter, DeploySolverEscrow, DeployAuction, HandOver 
         (address auction, address escrow, address routerAllocator, address solverAllocator, address router) =
             (s[0], s[1], s[2], s[3], s[4]);
         for (uint256 i = 0; i < s.length; i++) {
-            DeployCheck.check(s[i], s[i].code.length != 0, "code");
-            DeployCheck.check(s[i], Ownable(s[i]).owner() == c.owner, "owner");
+            _check(s[i], s[i].code.length != 0, "code");
+            _check(s[i], Ownable(s[i]).owner() == c.owner, "owner");
         }
         IntentAuction a = IntentAuction(auction);
-        DeployCheck.check(auction, a.intentRouter() == router, "intentRouter");
-        DeployCheck.check(auction, a.commitPeriod() == c.auction.commitPeriod, "commitPeriod");
-        DeployCheck.check(auction, a.revealPeriod() == c.auction.revealPeriod, "revealPeriod");
-        DeployCheck.check(auction, a.maxQuotesPerOrder() == c.auction.maxQuotesPerOrder, "maxQuotesPerOrder");
+        _check(auction, a.intentRouter() == router, "intentRouter");
+        _check(auction, a.commitPeriod() == c.auction.commitPeriod, "commitPeriod");
+        _check(auction, a.revealPeriod() == c.auction.revealPeriod, "revealPeriod");
+        _check(auction, a.maxQuotesPerOrder() == c.auction.maxQuotesPerOrder, "maxQuotesPerOrder");
         SolverEscrow e = SolverEscrow(payable(escrow));
-        DeployCheck.check(escrow, e.intentRouter() == router, "intentRouter");
-        DeployCheck.check(escrow, address(e.COMPACT()) == c.compact, "COMPACT");
-        DeployCheck.check(escrow, e.collateralBps() == c.collateralBps, "collateralBps");
-        DeployCheck.check(solverAllocator, SolverAllocator(solverAllocator).arbiter() == escrow, "arbiter");
-        DeployCheck.check(routerAllocator, RouterAllocator(routerAllocator).authorizedOperators(router), "operator");
+        _check(escrow, e.intentRouter() == router, "intentRouter");
+        _check(escrow, address(e.COMPACT()) == c.compact, "COMPACT");
+        _check(escrow, e.collateralBps() == c.collateralBps, "collateralBps");
+        _check(solverAllocator, SolverAllocator(solverAllocator).arbiter() == escrow, "arbiter");
+        _check(routerAllocator, RouterAllocator(routerAllocator).authorizedOperators(router), "operator");
         IntentRouter r = IntentRouter(router);
-        DeployCheck.check(router, address(r.bridge()) == c.bridge, "bridge");
-        DeployCheck.check(router, address(r.SOLVER_ESCROW()) == escrow, "SOLVER_ESCROW");
-        DeployCheck.check(router, address(r.intentAuction()) == auction, "intentAuction");
+        _check(router, address(r.bridge()) == c.bridge, "bridge");
+        _check(router, address(r.SOLVER_ESCROW()) == escrow, "SOLVER_ESCROW");
+        _check(router, address(r.intentAuction()) == auction, "intentAuction");
         for (uint256 i = 0; i < c.remoteChainIds.length; i++) {
             uint256 chainId = c.remoteChainIds[i];
             bytes memory expected = InteroperableAddress.formatEvmV1(chainId, router);
             // forge-lint: disable-next-line(unsafe-typecast) -- the router took this chain id at initialize
-            DeployCheck.check(router, keccak256(r.remoteRouter(uint32(chainId))) == keccak256(expected), "remoteRouter");
+            _check(router, keccak256(r.remoteRouter(uint32(chainId))) == keccak256(expected), "remoteRouter");
         }
     }
 }

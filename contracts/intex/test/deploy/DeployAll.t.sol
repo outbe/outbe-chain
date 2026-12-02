@@ -6,7 +6,7 @@ import {VmSafe} from "forge-std/Vm.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Create3Factory} from "@shared/Create3Factory.sol";
-import {DeployCheck} from "@shared/DeployCheck.sol";
+import {DeployScript} from "@shared/DeployScript.sol";
 import {INTEX_FACTORY} from "@precompiles/IIntexFactory.sol";
 import {GEM_FACTORY} from "@precompiles/IGemFactory.sol";
 import {IntexNFT1155} from "@contracts/shared/IntexNFT1155.sol";
@@ -155,7 +155,7 @@ contract DeployAllTest is Test {
 
         IntexCreate3.Stack memory s = script.stack(deployer);
         vm.expectRevert(
-            abi.encodeWithSelector(DeployCheck.LinkMismatch.selector, s.intexAuctionTargetRouter, "outbeIca")
+            abi.encodeWithSelector(DeployScript.LinkMismatch.selector, s.intexAuctionTargetRouter, "outbeIca")
         );
         script.checkLinks(s, c);
     }
