@@ -1,7 +1,7 @@
 //! Unit and dispatch tests for the PayNote precompile.
 //!
 //! The round-trip tests are the load-bearing ones: they prove a real
-//! `outbe.paynote@1.4.0` statement from **Rust-computed** public inputs and
+//! `outbe.paynote` statement from **Rust-computed** public inputs and
 //! verify it through the production decoder. If `hash.rs` drifted from the
 //! frozen circuit's `paynote.nr`, the Rust root/nullifier would disagree with
 //! the in-circuit ones and proving would fail. That failure is what pins the
@@ -540,7 +540,7 @@ fn a_failure_after_the_nullifier_is_booked_rolls_the_whole_spend_back() {
 
 #[test]
 fn full_width_u256_spend_round_trip() {
-    assert_eq!(Paynote::VERSION, "1.4.0");
+    assert_eq!(Paynote::VERSION, "1.0.0");
     assert_eq!(
         Paynote::CIRCUIT_HASH,
         alloy_primitives::hex!("e7216d1f70288b290aaa27e894100c47d48d8562a1d77a720061898c6bdf25a3")
@@ -572,7 +572,7 @@ fn full_width_u256_spend_round_trip() {
 fn the_merge_circuit_is_pinned() {
     use outbe_zk::paynote_merge::PaynoteMerge;
     assert_eq!(PaynoteMerge::LABEL, "outbe.paynote.merge");
-    assert_eq!(PaynoteMerge::VERSION, "1.2.0");
+    assert_eq!(PaynoteMerge::VERSION, "1.0.0");
     assert_eq!(
         PaynoteMerge::CIRCUIT_HASH,
         alloy_primitives::hex!("f98705c0d09e11886d701704f7711956ad3d40026c8cf60b2706f2692d068006")

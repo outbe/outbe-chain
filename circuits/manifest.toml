@@ -12,7 +12,7 @@ proof_system = "bb-keccak-v1"
 chain_id = 57005
 
 [[l2_chain.versions]]
-selector = "1.1.0"
+selector = "1.0.0"
 circuits = [
   { path = "offer", vk_hash = "fdf9a32867af91ba7f0a382a58b6c46e9a8843546febd67852c6a1a74f596f92" },
 ]
@@ -35,21 +35,21 @@ circuits = [
 module = "paynote"
 label = "outbe.paynote"
 versions = [
-  { version = "1.4.0", status = "active" },
+  { version = "1.0.0", status = "active" },
 ]
 
 [[circuit]]
 module = "paynote_merge"
 label = "outbe.paynote.merge"
 versions = [
-  { version = "1.2.0", status = "active" },
+  { version = "1.0.0", status = "active" },
 ]
 
 [[circuit]]
 module = "paynote_transfer"
 label = "outbe.paynote.transfer"
 versions = [
-  { version = "1.1.0", status = "active" },
+  { version = "1.0.0", status = "active" },
 ]
 
 [[circuit]]

@@ -480,7 +480,7 @@ enum Payout {
     Recipient(Address),
 }
 
-/// `consume(proof)` — verify a frozen `outbe.paynote@1.4.0` spend proof, or an
+/// `consume(proof)` — verify a frozen `outbe.paynote` spend proof, or an
 /// `outbe.paynote.claim_spend` proof of a locked transfer note, and return the
 /// validated claim. The function nullifies the note and appends the
 /// change commitment, if there is one. Then it routes `spend_amount` of the

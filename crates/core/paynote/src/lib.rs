@@ -10,7 +10,7 @@
 //! precisely so the pool can do this. The binding also exists so a depositor
 //! cannot fund a note in a cheap token and spend it as an expensive one.
 //!
-//! A **spend** consumes the frozen `outbe.paynote@1.4.0` UltraHonkKeccak proof.
+//! A **spend** consumes the frozen `outbe.paynote` UltraHonkKeccak proof.
 //! The proof:
 //! - proves membership under an accepted root.
 //! - publishes a nullifier.

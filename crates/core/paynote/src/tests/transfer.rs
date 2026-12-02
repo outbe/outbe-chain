@@ -19,7 +19,7 @@ fn the_transfer_circuits_are_pinned() {
     use outbe_zk::paynote_claim::PaynoteClaim;
     use outbe_zk::paynote_transfer::PaynoteTransfer;
     assert_eq!(PaynoteTransfer::LABEL, "outbe.paynote.transfer");
-    assert_eq!(PaynoteTransfer::VERSION, "1.1.0");
+    assert_eq!(PaynoteTransfer::VERSION, "1.0.0");
     assert_eq!(
         PaynoteTransfer::CIRCUIT_HASH,
         alloy_primitives::hex!("26519b37eb3cde904e5deea9af92bd5829614b40649b3aaca52a8402c224de88")
