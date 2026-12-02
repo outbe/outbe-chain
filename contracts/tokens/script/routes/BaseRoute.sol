@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.30;
 
-import {Script} from "forge-std/Script.sol";
 import {console2} from "forge-std/console2.sol";
 
 import {Create3Factory} from "@shared/Create3Factory.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
 import {DeployCheck} from "@shared/DeployCheck.sol";
-import {CROSSCHAIN_BRIDGE, ICrosschainBridge} from "@precompiles/ICrosschainBridge.sol";
+import {DeployScript} from "@shared/DeployScript.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 import {ERC20Router} from "../../src/ERC20Router.sol";
 
@@ -46,11 +45,10 @@ struct RouteSpec {
 ///
 /// Required env: `DEPLOYER_PK`, `CONTRACT_SALT` (default `SALT_VERSION`), `BRIDGE_ADDRESS`, `OUTBE_CHAIN_ID`, `EXTERNAL_CHAIN_ID`,
 ///   `REMOTE_CHAIN_IDS`.
-/// Optional env: `CREATE3_FACTORY_ADDRESS`, `OUTBE_RPC` (an `rpc_endpoints` alias, default `outbe-testnet`),
-///   `KEEP_DEPLOYER_AS_OWNER`, the route's `canonicalTokenEnv`, `INITIAL_MINT_AMOUNT`, `INITIAL_MINT_RECIPIENT`.
-abstract contract BaseRoute is Script {
+/// Optional env: `CREATE3_FACTORY_ADDRESS`, `OUTBE_RPC_URL` (required on a chain other than Outbe unless
+///   `KEEP_DEPLOYER_AS_OWNER` is true), `KEEP_DEPLOYER_AS_OWNER`, the route's `canonicalTokenEnv`, `INITIAL_MINT_AMOUNT`, `INITIAL_MINT_RECIPIENT`.
+abstract contract BaseRoute is DeployScript {
     error MissingCode(address target);
-    error DomainTooLarge(uint256 chainId);
     error UndeclaredChain(uint256 chainId);
     error SyntheticTokenNotSet(string env);
 
@@ -70,22 +68,7 @@ abstract contract BaseRoute is Script {
     ///      the owner is CrosschainBridge on Outbe and its Interchain Account elsewhere.
     function _bridgeOwner() internal returns (address) {
         if (vm.envOr("KEEP_DEPLOYER_AS_OWNER", false)) return _deployer();
-        return _isOutbe() ? CROSSCHAIN_BRIDGE : _governanceAccount(_toDomain(block.chainid));
-    }
-
-    /// @dev Asks CrosschainBridge on Outbe for its Interchain Account on `domain`. A fork cannot run
-    ///      the precompile, so this is a raw `eth_call` to the Outbe node. `virtual` so a test
-    ///      harness, which has no Outbe node, can supply the account.
-    function _governanceAccount(uint32 domain) internal virtual returns (address) {
-        string memory params = string.concat(
-            '[{"to":"',
-            vm.toString(CROSSCHAIN_BRIDGE),
-            '","data":"',
-            vm.toString(abi.encodeCall(ICrosschainBridge.remoteAccount, (domain))),
-            '"},"latest"]'
-        );
-        string memory outbe = vm.envOr("OUTBE_RPC", string("outbe-testnet"));
-        return abi.decode(vm.rpc(outbe, "eth_call", params), (address));
+        return governanceOwner();
     }
 
     /// @dev One remote router per `REMOTE_CHAIN_IDS` entry other than this chain. CREATE3 puts the

@@ -24,8 +24,8 @@ import {HandOver, IEndpointDelegates} from "./4_HandOver.s.sol";
 /// and a re-run only checks. This script does not deploy the CREATE3 factory.
 ///
 /// Required env: `DEPLOYER_PK`, `CONTRACT_SALT` (default `SALT_VERSION`), `CREATE3_FACTORY_ADDRESS`, `OUTBE_CHAIN_ID`, at
-///   least one of `LZ_ENDPOINT` / `HYPERLANE_MAILBOX`, and on a chain other than Outbe the Outbe
-///   RPC of HandOver unless `KEEP_DEPLOYER_AS_OWNER` is true.
+///   least one of `LZ_ENDPOINT` / `HYPERLANE_MAILBOX`, and `OUTBE_RPC_URL` on a chain other than
+///   Outbe unless `KEEP_DEPLOYER_AS_OWNER` is true.
 /// Optional: `ACTIVE_GATEWAY` ("lz" | "hyperlane"), `REMOTE_CHAIN_IDS` (csv), `REMOTE_EIDS` (csv,
 ///   parallel) for LayerZero, `KEEP_DEPLOYER_AS_OWNER`.
 contract DeployAll is DeployAdapters, DeployBridge, HandOver {
