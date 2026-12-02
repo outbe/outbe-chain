@@ -1,76 +1,37 @@
 //! Proving and pool-seeding fixtures for PayNote, shared by this crate's own
 //! tests and by downstream modules that consume notes (`nodfactory`, …).
 //!
-//! The `test-utils` feature enables this module. These reference fixtures are unreachable
-//! from [`crate::runtime`]. Client applications use [`crate::client`] for
-//! production membership witnesses.
+//! The `test-utils` feature enables this module. The notes and the provers
+//! live in [`crate::client`], which client applications use directly. This
+//! module wraps them for tests: small integer keys, and a panic in place of an
+//! error.
 
 use alloy_primitives::{Address, B256, U256};
 use outbe_primitives::storage::hashmap::HashMapStorageProvider;
 use outbe_system_common::addresses::VAULT_ROUTER_ADDRESS;
-use outbe_zk::codec::{field_from_b256, field_to_b256, u256_limbs_be};
-use outbe_zk::noir::paynote::{Paynote as PayNote, PublicInputs, Witness};
-use outbe_zk::protocol::zk::{Circuit, ProofGenerator};
-use outbe_zk::FieldElement as _;
-use outbe_zk_backend::barretenberg::{Barretenberg, BarretenbergHandler};
+use outbe_zk::codec::field_to_b256;
+use outbe_zk::paynote::PublicInputs;
 
-use crate::hash::{
-    change_key, empty_subtrees, note_commitment, note_nullifier, note_sn, transfer_commitment,
-    transfer_lock,
-};
+use crate::client;
+use crate::hash::{empty_subtrees, note_sn};
 use crate::precompile::IPayNote;
 use crate::runtime;
 use crate::schema::{PayNoteContract, PAYNOTE_ROOT_WINDOW, PAYNOTE_TREE_DEPTH};
 use crate::Field;
 use crate::PayNoteTree;
 
-/// Everything the pool and the prover need about one note.
-pub struct Note {
-    pub key: Field,
-    pub serial: Field,
-    pub commitment: Field,
-    pub nullifier: Field,
-    pub asset: Address,
-    pub amount: U256,
-}
+pub use crate::client::{LockedNote, Note};
 
 pub fn note(chain_id: u64, key: u64, asset: Address, amount: U256) -> Note {
-    note_under_key(chain_id, Field::from(key), asset, amount)
+    Note::new(chain_id, Field::from(key), asset, amount).unwrap()
 }
 
-fn note_under_key(chain_id: u64, key: Field, asset: Address, amount: U256) -> Note {
-    let serial = note_sn(key).unwrap();
-    let commitment = note_commitment(chain_id, serial, asset, amount).unwrap();
-    let nullifier = note_nullifier(commitment, key).unwrap();
-    Note {
-        key,
-        serial,
-        commitment,
-        nullifier,
-        asset,
-        amount,
-    }
-}
-
-/// The change note a `spend_amount` spend of `note` leaves behind: the leaf the
-/// pool appends, and the only thing its owner can pay with next. `None` for a
-/// full spend, which the circuit represents with the zero sentinel rather than
-/// a note for nothing.
-///
-/// The change key is derived from the spent note's key and nullifier. Thus the
-/// owner can rebuild the change note from what they already hold. Nothing
-/// about it is published beyond the commitment.
+/// See [`Note::change`].
 pub fn change_note(chain_id: u64, note: &Note, spend_amount: U256) -> Option<Note> {
-    let remaining = note.amount.checked_sub(spend_amount)?;
-    if remaining.is_zero() {
-        return None;
-    }
-    let key = change_key(note.key, note.nullifier).unwrap();
-    Some(note_under_key(chain_id, key, note.asset, remaining))
+    note.change(chain_id, spend_amount).unwrap()
 }
 
-/// Proves a `spend_amount` spend of the note sitting at `leaf_index` in `tree`,
-/// bound to `context`, returning combined public-inputs-plus-proof bytes.
+/// See [`client::spend_proof`]. Panics where the client returns an error.
 ///
 /// The tree is a parameter because a note's auth path only exists relative to
 /// the pool state it is spent against. That state includes any change leaf an
@@ -83,100 +44,12 @@ pub fn spend_proof(
     context: B256,
     spend_amount: U256,
 ) -> Vec<u8> {
-    let (public, proof) = prove_spend(chain_id, tree, leaf_index, note, context, spend_amount);
-    combined_from(&public, &proof)
+    client::spend_proof(chain_id, tree, leaf_index, note, context, spend_amount).unwrap()
 }
 
-fn prove_spend(
-    chain_id: u64,
-    tree: &PayNoteTree,
-    leaf_index: u32,
-    n: &Note,
-    context: B256,
-    spend_amount: U256,
-) -> (PublicInputs, Vec<Vec<u8>>) {
-    let public = PublicInputs {
-        chain_id,
-        root: tree.root(),
-        nullifier: n.nullifier,
-        asset: n.asset.to_field().unwrap(),
-        context: field_from_b256(&context).expect("canonical settlement context"),
-        spend_amount: u256_limbs_be(&spend_amount.to_be_bytes::<32>()),
-        change_commitment: change_note(chain_id, n, spend_amount)
-            .map_or(Field::from(0u64), |change| change.commitment),
-    };
-    let witness = Witness {
-        note_amount: u256_limbs_be(&n.amount.to_be_bytes::<32>()),
-        note_spend_key: n.key,
-        leaf_index,
-        auth_path: tree
-            .inclusion_path(u64::from(leaf_index))
-            .unwrap()
-            .siblings
-            .try_into()
-            .unwrap(),
-    };
-    let proof = ProofGenerator::<PayNote>::generate(&prover(), &witness, &public)
-        .expect("paynote proof generation");
-    (public, proof.proof)
-}
-
-/// The node initializes Barretenberg at launch; tests do it before the first proof.
-fn prover() -> Barretenberg {
-    BarretenbergHandler::init().expect("barretenberg init");
-    Barretenberg::default()
-}
-
-pub fn combined_from(public: &PublicInputs, proof_words: &[Vec<u8>]) -> Vec<u8> {
-    let fields = <PayNote as Circuit>::public_inputs(public);
-    let mut combined = Vec::with_capacity(4 + 32 * (fields.len() + proof_words.len()));
-    combined.extend_from_slice(&(fields.len() as u32).to_be_bytes());
-    for f in fields {
-        combined.extend_from_slice(field_to_b256(&f).unwrap().as_slice());
-    }
-    for word in proof_words {
-        combined.extend_from_slice(word);
-    }
-    combined
-}
-
-/// A real merge proof built through the same checked witness builder as clients.
+/// See [`client::merge_proof`].
 pub fn merge_proof(chain_id: u64, tree: &PayNoteTree, inputs: &[&Note], output: &Note) -> Vec<u8> {
-    use outbe_zk::paynote_merge::{encode_combined_proof, PaynoteMerge};
-    let private = inputs
-        .iter()
-        .map(|note| (note.amount, field_to_b256(&note.key).unwrap()))
-        .collect::<Vec<_>>();
-    let (public, witness) = crate::client::merge_witness(
-        tree,
-        chain_id,
-        output.asset,
-        &private,
-        field_to_b256(&output.key).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(
-        public.output_commitment,
-        field_to_b256(&output.commitment).unwrap()
-    );
-    let public = public.try_into().unwrap();
-    let proof =
-        ProofGenerator::<PaynoteMerge>::generate(&prover(), &witness.try_into().unwrap(), &public)
-            .unwrap();
-    encode_combined_proof(public, proof.proof).unwrap()
-}
-
-/// A locked transfer note, with everything its two parties know about it.
-pub struct LockedNote {
-    pub recipient_pk: Field,
-    pub sender_serial: Field,
-    pub rho: Field,
-    pub lock: Field,
-    pub deadline: u64,
-    pub asset: Address,
-    pub amount: U256,
-    pub commitment: Field,
-    pub nullifier: Field,
+    client::merge_proof(chain_id, tree, inputs, output).unwrap()
 }
 
 /// The locked note of `amount` that the holder of `sender_key` sends to
@@ -189,20 +62,8 @@ pub fn locked_note(
     amount: U256,
 ) -> LockedNote {
     let sender_serial = note_sn(Field::from(sender_key)).unwrap();
-    let rho = Field::from(rho);
-    let lock = transfer_lock(recipient_pk, sender_serial, rho).unwrap();
-    let commitment = transfer_commitment(chain_id, lock, deadline, asset, amount).unwrap();
-    LockedNote {
-        recipient_pk,
-        sender_serial,
-        rho,
-        lock,
-        deadline,
-        asset,
-        amount,
-        commitment,
-        nullifier: note_nullifier(commitment, rho).unwrap(),
-    }
+    let parties = (recipient_pk, sender_serial, Field::from(rho));
+    LockedNote::new(chain_id, parties, deadline, asset, amount).unwrap()
 }
 
 /// The announcement of `locked` that its sender seals to `view_key`, under the
@@ -212,22 +73,17 @@ pub fn announcement(
     locked: &LockedNote,
     view_key: outbe_zk::primitive::curve::Affine,
     ephemeral: u64,
-) -> crate::client::Announcement {
-    let bundle = crate::client::ReceiverBundle {
+) -> client::Announcement {
+    let bundle = client::ReceiverBundle {
         chain_id,
         recipient_pk: locked.recipient_pk,
         view_key,
     };
-    let details = crate::client::TransferDetails {
-        amount: locked.amount,
-        sender_serial: locked.sender_serial,
-        rho: locked.rho,
-    };
-    crate::client::seal_announcement(
+    client::seal_announcement(
         &bundle,
         &ephemeral.into(),
         field_to_b256(&locked.commitment).unwrap(),
-        &details,
+        &locked.details(),
     )
     .unwrap()
 }
@@ -248,57 +104,18 @@ pub fn deposit_call(
     (call, note)
 }
 
-fn auth_path(tree: &PayNoteTree, leaf_index: u32) -> [B256; PAYNOTE_TREE_DEPTH] {
-    let siblings = tree.inclusion_path(u64::from(leaf_index)).unwrap().siblings;
-    core::array::from_fn(|level| field_to_b256(&siblings[level]).unwrap())
-}
-
-/// A real transfer proof: `note`, at `leaf_index` of `tree`, pays `locked` and
-/// keeps the rest as its change note. The proof binds `announcement`.
+/// See [`client::transfer_proof`].
 pub fn transfer_proof(
     chain_id: u64,
     tree: &PayNoteTree,
     leaf_index: u32,
     note: &Note,
-    (locked, announcement): (&LockedNote, &crate::client::Announcement),
+    transfer: (&LockedNote, &client::Announcement),
 ) -> Vec<u8> {
-    use outbe_zk::paynote_transfer::{alloy, encode_combined_proof, PaynoteTransfer};
-    let word = |field: &Field| field_to_b256(field).unwrap();
-    let public = alloy::PublicInputs {
-        chain_id,
-        root: word(&tree.root()),
-        nullifier: word(&note.nullifier),
-        asset: note.asset,
-        deadline: locked.deadline,
-        locked_commitment: word(&locked.commitment),
-        change_commitment: change_note(chain_id, note, locked.amount)
-            .map_or(B256::ZERO, |change| word(&change.commitment)),
-        context: crate::context::transfer_context(
-            &announcement.ephemeral_pub_key,
-            &announcement.metadata,
-        )
-        .unwrap(),
-    };
-    let witness = alloy::Witness {
-        note_amount: note.amount,
-        note_spend_key: word(&note.key),
-        leaf_index,
-        auth_path: auth_path(tree, leaf_index),
-        transfer_amount: locked.amount,
-        lock: word(&locked.lock),
-    };
-    let public = public.try_into().unwrap();
-    let proof = ProofGenerator::<PaynoteTransfer>::generate(
-        &prover(),
-        &witness.try_into().unwrap(),
-        &public,
-    )
-    .expect("paynote transfer proof generation");
-    encode_combined_proof(public, proof.proof).unwrap()
+    client::transfer_proof(chain_id, tree, leaf_index, note, transfer).unwrap()
 }
 
-/// A real claim proof: the holder of `auth_key` resolves `locked`, at
-/// `leaf_index` of `tree`, into the ordinary note `output`.
+/// See [`client::claim_proof`]. `output` is the ordinary note the claim creates.
 pub fn claim_proof(
     chain_id: u64,
     tree: &PayNoteTree,
@@ -307,84 +124,31 @@ pub fn claim_proof(
     (auth_key, not_before): (u64, u64),
     output: &Note,
 ) -> Vec<u8> {
-    use outbe_zk::paynote_claim::{alloy, encode_combined_proof, PaynoteClaim};
-    let word = |field: &Field| field_to_b256(field).unwrap();
-    let public = alloy::PublicInputs {
-        chain_id,
-        root: word(&tree.root()),
-        nullifier: word(&locked.nullifier),
-        asset: locked.asset,
-        not_before,
-        output_commitment: word(&output.commitment),
-    };
-    let witness = alloy::Witness {
-        amount: locked.amount,
-        deadline: locked.deadline,
-        recipient_pk: word(&locked.recipient_pk),
-        sender_serial: word(&locked.sender_serial),
-        rho: word(&locked.rho),
-        auth_key: word(&Field::from(auth_key)),
-        output_serial: word(&output.serial),
-        leaf_index,
-        auth_path: auth_path(tree, leaf_index),
-    };
-    let public = public.try_into().unwrap();
-    let proof =
-        ProofGenerator::<PaynoteClaim>::generate(&prover(), &witness.try_into().unwrap(), &public)
-            .expect("paynote claim proof generation");
-    encode_combined_proof(public, proof.proof).unwrap()
+    let auth = (Field::from(auth_key), not_before);
+    client::claim_proof(chain_id, tree, leaf_index, locked, auth, output.serial).unwrap()
 }
 
-/// A real claim-spend proof: the holder of `auth_key` spends `spend_amount` of
-/// `locked`, at `leaf_index` of `tree`, bound to `context`. Returns the proof
-/// and the change note under `change_key`, which is `None` for a full spend.
+/// See [`client::claim_spend_proof`].
 pub fn claim_spend_proof(
     chain_id: u64,
     tree: &PayNoteTree,
     leaf_index: u32,
     locked: &LockedNote,
     (auth_key, not_before): (u64, u64),
-    (context, spend_amount): (B256, U256),
+    spend: (B256, U256),
     change_key: u64,
 ) -> (Vec<u8>, Option<Note>) {
-    use outbe_zk::paynote_claim_spend::{alloy, encode_combined_proof, PaynoteClaimSpend};
-    let word = |field: &Field| field_to_b256(field).unwrap();
-    let change = locked
-        .amount
-        .checked_sub(spend_amount)
-        .filter(|remaining| !remaining.is_zero())
-        .map(|remaining| note(chain_id, change_key, locked.asset, remaining));
-    let public = alloy::PublicInputs {
+    let auth = (Field::from(auth_key), not_before);
+    client::claim_spend_proof(
         chain_id,
-        root: word(&tree.root()),
-        nullifier: word(&locked.nullifier),
-        asset: locked.asset,
-        context,
-        spend_amount,
-        change_commitment: change
-            .as_ref()
-            .map_or(B256::ZERO, |change| word(&change.commitment)),
-        not_before,
-    };
-    let witness = alloy::Witness {
-        amount: locked.amount,
-        deadline: locked.deadline,
-        recipient_pk: word(&locked.recipient_pk),
-        sender_serial: word(&locked.sender_serial),
-        rho: word(&locked.rho),
-        auth_key: word(&Field::from(auth_key)),
-        change_serial: word(&note_sn(Field::from(change_key)).unwrap()),
+        tree,
         leaf_index,
-        auth_path: auth_path(tree, leaf_index),
-    };
-    let public = public.try_into().unwrap();
-    let proof = ProofGenerator::<PaynoteClaimSpend>::generate(
-        &prover(),
-        &witness.try_into().unwrap(),
-        &public,
+        locked,
+        auth,
+        spend,
+        Field::from(change_key),
     )
-    .expect("paynote claim-spend proof generation");
-    (encode_combined_proof(public, proof.proof).unwrap(), change)
+    .unwrap()
 }
 
 /// Seed an initialized pool holding exactly `leaves`, mirroring what a
@@ -440,14 +204,14 @@ pub fn note_and_spend_proof(
     spend_amount: U256,
 ) -> SpendFixture {
     let n = note(chain_id, 17, asset, note_amount);
-    let mut tree = crate::client::new_tree(chain_id).unwrap();
+    let mut tree = client::new_tree(chain_id).unwrap();
     let leaf_index = u32::try_from(tree.append(n.commitment).unwrap().0).unwrap();
-    let (public, proof) = prove_spend(chain_id, &tree, leaf_index, &n, context, spend_amount);
+    let proof = spend_proof(chain_id, &tree, leaf_index, &n, context, spend_amount);
 
     SpendFixture {
         commitment: n.commitment,
-        proof: combined_from(&public, &proof),
-        public,
+        public: outbe_zk::paynote::decode_public_inputs(&proof).unwrap(),
+        proof,
         tree,
     }
 }
@@ -470,7 +234,7 @@ pub fn merged_note_spend_proof(
         note(chain_id, 18, asset, amount - U256::ONE),
     ];
     let output = note(chain_id, 99, asset, amount);
-    let mut tree = crate::client::new_tree(chain_id).unwrap();
+    let mut tree = client::new_tree(chain_id).unwrap();
     for input in &inputs {
         tree.append(input.commitment).unwrap();
     }

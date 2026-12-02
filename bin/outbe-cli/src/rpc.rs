@@ -62,6 +62,17 @@ pub trait Rpc {
     fn eth_get_finalized_block(&self) -> impl std::future::Future<Output = Result<Value>> + Send {
         async { Err(RpcError::FinalizedBlockUnsupported.into()) }
     }
+    /// Logs of `address` with first topic `topic0`, in blocks `from..=to`.
+    fn eth_get_logs(
+        &self,
+        address: Address,
+        topic0: alloy_primitives::B256,
+        from: u64,
+        to: u64,
+    ) -> impl std::future::Future<Output = Result<Vec<Value>>> + Send {
+        let _ = (address, topic0, from, to);
+        async { Err(RpcError::GetLogsUnsupported.into()) }
+    }
 }
 
 const RPC_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -310,6 +321,25 @@ impl Rpc for RpcClient {
         )
         .await
     }
+
+    async fn eth_get_logs(
+        &self,
+        address: Address,
+        topic0: alloy_primitives::B256,
+        from: u64,
+        to: u64,
+    ) -> Result<Vec<Value>> {
+        let filter = serde_json::json!([{
+            "address": address,
+            "topics": [topic0],
+            "fromBlock": format!("{from:#x}"),
+            "toBlock": format!("{to:#x}"),
+        }]);
+        match self.call_rpc("eth_getLogs", filter).await? {
+            Value::Array(logs) => Ok(logs),
+            _ => Err(RpcError::ExpectedLogArray.into()),
+        }
+    }
 }
 
 /// Test mock for the Rpc trait. Available to all crate test modules.
@@ -412,6 +442,8 @@ pub mod mock {
         pub finalized_block: Result<Value>,
         pub tee_renewal_schedule: Result<TeeRenewalScheduleV1>,
         pub block_by_number: Result<Value>,
+        /// Every log the node holds; `eth_get_logs` filters by topic and block.
+        pub logs: Vec<Value>,
     }
 
     impl Default for MockRpc {
@@ -430,6 +462,7 @@ pub mod mock {
                 finalized_block: Err(RpcError::NotMocked.into()),
                 tee_renewal_schedule: Err(RpcError::TeeRenewalScheduleUnsupported.into()),
                 block_by_number: Err(RpcError::NotMocked.into()),
+                logs: Vec::new(),
             }
         }
     }
@@ -496,6 +529,23 @@ pub mod mock {
         }
         async fn eth_get_finalized_block(&self) -> Result<Value> {
             clone_result(&self.finalized_block)
+        }
+        async fn eth_get_logs(
+            &self,
+            _address: Address,
+            topic0: alloy_primitives::B256,
+            from: u64,
+            to: u64,
+        ) -> Result<Vec<Value>> {
+            let topic = serde_json::json!(topic0);
+            let block = |log: &Value| RpcClient::parse_hex_u64(&log["blockNumber"]);
+            Ok(self
+                .logs
+                .iter()
+                .filter(|log| log["topics"][0] == topic)
+                .filter(|log| block(log).is_ok_and(|number| (from..=to).contains(&number)))
+                .cloned()
+                .collect())
         }
     }
 
