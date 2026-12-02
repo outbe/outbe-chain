@@ -6,6 +6,7 @@ import {console2} from "forge-std/console2.sol";
 
 import {Create3Factory} from "@shared/Create3Factory.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
+import {DeployCheck} from "@shared/DeployCheck.sol";
 import {CROSSCHAIN_BRIDGE, ICrosschainBridge} from "@precompiles/ICrosschainBridge.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 import {ERC20Router} from "../../src/ERC20Router.sol";
@@ -222,10 +223,25 @@ abstract contract BaseRoute is Script {
             }
         }
 
+        address owner = _bridgeOwner();
         if (tokenBridge.code.length == 0) {
             address impl = address(new ERC20Router(token, hub, _bridgeMode(spec, canonical)));
-            bytes memory init = abi.encodeCall(ERC20Router.initialize, (_bridgeOwner(), _remoteRouters(tokenBridge)));
+            bytes memory init = abi.encodeCall(ERC20Router.initialize, (owner, _remoteRouters(tokenBridge)));
             Create3Proxy.deploy(Create3Factory(factory), bridgeSalt, impl, init);
+        }
+        _checkRoute(token, tokenBridge, hub, owner);
+    }
+
+    /// @dev Reverts unless the bridge holds the token, the hub, the owner and every remote router.
+    function _checkRoute(address token, address tokenBridge, address hub, address owner) internal view {
+        ERC20Router router = ERC20Router(tokenBridge);
+        DeployCheck.check(tokenBridge, address(router.token()) == token, "token");
+        DeployCheck.check(tokenBridge, address(router.bridge()) == hub, "bridge");
+        DeployCheck.check(tokenBridge, router.owner() == owner, "owner");
+        ERC20Router.RemoteRouter[] memory remotes = _remoteRouters(tokenBridge);
+        for (uint256 i = 0; i < remotes.length; i++) {
+            bytes memory held = router.remoteRouter(remotes[i].chainId);
+            DeployCheck.check(tokenBridge, keccak256(held) == keccak256(remotes[i].interop), "remoteRouter");
         }
     }
 
