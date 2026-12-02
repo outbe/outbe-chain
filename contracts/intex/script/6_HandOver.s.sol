@@ -8,7 +8,8 @@ import {IntexScript} from "./IntexScript.sol";
 
 /// @dev Gives the five Intex contracts on this chain to governance: CrosschainBridge on Outbe and its
 ///      Interchain Account on any other chain. Each is a plain Ownable, so `transferOwnership` moves
-///      the owner at once. The script reads every owner back. Run it last, after DeployAll.
+///      the owner at once. The script reads every owner back. DeployAll gives them to governance
+///      already; this script is for a stack deployed with `KEEP_DEPLOYER_AS_OWNER`.
 ///      After it, an upgrade or a change of a remote router or of the escrow asset is an
 ///      `upgradeContracts` vote of Update.
 ///

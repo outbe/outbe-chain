@@ -8,7 +8,7 @@ import {RemoteRouter} from "@contracts/shared/interfaces/IIntexNFT1155Router.sol
 import {IntexCreate3} from "./IntexCreate3.sol";
 import {IntexScript} from "./IntexScript.sol";
 
-/// @dev Deploys IntexNFT1155Router, owned by the deployer, paired with the router at the same
+/// @dev Deploys IntexNFT1155Router, owned by `owner`, paired with the router at the same
 ///      CREATE3 address on every other chain of `REMOTE_CHAIN_IDS`. A proxy that already exists is kept.
 ///
 /// Env: `DEPLOYER_PK`, `BRIDGE_ADDRESS` (the ERC7786Bridge hub), `REMOTE_CHAIN_IDS` (comma-separated;
@@ -27,9 +27,9 @@ contract DeployIntexNFT1155Router is IntexScript {
         console.log("IntexNFT1155Router:", s.intexNFT1155Router);
     }
 
-    /// @dev Requires an active broadcast from `deployer`.
+    /// @dev Requires an active broadcast from the deployer of `s`; `owner` owns the proxy.
     function deployIntexNFT1155Router(
-        address deployer,
+        address owner,
         IntexCreate3.Stack memory s,
         address bridge,
         uint256[] memory remoteChainIds
@@ -39,7 +39,7 @@ contract DeployIntexNFT1155Router is IntexScript {
             IntexCreate3.INTEX_NFT1155_ROUTER,
             s.intexNFT1155Router,
             address(new IntexNFT1155Router(s.intexNFT1155, bridge)),
-            abi.encodeCall(IntexNFT1155Router.initialize, (deployer, remoteRouters(s, remoteChainIds)))
+            abi.encodeCall(IntexNFT1155Router.initialize, (owner, remoteRouters(s, remoteChainIds)))
         );
     }
 

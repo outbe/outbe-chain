@@ -6,6 +6,7 @@ import {VmSafe} from "forge-std/Vm.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Create3Factory} from "@shared/Create3Factory.sol";
+import {DeployCheck} from "@shared/DeployCheck.sol";
 import {INTEX_FACTORY} from "@precompiles/IIntexFactory.sol";
 import {GEM_FACTORY} from "@precompiles/IGemFactory.sol";
 import {IntexNFT1155} from "@contracts/shared/IntexNFT1155.sol";
@@ -52,6 +53,7 @@ contract DeployAllTest is Test {
         remoteChainIds[0] = block.chainid;
         remoteChainIds[1] = REMOTE_CHAIN_ID;
         c = DeployAll.Config({
+            owner: OUTBE_ICA,
             outbe: outbe,
             compact: address(compact),
             wcoen: address(wcoen),
@@ -62,7 +64,7 @@ contract DeployAllTest is Test {
         });
     }
 
-    function test_DeployAll_PutsEachProxyAtItsPredictedAddressOwnedByTheDeployer() public {
+    function test_DeployAll_PutsEachProxyAtItsPredictedAddressOwnedByGovernance() public {
         script.deployWith(PK, _config(false));
 
         IntexCreate3.Stack memory s = script.stack(deployer);
@@ -70,7 +72,7 @@ contract DeployAllTest is Test {
         address[5] memory proxies = IntexCreate3.proxies(s);
         for (uint256 i = 0; i < proxies.length; i++) {
             assertGt(proxies[i].code.length, 0, "deployed");
-            assertEq(Ownable(proxies[i]).owner(), deployer, "the deployer owns it until the hand-over");
+            assertEq(Ownable(proxies[i]).owner(), OUTBE_ICA, "governance owns it from initialize");
         }
     }
 
@@ -152,7 +154,9 @@ contract DeployAllTest is Test {
         c.transport.outbeIca = address(0xBAD);
 
         IntexCreate3.Stack memory s = script.stack(deployer);
-        vm.expectRevert(abi.encodeWithSelector(DeployAll.LinkMismatch.selector, s.intexAuctionTargetRouter, "outbeIca"));
+        vm.expectRevert(
+            abi.encodeWithSelector(DeployCheck.LinkMismatch.selector, s.intexAuctionTargetRouter, "outbeIca")
+        );
         script.checkLinks(s, c);
     }
 

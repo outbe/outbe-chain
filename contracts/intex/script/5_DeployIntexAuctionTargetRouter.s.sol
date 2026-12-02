@@ -6,7 +6,7 @@ import {IntexAuctionTargetRouter} from "@contracts/target/IntexAuctionTargetRout
 import {IntexCreate3} from "./IntexCreate3.sol";
 import {IntexScript} from "./IntexScript.sol";
 
-/// @dev Deploys IntexAuctionTargetRouter, owned by the deployer. It takes the messages of Outbe only
+/// @dev Deploys IntexAuctionTargetRouter, owned by `owner`. It takes the messages of Outbe only
 ///      from the Interchain Account of Outbe on this chain, so Hyperlane must know this chain before
 ///      this runs. A proxy that already exists is kept.
 ///
@@ -44,8 +44,8 @@ contract DeployIntexAuctionTargetRouter is IntexScript {
         });
     }
 
-    /// @dev Requires an active broadcast from `deployer`.
-    function deployIntexAuctionTargetRouter(address deployer, IntexCreate3.Stack memory s, Transport memory t) public {
+    /// @dev Requires an active broadcast from the deployer of `s`; `owner` owns the proxy.
+    function deployIntexAuctionTargetRouter(address owner, IntexCreate3.Stack memory s, Transport memory t) public {
         if (s.intexAuctionTargetRouter.code.length != 0) return;
         _deployProxy(
             IntexCreate3.INTEX_AUCTION_TARGET_ROUTER,
@@ -55,7 +55,7 @@ contract DeployIntexAuctionTargetRouter is IntexScript {
                     t.bridge, t.outbeChainId, t.wcoenBridge, s.intexAuction, s.intexNFT1155, s.escrowAdapter, t.outbeIca
                 )
             ),
-            abi.encodeCall(IntexAuctionTargetRouter.initialize, (deployer))
+            abi.encodeCall(IntexAuctionTargetRouter.initialize, (owner))
         );
     }
 }

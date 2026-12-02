@@ -32,6 +32,7 @@ contract HandOverTest is Test {
         deploy.deployWith(
             PK,
             DeployAll.Config({
+                owner: vm.addr(PK),
                 outbe: false,
                 compact: address(new MockTheCompact()),
                 wcoen: address(new MockWCOEN()),

@@ -32,6 +32,7 @@ contract PrepareUpgradeTest is Test {
 
         uint256[] memory remoteChainIds = new uint256[](1);
         remoteChainIds[0] = 97;
+        config.owner = vm.addr(PK);
         config.outbe = true;
         config.compact = address(new MockTheCompact());
         config.wcoen = address(new MockWCOEN());
@@ -87,6 +88,7 @@ contract PrepareUpgradeTest is Test {
                 bytes32(uint256(uint160(vm.parseJsonAddress(payload, string.concat(key, ".implementation")))))
             );
         }
+        config.owner = Ownable(proxies[0]).owner();
         deploy.checkLinks(s, config);
     }
 

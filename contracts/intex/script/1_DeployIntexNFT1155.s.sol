@@ -26,8 +26,8 @@ contract DeployIntexNFT1155 is IntexScript {
         console.log("IntexNFT1155:", s.intexNFT1155);
     }
 
-    /// @dev Requires an active broadcast from `deployer`.
-    function deployIntexNFT1155(address deployer, IntexCreate3.Stack memory s, bool outbe) public {
+    /// @dev Requires an active broadcast from the deployer of `s`; `owner` owns the proxy.
+    function deployIntexNFT1155(address owner, IntexCreate3.Stack memory s, bool outbe) public {
         if (s.intexNFT1155.code.length != 0) return;
         _deployProxy(
             IntexCreate3.INTEX_NFT1155,
@@ -41,7 +41,7 @@ contract DeployIntexNFT1155 is IntexScript {
                     outbe ? GEM_FACTORY : address(0)
                 )
             ),
-            abi.encodeCall(IntexNFT1155.initialize, (deployer))
+            abi.encodeCall(IntexNFT1155.initialize, (owner))
         );
     }
 }
