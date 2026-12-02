@@ -33,7 +33,7 @@ fn offer(zk_merkle_root: &[u8], signature: &[u8]) -> IssueNodInput {
         reference_currency: 840,
         zk_proof: Bytes::new(),
         l2_chain_id: u32::try_from(L2_CHAIN_ID).unwrap(),
-        circuit_version: "1.1.0".to_owned(),
+        circuit_version: "1.0.0".to_owned(),
         zk_merkle_root: Bytes::copy_from_slice(zk_merkle_root),
         signature: Bytes::copy_from_slice(signature),
     }

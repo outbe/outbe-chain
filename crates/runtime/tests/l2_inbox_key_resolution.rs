@@ -284,7 +284,7 @@ fn offer(db: &mut CacheDB<EmptyDB>, chain_id: u64, key: &NetworkKey) -> TxResult
         referenceCurrency: 840,
         zkProof: Bytes::new(),
         chainId: u32::try_from(chain_id).expect("the L2 chain id fits uint32"),
-        version: "1.1.0".to_owned(),
+        version: "1.0.0".to_owned(),
         zkMerkleRoot: Bytes::copy_from_slice(&ROOT),
         signature: Bytes::copy_from_slice(&key.signature),
     }
