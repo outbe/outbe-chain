@@ -50,16 +50,7 @@ contract DeployAll is
         Transport transport;
     }
 
-    function run()
-        public
-        override(
-            DeployIntexNFT1155,
-            DeployIntexNFT1155Router,
-            DeployEscrowAdapter,
-            DeployIntexAuction,
-            DeployIntexAuctionTargetRouter
-        )
-    {
+    function run() public {
         uint256 pk = vm.envUint("DEPLOYER_PK");
         address deployer = vm.addr(pk);
         IntexCreate3.Stack memory s = stack(deployer);

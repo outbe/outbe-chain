@@ -41,7 +41,7 @@ contract DeployAll is DeployScript, DeployRouter, DeploySolverEscrow, DeployAuct
         AuctionSettings auction;
     }
 
-    function run() public override(DeployRouter, DeploySolverEscrow, DeployAuction) {
+    function run() public {
         uint256 deployerPk = vm.envUint("DEPLOYER_PK");
         address deployer = vm.addr(deployerPk);
         string memory salt = vm.envOr("CONTRACT_SALT", SALT_VERSION);

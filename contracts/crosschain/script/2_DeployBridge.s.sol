@@ -2,41 +2,16 @@
 pragma solidity ^0.8.30;
 
 import {Script} from "forge-std/Script.sol";
-import {console2} from "forge-std/console2.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 
 import {Create3Factory} from "@shared/Create3Factory.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
 import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
-import {SALT_VERSION} from "@shared/SaltVersion.sol";
 
 /// @dev Deploys the {ERC7786Bridge} facade as a UUPS proxy via CREATE3, with one adapter as the active
-///      gateway and the hub of each chain of `REMOTE_CHAIN_IDS`, this one included (Outbe is its own
-///      target), which shares the local CREATE3 address. The script derives the adapter address deterministically (CREATE3), so the bridge
-///      does not depend on the adapter script's output. A proxy that already exists is kept. The
-///      deployer owns what `run()` deploys.
-///
-/// Required env: `DEPLOYER_PK`, `CONTRACT_SALT` (default `SALT_VERSION`), `CREATE3_FACTORY_ADDRESS`.
-/// Optional: `ACTIVE_GATEWAY` ("lz" | "hyperlane", default "lz"), `REMOTE_CHAIN_IDS` (csv).
+///      gateway and the hub of each chain of `REMOTE_CHAIN_IDS`, this one included, at the local
+///      CREATE3 address. A proxy that already exists is kept. DeployAll runs it.
 contract DeployBridge is Script {
-    function run() public virtual {
-        uint256 deployerPk = vm.envUint("DEPLOYER_PK");
-        string memory salt = vm.envOr("CONTRACT_SALT", SALT_VERSION);
-        address factory = vm.envAddress("CREATE3_FACTORY_ADDRESS");
-        string memory active = vm.envOr("ACTIVE_GATEWAY", string(""));
-        if (bytes(active).length == 0) active = "lz";
-        address deployer = vm.addr(deployerPk);
-        address gateway = adapterAddress(factory, salt, deployer, active);
-        uint256[] memory remoteChainIds = vm.envOr("REMOTE_CHAIN_IDS", ",", new uint256[](0));
-
-        vm.startBroadcast(deployerPk);
-        address bridge = deployBridge(factory, salt, deployer, deployer, gateway, remoteChainIds);
-        vm.stopBroadcast();
-
-        console2.log("active gateway:", gateway);
-        console2.log("ERC7786Bridge:", bridge);
-    }
-
     /// @dev `deployer` sends the factory call; `owner` owns the bridge.
     function deployBridge(
         address factory,
@@ -66,19 +41,5 @@ contract DeployBridge is Script {
         for (uint256 i = 0; i < remoteChainIds.length; i++) {
             remotes[i] = InteroperableAddress.formatEvmV1(remoteChainIds[i], bridge);
         }
-    }
-
-    /// @dev Deterministic CREATE3 address of the adapter selected by `active` ("hyperlane" or "lz").
-    function adapterAddress(address factory, string memory salt, address deployer, string memory active)
-        public
-        view
-        returns (address)
-    {
-        bytes32 gateway = keccak256(bytes(active));
-        require(
-            gateway == keccak256("lz") || gateway == keccak256("hyperlane"), "ACTIVE_GATEWAY must be lz or hyperlane"
-        );
-        string memory label = gateway == keccak256("hyperlane") ? "HyperlaneGatewayAdapter" : "LayerZeroGatewayAdapter";
-        return Create3Factory(factory).predict(deployer, keccak256(abi.encodePacked(label, salt)));
     }
 }

@@ -48,7 +48,7 @@ contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
         address gateway;
     }
 
-    function run() public override(DeployAdapters, DeployBridge) {
+    function run() public {
         uint256 deployerPk = vm.envUint("DEPLOYER_PK");
         string memory salt = vm.envOr("CONTRACT_SALT", SALT_VERSION);
         address factory = vm.envAddress("CREATE3_FACTORY_ADDRESS");

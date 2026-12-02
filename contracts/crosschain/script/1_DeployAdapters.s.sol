@@ -2,47 +2,16 @@
 pragma solidity ^0.8.30;
 
 import {Script} from "forge-std/Script.sol";
-import {console2} from "forge-std/console2.sol";
 
 import {Create3Factory} from "@shared/Create3Factory.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
 import {LayerZeroGatewayAdapter} from "src/adapters/LayerZeroGatewayAdapter.sol";
 import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
-import {SALT_VERSION} from "@shared/SaltVersion.sol";
 
 /// @dev Deploys the gateway adapters as UUPS proxies via CREATE3, each with its owner and the adapters
-///      of the chains of `REMOTE_CHAIN_IDS`, this one included. `run()` deploys each adapter only if
-///      its endpoint env is set:
-///      - LayerZero when `LZ_ENDPOINT` is present, with `REMOTE_EIDS` parallel to `REMOTE_CHAIN_IDS`.
-///      - Hyperlane when `HYPERLANE_MAILBOX` is present.
-///      A proxy that already exists is kept. The deployer owns what `run()` deploys.
-///
-/// Required env: `DEPLOYER_PK`, `CONTRACT_SALT` (default `SALT_VERSION`), `CREATE3_FACTORY_ADDRESS`, and at least one of
-/// `LZ_ENDPOINT` / `HYPERLANE_MAILBOX`. Optional: `REMOTE_CHAIN_IDS`, `REMOTE_EIDS` (csv).
+///      of the chains of `REMOTE_CHAIN_IDS`, this one included. A proxy that already exists is kept.
+///      DeployAll runs it.
 contract DeployAdapters is Script {
-    function run() public virtual {
-        uint256 deployerPk = vm.envUint("DEPLOYER_PK");
-        string memory salt = vm.envOr("CONTRACT_SALT", SALT_VERSION);
-        address factory = vm.envAddress("CREATE3_FACTORY_ADDRESS");
-        address deployer = vm.addr(deployerPk);
-        address lzEndpoint = vm.envOr("LZ_ENDPOINT", address(0));
-        address mailbox = vm.envOr("HYPERLANE_MAILBOX", address(0));
-        require(lzEndpoint != address(0) || mailbox != address(0), "set LZ_ENDPOINT and/or HYPERLANE_MAILBOX");
-        uint256[] memory remoteChainIds = vm.envOr("REMOTE_CHAIN_IDS", ",", new uint256[](0));
-
-        vm.startBroadcast(deployerPk);
-        if (lzEndpoint != address(0)) {
-            uint256[] memory eids = vm.envOr("REMOTE_EIDS", ",", new uint256[](0));
-            address lz = deployLayerZeroAdapter(factory, salt, deployer, deployer, lzEndpoint, remoteChainIds, eids);
-            console2.log("LayerZeroGatewayAdapter:", lz);
-        }
-        if (mailbox != address(0)) {
-            address hl = deployHyperlaneAdapter(factory, salt, deployer, deployer, mailbox, remoteChainIds);
-            console2.log("HyperlaneGatewayAdapter:", hl);
-        }
-        vm.stopBroadcast();
-    }
-
     /// @dev `deployer` sends the factory call; `owner` owns the adapter and is its OApp delegate.
     function deployLayerZeroAdapter(
         address factory,
