@@ -34,6 +34,7 @@ use crate::{
         transfer_commitment, transfer_lock,
     },
     precompile::IPayNote,
+    registry::receiver_keys,
     schema::PAYNOTE_TREE_DEPTH,
     PayNoteTree,
 };
@@ -73,18 +74,8 @@ impl ReceiverBundle {
         if chain != chain_id.to_be_bytes() {
             return Err(invalid("receiver bundle is for another chain"));
         }
-        let word = |index: usize| {
-            field_from_b256(&B256::from_slice(&words[index * 32..][..32]))
-                .map_err(|_| invalid("receiver bundle holds a non-canonical field"))
-        };
-        let (recipient_pk, view_key) = (word(0)?, Affine::new_unchecked(word(1)?, word(2)?));
-        if recipient_pk == Field::from(0) {
-            return Err(invalid("receiver bundle has a zero recipient key"));
-        }
-        // Grumpkin has cofactor one, so a point on the curve is in the group.
-        if !view_key.is_on_curve() {
-            return Err(invalid("receiver bundle view key is not on the curve"));
-        }
+        let word = |index: usize| B256::from_slice(&words[index * 32..][..32]);
+        let (recipient_pk, view_key) = receiver_keys(&word(0), &word(1), &word(2))?;
         Ok(Self {
             chain_id,
             recipient_pk,
@@ -93,12 +84,18 @@ impl ReceiverBundle {
     }
 }
 
+impl ReceiverBundle {
+    /// `recipientPk`, `viewX` and `viewY`, as the handle registry stores them.
+    pub fn keys(&self) -> Result<[B256; 3], PayNoteError> {
+        let (x, y) = coords(&self.view_key).map_err(invalid)?;
+        Ok([word(&self.recipient_pk)?, word(&x)?, word(&y)?])
+    }
+}
+
 impl core::fmt::Display for ReceiverBundle {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let (x, y) = coords(&self.view_key).map_err(|_| core::fmt::Error)?;
         write!(f, "{BUNDLE_PREFIX}{:016x}", self.chain_id)?;
-        for field in [self.recipient_pk, x, y] {
-            let word = field_to_b256(&field).map_err(|_| core::fmt::Error)?;
+        for word in self.keys().map_err(|_| core::fmt::Error)? {
             write!(f, "{}", alloy_primitives::hex::encode(word))?;
         }
         Ok(())

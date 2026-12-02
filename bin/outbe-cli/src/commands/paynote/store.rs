@@ -44,6 +44,10 @@ pub struct Wallet {
     receive_key: B256,
     /// Opens the announcements of incoming transfers.
     view_secret: B256,
+    /// secp256k1 secret that signs changes of this wallet's handles. It never
+    /// sends a transaction. Created by the first `register`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    owner_key: Option<B256>,
 }
 
 impl Wallet {
@@ -52,6 +56,7 @@ impl Wallet {
             chain_id,
             receive_key: word(&random_field())?,
             view_secret: word(&random_field())?,
+            owner_key: None,
         })
     }
 
@@ -269,6 +274,20 @@ impl Store {
             wallet.chain_id
         );
         Ok(wallet)
+    }
+
+    /// The key that owns this wallet's handles, created on first use.
+    pub fn owner_key(&self, chain_id: u64) -> Result<B256> {
+        let mut wallet = self.wallet(chain_id)?;
+        if let Some(key) = wallet.owner_key {
+            return Ok(key);
+        }
+        // A non-zero BN254 field word is below the secp256k1 group order, so
+        // it is a valid secret there too.
+        let key = word(&random_field())?;
+        wallet.owner_key = Some(key);
+        self.write(WALLET_FILE, &wallet)?;
+        Ok(key)
     }
 
     pub fn notes(&self, chain_id: u64) -> Result<Vec<Held>> {

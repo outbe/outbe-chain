@@ -30,7 +30,8 @@ use outbe_zk_backend::barretenberg::verify_circuit;
 use crate::context::{transfer_context, withdraw_context};
 use crate::errors::PayNoteError;
 use crate::hash::{empty_subtrees, merkle_node, note_commitment};
-use crate::precompile::IPayNote;
+use crate::precompile::{IPayNote, IPayNoteRegistry};
+use crate::registry;
 use crate::schema::{
     PayNoteContract, PAYNOTE_ROOT_WINDOW, PAYNOTE_TREE_CAPACITY, PAYNOTE_TREE_DEPTH,
 };
@@ -740,5 +741,96 @@ fn spend(storage: &StorageHandle<'_>, proof: &[u8], payout: Payout) -> Result<Pa
         context: claim.context,
         spend_amount: claim.spend_amount,
         nullifier: nullifier_word,
+    })
+}
+
+/// One entry of the handle registry, as `receiverOf` returns it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Receiver {
+    /// `recipientPk`, `viewX`, `viewY`. All zero for a free or revoked handle.
+    pub keys: [B256; 3],
+    /// Zero exactly for a free handle.
+    pub owner: Address,
+    pub nonce: u64,
+}
+
+/// Reads the entry of `handle`. A free handle reads as all zeros.
+pub fn receiver_of(storage: &StorageHandle, handle: &str) -> Result<Receiver> {
+    read_receiver(&storage.contract(), &registry::handle_key(handle)?)
+}
+
+fn read_receiver(paynote: &PayNoteContract<'_>, key: &B256) -> Result<Receiver> {
+    Ok(Receiver {
+        keys: [
+            paynote.receiver_recipient_pk.read(key)?,
+            paynote.receiver_view_x.read(key)?,
+            paynote.receiver_view_y.read(key)?,
+        ],
+        owner: paynote.receiver_owner.read(key)?,
+        nonce: paynote.receiver_nonce.read(key)?,
+    })
+}
+
+/// Registers `handle` or changes its entry. `keys` are `recipientPk`, `viewX`
+/// and `viewY`. All zero revokes the entry and keeps its owner, so a handle is
+/// never free again.
+///
+/// The signature authorizes the change, not the caller. Nothing about the
+/// caller is stored or emitted, so the entry does not point to an account.
+/// The first signer of a free handle may be any key. The signature covers the
+/// handle and the values, so a copy of the call cannot register other values.
+pub fn set_receiver(
+    storage: &StorageHandle,
+    handle: &str,
+    keys: [B256; 3],
+    new_owner: Address,
+    signature: &[u8],
+) -> Result<()> {
+    let key = registry::handle_key(handle)?;
+    let revoke = keys == [B256::ZERO; 3];
+    if !revoke {
+        let _valid = registry::receiver_keys(&keys[0], &keys[1], &keys[2])?;
+    }
+    if new_owner == Address::ZERO {
+        return Err(PayNoteError::InvalidInput("receiver owner must be non-zero".into()).into());
+    }
+
+    let paynote: PayNoteContract<'_> = storage.contract();
+    let entry = read_receiver(&paynote, &key)?;
+    let digest =
+        registry::set_receiver_digest(storage.chain_id()?, handle, keys, new_owner, entry.nonce);
+    let signer = registry::recover_signer(&digest, signature)?;
+    if entry.owner == Address::ZERO {
+        if revoke {
+            return Err(PayNoteError::InvalidInput("handle is not registered".into()).into());
+        }
+    } else if signer != entry.owner {
+        return Err(PayNoteError::NotHandleOwner.into());
+    }
+    // One change per call, so 2^64 changes of one handle cannot happen. The
+    // check keeps a replayable nonce impossible instead of unlikely.
+    let nonce = entry
+        .nonce
+        .checked_add(1)
+        .ok_or_else(|| PayNoteError::InvalidInput("handle nonce is exhausted".into()))?;
+
+    storage.with_checkpoint(|| {
+        paynote.receiver_recipient_pk.write(&key, keys[0])?;
+        paynote.receiver_view_x.write(&key, keys[1])?;
+        paynote.receiver_view_y.write(&key, keys[2])?;
+        paynote.receiver_owner.write(&key, new_owner)?;
+        paynote.receiver_nonce.write(&key, nonce)?;
+        storage.emit_event(
+            PAYNOTE_ADDRESS,
+            IPayNoteRegistry::ReceiverSet {
+                handle: handle.into(),
+                recipientPk: keys[0],
+                viewX: keys[1],
+                viewY: keys[2],
+                owner: new_owner,
+                nonce,
+            }
+            .encode_log_data(),
+        )
     })
 }

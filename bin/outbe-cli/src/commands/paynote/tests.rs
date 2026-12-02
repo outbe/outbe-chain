@@ -326,8 +326,19 @@ async fn a_payment_travels_from_a_deposit_to_a_withdrawal() {
     assert_eq!(merged.len(), 1);
     assert_eq!(merged[0].1, U256::from(150));
 
-    let to = bob.wallet.bundle().unwrap().to_string();
-    alice.transfer(key, &merged[0].0, &to, "40").await.unwrap();
+    // Bob publishes his bundle under a handle. Alice cannot take the handle,
+    // and she pays it without ever seeing the bundle.
+    bob.register(key, "bob.shop", false).await.unwrap();
+    assert!(alice.register(key, "bob.shop", false).await.is_err());
+    assert_eq!(
+        alice.receiver("bob.shop").await.unwrap(),
+        bob.wallet.bundle().unwrap()
+    );
+    assert!(alice.receiver("carol").await.is_err());
+    alice
+        .transfer(key, &merged[0].0, "bob.shop", "40")
+        .await
+        .unwrap();
     let change = notes_in(&alice, "spendable").await;
     assert_eq!(change.len(), 1);
     assert_eq!(change[0].1, U256::from(110));
@@ -358,4 +369,11 @@ async fn a_payment_travels_from_a_deposit_to_a_withdrawal() {
     let rest = notes_in(&bob, "spendable").await;
     assert_eq!(rest.len(), 1);
     assert_eq!(rest[0].1, U256::from(10));
+
+    // A revoked handle cannot be paid, and it is still Bob's.
+    bob.register(key, "bob.shop", true).await.unwrap();
+    assert!(alice.receiver("bob.shop").await.is_err());
+    assert!(alice.register(key, "bob.shop", false).await.is_err());
+    bob.register(key, "bob.shop", false).await.unwrap();
+    assert!(alice.receiver("bob.shop").await.is_ok());
 }

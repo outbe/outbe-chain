@@ -10,7 +10,7 @@
 //! A future schema change lands as a new slot or an explicit migration, not an
 //! in-place version bump.
 
-use alloy_primitives::B256;
+use alloy_primitives::{Address, B256};
 use outbe_macros::{contract, storage_schema};
 use outbe_system_common::addresses::PAYNOTE_ADDRESS;
 
@@ -63,4 +63,25 @@ pub struct PayNoteContract {
     // slot 6: permanent replay prevention
     #[attribute(order = 5)]
     pub spent_nullifiers: outbe_primitives::storage::dsl::Map<B256, bool>,
+
+    // The handle registry. Every map is keyed on `keccak256(handle)`. An entry
+    // exists exactly when its owner is non-zero. Zero keys with an owner mean
+    // the owner revoked the entry.
+    #[attribute(order = 6)]
+    pub receiver_recipient_pk: outbe_primitives::storage::dsl::Map<B256, B256>,
+
+    #[attribute(order = 7)]
+    pub receiver_view_x: outbe_primitives::storage::dsl::Map<B256, B256>,
+
+    #[attribute(order = 8)]
+    pub receiver_view_y: outbe_primitives::storage::dsl::Map<B256, B256>,
+
+    // The address of the secp256k1 key that signs changes. It is not an
+    // account: the registry never checks who sends a call.
+    #[attribute(order = 9)]
+    pub receiver_owner: outbe_primitives::storage::dsl::Map<B256, Address>,
+
+    // Number of changes so far. The next signature must name it.
+    #[attribute(order = 10)]
+    pub receiver_nonce: outbe_primitives::storage::dsl::Map<B256, u64>,
 }
