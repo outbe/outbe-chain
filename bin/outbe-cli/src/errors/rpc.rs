@@ -12,6 +12,12 @@ pub(crate) enum RpcError {
     /// The transport does not support the RPC method for finalized blocks.
     #[error("finalized block RPC is unsupported")]
     FinalizedBlockUnsupported,
+    /// The transport does not support `eth_getLogs`.
+    #[error("eth_getLogs is unsupported")]
+    GetLogsUnsupported,
+    /// The `eth_getLogs` result is not an array.
+    #[error("expected an array of logs")]
+    ExpectedLogArray,
     /// The HTTP client builder failed.
     #[error("build RPC client: {0}")]
     ClientBuild(#[source] reqwest::Error),

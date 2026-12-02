@@ -1,5 +1,6 @@
 pub mod chain;
 pub mod monitor;
+pub mod paynote;
 pub mod rad;
 pub mod slash;
 pub mod stake_identity;

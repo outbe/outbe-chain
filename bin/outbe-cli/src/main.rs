@@ -77,6 +77,8 @@ enum Commands {
         #[command(subcommand)]
         cmd: commands::rad::RadCmd,
     },
+    /// Private PayNote payments: deposit, merge, transfer, resolve, withdraw.
+    Paynote(commands::paynote::PaynoteArgs),
 }
 
 #[tokio::main]
@@ -95,6 +97,7 @@ async fn main() -> Result<()> {
         Commands::Tee { cmd } => cmd.run(&client).await,
         Commands::Vote { cmd } => cmd.run(&client, private_key).await,
         Commands::Rad { cmd } => cmd.run(&client, private_key).await,
+        Commands::Paynote(args) => args.run(&client, private_key).await,
     }
 }
 

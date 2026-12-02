@@ -16,7 +16,7 @@ path = "src/main.rs"
 [dependencies]
 outbe-system-common.workspace = true
 # Alloy (ABI encoding + primitives)
-alloy-primitives.workspace = true
+alloy-primitives = { workspace = true, features = ["serde"] }
 alloy-sol-types.workspace = true
 alloy-eips.workspace = true
 outbe-simplex.workspace = true
@@ -28,6 +28,10 @@ radicle-crypto = { workspace = true, features = ["ssh"] }
 # TEE public status and owner-local offer encryption.
 outbe-tee.workspace = true
 outbe-update.workspace = true
+# PayNote notes, proofs and announcements.
+outbe-paynote.workspace = true
+outbe-zk.workspace = true
+rand.workspace = true
 
 # CLI
 clap = { workspace = true, features = ["string"] }

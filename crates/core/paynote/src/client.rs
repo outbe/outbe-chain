@@ -1,11 +1,14 @@
-//! Off-chain side of the PayNote pool: membership witnesses and transfer
-//! announcements.
+//! Off-chain side of the PayNote pool: notes, membership witnesses, proofs and
+//! transfer announcements.
 //!
 //! Feed ordered `NewNote` commitments into the shared [`PayNoteTree`]. Callers validate
 //! event indexes and compare its root with the pool before using a witness.
 //!
 //! A sender seals the details of a locked note with [`seal_announcement`]. A
 //! recipient scans `NoteTransferred` events with [`open_announcement`].
+//!
+//! The `*_proof` functions return the `bytes proof` argument of the matching
+//! pool call. They prove in-process and take about a second each.
 
 use alloy_primitives::{Address, B256, U256};
 use outbe_core_common::confidential_tee::{
@@ -19,12 +22,17 @@ use outbe_zk::paynote_merge::{
 };
 use outbe_zk::primitive::curve::{coords, mul_generator, Affine, Scalar};
 use outbe_zk::primitive::exchange::shared;
+use outbe_zk::protocol::zk::{Circuit, CircuitId, ProofGenerator};
+use outbe_zk_backend::barretenberg::{Barretenberg, BarretenbergHandler};
 
 use crate::Field;
 use crate::{
     context::{ANNOUNCEMENT_KEY_LEN, ANNOUNCEMENT_METADATA_LEN},
     errors::PayNoteError,
-    hash::{empty_leaf, paynote_domain, transfer_commitment, transfer_lock},
+    hash::{
+        change_key, empty_leaf, note_commitment, note_nullifier, note_sn, paynote_domain,
+        transfer_commitment, transfer_lock,
+    },
     precompile::IPayNote,
     schema::PAYNOTE_TREE_DEPTH,
     PayNoteTree,
@@ -288,7 +296,6 @@ pub fn merge_witness(
     inputs: &[(U256, B256)],
     output_spend_key: B256,
 ) -> Result<(PublicInputs, Witness), PayNoteError> {
-    use crate::hash::{note_commitment, note_nullifier, note_sn};
     let invalid = |message: &str| PayNoteError::InvalidInput(message.into());
     let field = |word: &B256| {
         field_from_b256(word).map_err(|_| invalid("spend key is not a canonical field"))
@@ -362,4 +369,332 @@ pub fn merge_witness(
     }
     public.output_commitment = word(&output)?;
     Ok((public, witness))
+}
+
+fn invalid(error: impl core::fmt::Display) -> PayNoteError {
+    PayNoteError::InvalidInput(error.to_string())
+}
+
+fn word(field: &Field) -> Result<B256, PayNoteError> {
+    field_to_b256(field).map_err(|_| PayNoteError::Hash)
+}
+
+/// Everything the pool and the prover need about one ordinary note. `key` is
+/// the secret; the holder must store it durably before funding the note.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Note {
+    pub key: Field,
+    pub serial: Field,
+    pub commitment: Field,
+    pub nullifier: Field,
+    pub asset: Address,
+    pub amount: U256,
+}
+
+impl Note {
+    pub fn new(
+        chain_id: u64,
+        key: Field,
+        asset: Address,
+        amount: U256,
+    ) -> Result<Self, PayNoteError> {
+        let serial = note_sn(key).map_err(|_| PayNoteError::Hash)?;
+        let commitment =
+            note_commitment(chain_id, serial, asset, amount).map_err(|_| PayNoteError::Hash)?;
+        let nullifier = note_nullifier(commitment, key).map_err(|_| PayNoteError::Hash)?;
+        Ok(Self {
+            key,
+            serial,
+            commitment,
+            nullifier,
+            asset,
+            amount,
+        })
+    }
+
+    /// The change note a `spend_amount` spend or transfer of this note leaves
+    /// behind. `None` for a full spend, which the circuits represent with the
+    /// zero commitment.
+    ///
+    /// The change key is derived from this note's key and nullifier, so the
+    /// owner can rebuild the change note from what they already hold.
+    pub fn change(&self, chain_id: u64, spend_amount: U256) -> Result<Option<Self>, PayNoteError> {
+        match self.amount.checked_sub(spend_amount) {
+            Some(remaining) if !remaining.is_zero() => {
+                let key = change_key(self.key, self.nullifier).map_err(|_| PayNoteError::Hash)?;
+                Self::new(chain_id, key, self.asset, remaining).map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn change_commitment(&self, chain_id: u64, spend_amount: U256) -> Result<B256, PayNoteError> {
+        match self.change(chain_id, spend_amount)? {
+            Some(change) => word(&change.commitment),
+            None => Ok(B256::ZERO),
+        }
+    }
+}
+
+/// A locked transfer note, with everything its two parties know about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LockedNote {
+    pub recipient_pk: Field,
+    pub sender_serial: Field,
+    pub rho: Field,
+    pub lock: Field,
+    pub deadline: u64,
+    pub asset: Address,
+    pub amount: U256,
+    pub commitment: Field,
+    pub nullifier: Field,
+}
+
+impl LockedNote {
+    /// The note of `amount` locked to `recipient_pk`, refundable to
+    /// `sender_serial` after `deadline`. `rho` is the sender's fresh nonce.
+    pub fn new(
+        chain_id: u64,
+        (recipient_pk, sender_serial, rho): (Field, Field, Field),
+        deadline: u64,
+        asset: Address,
+        amount: U256,
+    ) -> Result<Self, PayNoteError> {
+        let lock =
+            transfer_lock(recipient_pk, sender_serial, rho).map_err(|_| PayNoteError::Hash)?;
+        let commitment = transfer_commitment(chain_id, lock, deadline, asset, amount)
+            .map_err(|_| PayNoteError::Hash)?;
+        Ok(Self {
+            recipient_pk,
+            sender_serial,
+            rho,
+            lock,
+            deadline,
+            asset,
+            amount,
+            commitment,
+            nullifier: note_nullifier(commitment, rho).map_err(|_| PayNoteError::Hash)?,
+        })
+    }
+
+    /// What the sender seals into the announcement.
+    pub fn details(&self) -> TransferDetails {
+        TransferDetails {
+            amount: self.amount,
+            sender_serial: self.sender_serial,
+            rho: self.rho,
+        }
+    }
+}
+
+/// Prove `C` in-process. A witness that does not satisfy the circuit fails
+/// here, before anything is sent.
+fn prove<C: Circuit + CircuitId>(
+    witness: &C::Witness,
+    public: &C::PublicInputs,
+) -> Result<Vec<Vec<u8>>, PayNoteError> {
+    // The node initializes Barretenberg at launch; a client does it before its first proof.
+    BarretenbergHandler::init()
+        .map_err(|error| PayNoteError::VerifierUnavailable(error.to_string()))?;
+    ProofGenerator::<C>::generate(&Barretenberg::default(), witness, public)
+        .map(|proof| proof.proof)
+        .map_err(|error| invalid(format!("proof generation failed: {error}")))
+}
+
+fn auth_path(
+    tree: &PayNoteTree,
+    leaf_index: u32,
+) -> Result<[B256; PAYNOTE_TREE_DEPTH], PayNoteError> {
+    let siblings = tree
+        .inclusion_path(u64::from(leaf_index))
+        .map_err(invalid)?
+        .siblings;
+    let mut path = [B256::ZERO; PAYNOTE_TREE_DEPTH];
+    if siblings.len() != path.len() {
+        return Err(invalid("wrong PayNote path depth"));
+    }
+    for (target, sibling) in path.iter_mut().zip(&siblings) {
+        *target = word(sibling)?;
+    }
+    Ok(path)
+}
+
+/// Prove a `spend_amount` spend of `note`, at `leaf_index` of `tree`, bound to
+/// `context`. The rest stays in [`Note::change`].
+pub fn spend_proof(
+    chain_id: u64,
+    tree: &PayNoteTree,
+    leaf_index: u32,
+    note: &Note,
+    context: B256,
+    spend_amount: U256,
+) -> Result<Vec<u8>, PayNoteError> {
+    use outbe_zk::noir::paynote::Paynote;
+    use outbe_zk::paynote::{alloy, encode_combined_proof};
+    let public = alloy::PublicInputs {
+        chain_id,
+        root: word(&tree.root())?,
+        nullifier: word(&note.nullifier)?,
+        asset: note.asset,
+        context,
+        spend_amount,
+        change_commitment: note.change_commitment(chain_id, spend_amount)?,
+    };
+    let witness = alloy::Witness {
+        note_amount: note.amount,
+        note_spend_key: word(&note.key)?,
+        leaf_index,
+        auth_path: auth_path(tree, leaf_index)?,
+    };
+    let public = public.try_into().map_err(invalid)?;
+    let proof = prove::<Paynote>(&witness.try_into().map_err(invalid)?, &public)?;
+    encode_combined_proof(public, proof).map_err(invalid)
+}
+
+/// Prove the merge of `inputs` into `output`, through [`merge_witness`].
+pub fn merge_proof(
+    chain_id: u64,
+    tree: &PayNoteTree,
+    inputs: &[&Note],
+    output: &Note,
+) -> Result<Vec<u8>, PayNoteError> {
+    use outbe_zk::paynote_merge::{encode_combined_proof, PaynoteMerge};
+    let mut private = Vec::with_capacity(inputs.len());
+    for note in inputs {
+        private.push((note.amount, word(&note.key)?));
+    }
+    let (public, witness) =
+        merge_witness(tree, chain_id, output.asset, &private, word(&output.key)?)?;
+    if public.output_commitment != word(&output.commitment)? {
+        return Err(invalid("merge output does not hold the sum of its inputs"));
+    }
+    let public = public.try_into().map_err(invalid)?;
+    let proof = prove::<PaynoteMerge>(&witness.try_into().map_err(invalid)?, &public)?;
+    encode_combined_proof(public, proof).map_err(invalid)
+}
+
+/// Prove that `note`, at `leaf_index` of `tree`, pays `locked` and keeps the
+/// rest as its change note. The proof binds `announcement`.
+pub fn transfer_proof(
+    chain_id: u64,
+    tree: &PayNoteTree,
+    leaf_index: u32,
+    note: &Note,
+    (locked, announcement): (&LockedNote, &Announcement),
+) -> Result<Vec<u8>, PayNoteError> {
+    use outbe_zk::paynote_transfer::{alloy, encode_combined_proof, PaynoteTransfer};
+    let public = alloy::PublicInputs {
+        chain_id,
+        root: word(&tree.root())?,
+        nullifier: word(&note.nullifier)?,
+        asset: note.asset,
+        deadline: locked.deadline,
+        locked_commitment: word(&locked.commitment)?,
+        change_commitment: note.change_commitment(chain_id, locked.amount)?,
+        context: crate::context::transfer_context(
+            &announcement.ephemeral_pub_key,
+            &announcement.metadata,
+        )
+        .map_err(invalid)?,
+    };
+    let witness = alloy::Witness {
+        note_amount: note.amount,
+        note_spend_key: word(&note.key)?,
+        leaf_index,
+        auth_path: auth_path(tree, leaf_index)?,
+        transfer_amount: locked.amount,
+        lock: word(&locked.lock)?,
+    };
+    let public = public.try_into().map_err(invalid)?;
+    let proof = prove::<PaynoteTransfer>(&witness.try_into().map_err(invalid)?, &public)?;
+    encode_combined_proof(public, proof).map_err(invalid)
+}
+
+/// Prove that the holder of `auth_key` resolves `locked`, at `leaf_index` of
+/// `tree`, into an ordinary note under `output_serial`. The recipient may act
+/// at any time, the sender once `locked.deadline <= not_before`.
+pub fn claim_proof(
+    chain_id: u64,
+    tree: &PayNoteTree,
+    leaf_index: u32,
+    locked: &LockedNote,
+    (auth_key, not_before): (Field, u64),
+    output_serial: Field,
+) -> Result<Vec<u8>, PayNoteError> {
+    use outbe_zk::paynote_claim::{alloy, encode_combined_proof, PaynoteClaim};
+    let output = note_commitment(chain_id, output_serial, locked.asset, locked.amount)
+        .map_err(|_| PayNoteError::Hash)?;
+    let public = alloy::PublicInputs {
+        chain_id,
+        root: word(&tree.root())?,
+        nullifier: word(&locked.nullifier)?,
+        asset: locked.asset,
+        not_before,
+        output_commitment: word(&output)?,
+    };
+    let witness = alloy::Witness {
+        amount: locked.amount,
+        deadline: locked.deadline,
+        recipient_pk: word(&locked.recipient_pk)?,
+        sender_serial: word(&locked.sender_serial)?,
+        rho: word(&locked.rho)?,
+        auth_key: word(&auth_key)?,
+        output_serial: word(&output_serial)?,
+        leaf_index,
+        auth_path: auth_path(tree, leaf_index)?,
+    };
+    let public = public.try_into().map_err(invalid)?;
+    let proof = prove::<PaynoteClaim>(&witness.try_into().map_err(invalid)?, &public)?;
+    encode_combined_proof(public, proof).map_err(invalid)
+}
+
+/// Prove that the holder of `auth_key` spends `spend_amount` of `locked`, at
+/// `leaf_index` of `tree`, bound to `context`. Returns the proof and the change
+/// note under `change_key`, which is `None` for a full spend.
+pub fn claim_spend_proof(
+    chain_id: u64,
+    tree: &PayNoteTree,
+    leaf_index: u32,
+    locked: &LockedNote,
+    (auth_key, not_before): (Field, u64),
+    (context, spend_amount): (B256, U256),
+    change_key: Field,
+) -> Result<(Vec<u8>, Option<Note>), PayNoteError> {
+    use outbe_zk::paynote_claim_spend::{alloy, encode_combined_proof, PaynoteClaimSpend};
+    let change = match locked.amount.checked_sub(spend_amount) {
+        Some(remaining) if !remaining.is_zero() => {
+            Some(Note::new(chain_id, change_key, locked.asset, remaining)?)
+        }
+        _ => None,
+    };
+    let public = alloy::PublicInputs {
+        chain_id,
+        root: word(&tree.root())?,
+        nullifier: word(&locked.nullifier)?,
+        asset: locked.asset,
+        context,
+        spend_amount,
+        change_commitment: match &change {
+            Some(change) => word(&change.commitment)?,
+            None => B256::ZERO,
+        },
+        not_before,
+    };
+    let witness = alloy::Witness {
+        amount: locked.amount,
+        deadline: locked.deadline,
+        recipient_pk: word(&locked.recipient_pk)?,
+        sender_serial: word(&locked.sender_serial)?,
+        rho: word(&locked.rho)?,
+        auth_key: word(&auth_key)?,
+        change_serial: word(&note_sn(change_key).map_err(|_| PayNoteError::Hash)?)?,
+        leaf_index,
+        auth_path: auth_path(tree, leaf_index)?,
+    };
+    let public = public.try_into().map_err(invalid)?;
+    let proof = prove::<PaynoteClaimSpend>(&witness.try_into().map_err(invalid)?, &public)?;
+    Ok((
+        encode_combined_proof(public, proof).map_err(invalid)?,
+        change,
+    ))
 }
