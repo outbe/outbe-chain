@@ -33,7 +33,7 @@ import {IntexCreate3} from "./IntexCreate3.sol";
 /// Outbe, its Interchain Account elsewhere), or the deployer with `KEEP_DEPLOYER_AS_OWNER`.
 ///
 /// Env: `DEPLOYER_PK`, `CREATE3_FACTORY_ADDRESS`, `CONTRACT_SALT`, `OUTBE_CHAIN_ID`, `OUTBE_RPC_URL`,
-///   `BRIDGE_ADDRESS`, `WCOEN_BRIDGE`, `COMPACT_ADDRESS`, `WCOEN_TOKEN`, `REMOTE_CHAIN_IDS`.
+///   `BRIDGE_ADDRESS`, `WCOEN_BRIDGE_ADDRESS`, `COMPACT_ADDRESS`, `WCOEN_ADDRESS`, `REMOTE_CHAIN_IDS`.
 contract DeployAll is
     DeployIntexNFT1155,
     DeployIntexNFT1155Router,
@@ -78,7 +78,7 @@ contract DeployAll is
             owner: vm.envOr("KEEP_DEPLOYER_AS_OWNER", false) ? deployer : governanceOwner(),
             outbe: onOutbe(),
             compact: vm.envAddress("COMPACT_ADDRESS"),
-            wcoen: vm.envAddress("WCOEN_TOKEN"),
+            wcoen: vm.envAddress("WCOEN_ADDRESS"),
             remoteChainIds: remoteChainIds,
             transport: transport()
         });

@@ -37,6 +37,7 @@ contract DeployAll is DeployScript, DeployRouter, DeploySolverEscrow, DeployAuct
         address compact;
         address bridge;
         uint256 collateralBps;
+        address wcoen;
         uint256[] remoteChainIds;
         AuctionSettings auction;
     }
@@ -66,6 +67,7 @@ contract DeployAll is DeployScript, DeployRouter, DeploySolverEscrow, DeployAuct
             compact: vm.envAddress("COMPACT_ADDRESS"),
             bridge: vm.envAddress("BRIDGE_ADDRESS"),
             collateralBps: vm.envOr("COLLATERAL_BPS", uint256(1000)),
+            wcoen: vm.envOr("WCOEN_ADDRESS", address(0)),
             remoteChainIds: remoteChainIds,
             auction: auctionSettings()
         });
@@ -73,7 +75,7 @@ contract DeployAll is DeployScript, DeployRouter, DeploySolverEscrow, DeployAuct
 
     /// @dev Requires an active broadcast from `deployer`.
     function deployAll(address factory, string memory salt, address deployer, Config memory c) public {
-        address escrow = deployEscrow(factory, salt, c.compact, c.collateralBps, deployer, c.owner);
+        address escrow = deployEscrow(factory, salt, c.compact, c.collateralBps, c.wcoen, deployer, c.owner);
         console2.log("SolverEscrow:", escrow);
         address auction = deployAuction(factory, salt, deployer, c.owner, c.auction);
         console2.log("IntentAuction:", auction);
@@ -118,6 +120,7 @@ contract DeployAll is DeployScript, DeployRouter, DeploySolverEscrow, DeployAuct
         _check(escrow, e.intentRouter() == router, "intentRouter");
         _check(escrow, address(e.COMPACT()) == c.compact, "COMPACT");
         _check(escrow, e.collateralBps() == c.collateralBps, "collateralBps");
+        _check(escrow, e.WCOEN() == c.wcoen, "WCOEN");
         _check(solverAllocator, SolverAllocator(solverAllocator).arbiter() == escrow, "arbiter");
         _check(routerAllocator, RouterAllocator(routerAllocator).authorizedOperators(router), "operator");
         IntentRouter r = IntentRouter(router);
