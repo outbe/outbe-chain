@@ -1424,7 +1424,7 @@ mod liveness {
     }
 
     #[test]
-    fn a_quorum_of_not_serving_is_a_miss_and_a_quorum_of_not_delivered_is_not() {
+    fn a_quorum_of_complaints_is_a_miss_and_a_silent_reporter_gets_one_too() {
         use crate::miss_reason::{NOT_DELIVERED, NOT_SERVING, NO_COMPLAINT};
 
         let mut p = liveness_provider();
@@ -1464,9 +1464,9 @@ mod liveness {
         // silent reporter about itself.
         assert_eq!(miss_events(&p), [(v(3), NOT_SERVING)]);
 
-        // Round 2: a quorum names v(4) in notDelivered. This is no miss for
-        // v(4): the event has the reason and the count 0. v(3) gave a report
-        // and did not name it: no miss.
+        // Round 2: a quorum names v(4) in notDelivered. v(3) gave a report
+        // and did not name it: no miss, because honest agents can get
+        // different results in the delivery check.
         StorageHandle::enter(&mut p, |storage| {
             let mut c = HyperlaneControllerContract::new(storage);
             let delivered = Report {
@@ -1481,18 +1481,10 @@ mod liveness {
             c.record_submission(v(3), LOCAL, 500, ROOT_A, &Report::default())
                 .unwrap();
             c.check_liveness().unwrap();
-            assert_eq!(c.miss_count.read(&v(4)).unwrap(), 0);
+            assert_eq!(c.miss_count.read(&v(4)).unwrap(), 1);
             assert_eq!(c.miss_count.read(&v(3)).unwrap(), 0);
         });
-        assert_eq!(miss_events(&p).len(), 1);
-        let named: Vec<_> = p
-            .get_events(HYPERLANE_CONTROLLER_ADDRESS)
-            .iter()
-            .filter_map(|log| IHyperlaneController::LivenessMissCountSet::decode_log_data(log).ok())
-            .filter(|set| set.reasons == NOT_DELIVERED)
-            .map(|set| (set.validator, set.misses))
-            .collect();
-        assert_eq!(named, [(v(4), 0)]);
+        assert_eq!(miss_events(&p)[1..], [(v(4), NOT_DELIVERED)]);
 
         // Round 3: a quorum names v(4) in notServing. v(3) gave a report and
         // did not name it: v(3) did not do the check.
@@ -1510,11 +1502,11 @@ mod liveness {
             c.record_submission(v(3), LOCAL, 500, ROOT_B, &Report::default())
                 .unwrap();
             c.check_liveness().unwrap();
-            assert_eq!(c.miss_count.read(&v(4)).unwrap(), 1);
+            assert_eq!(c.miss_count.read(&v(4)).unwrap(), 2);
             assert_eq!(c.miss_count.read(&v(3)).unwrap(), 1);
         });
         assert_eq!(
-            miss_events(&p)[1..],
+            miss_events(&p)[2..],
             [(v(3), NO_COMPLAINT), (v(4), NOT_SERVING)]
         );
     }

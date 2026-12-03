@@ -381,12 +381,12 @@ async fn a_message_goes_from_the_leaf_to_a_final_delivery() {
     assert_eq!(store.relay_rows(5).unwrap()[0].1.first_seen, 1_000);
 
     // Two active validators: one has the first turn, the other waits one
-    // turn of 40 seconds.
+    // turn of 20 seconds.
     let (first, second) = match turn_position(&[V, W], V, id) {
         Some(0) => (relayer(V), relayer(W)),
         _ => (relayer(W), relayer(V)),
     };
-    second.tick(&mut take_in, 1_039).await.unwrap();
+    second.tick(&mut take_in, 1_019).await.unwrap();
     assert_eq!(seen.lock().unwrap().sent, 0);
 
     let before_send = unix_now();
@@ -407,6 +407,8 @@ async fn a_message_goes_from_the_leaf_to_a_final_delivery() {
     let rows = store.relay_rows(5).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].1.attempts, 1);
+    // The other validators read the hash of the transaction from the store.
+    assert_eq!(store.attempt(5, 0).unwrap(), Some(B256::repeat_byte(0xab)));
     let after_turn = rows[0].1.next_attempt;
     assert!(after_turn >= before_send + RELAY_TURN_SECS);
     let status = health.status_json();

@@ -15,7 +15,7 @@
 use alloy_primitives::Address;
 use outbe_system_common::addresses::*;
 
-pub const OUTBE_RUNTIME_MARKER_ADDRESSES: [Address; 34] = [
+pub const OUTBE_RUNTIME_MARKER_ADDRESSES: [Address; 36] = [
     GRATIS_ADDRESS,
     GRATIS_FACTORY_ADDRESS,
     CREDIS_ADDRESS,
@@ -50,4 +50,6 @@ pub const OUTBE_RUNTIME_MARKER_ADDRESSES: [Address; 34] = [
     UPDATE_ADDRESS,
     VOTE_ADDRESS,
     ZKPROOF_VERIFY_ADDRESS,
+    ATTESTERS_REGISTRY_ADDRESS,
+    ENCLAVE_REGISTRY_ADDRESS,
 ];

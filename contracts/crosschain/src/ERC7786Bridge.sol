@@ -76,10 +76,14 @@ contract ERC7786Bridge is
         _disableInitializers();
     }
 
-    function initialize(address owner_, address gateway_) external initializer {
+    /// @param remoteBridges_ The ERC-7930 address of the hub on each remote chain, this one included.
+    function initialize(address owner_, address gateway_, bytes[] calldata remoteBridges_) external initializer {
         __Ownable_init(owner_);
         __Pausable_init();
         if (gateway_ != address(0)) _setGateway(gateway_);
+        for (uint256 i = 0; i < remoteBridges_.length; i++) {
+            _setRemoteBridge(remoteBridges_[i]);
+        }
     }
 
     function _authorizeUpgrade(address) internal override onlyOwner {}

@@ -121,9 +121,7 @@ abstract contract Routes is BaseRoute {
         if (label == keccak256("WCOEN")) {
             return canonical
                 ? type(WCOEN).creationCode
-                : abi.encodePacked(
-                    type(SyntheticWCOEN).creationCode, abi.encode(tokenBridge, _toDomain(vm.envUint("OUTBE_CHAIN_ID")))
-                );
+                : abi.encodePacked(type(SyntheticWCOEN).creationCode, abi.encode(tokenBridge, outbeChainId()));
         }
         revert UnknownRoute(spec.tokenLabel);
     }

@@ -6,6 +6,8 @@
 //! - `Cursor`: domain -> last processed finalized origin block.
 //! - `Meta`: (domain, [`Meta`]) -> bytes.
 //! - `Relay`: (domain, index) -> a message that the relayer did not deliver yet.
+//! - `Attempts`: (domain, index) -> hash of the `process` transaction that the
+//!   relayer sent for the message.
 //!
 //! Keys of `Leaves`, `Checkpoints`, `Meta` and `Relay` are `domain << 32 | index` as
 //! big-endian `u64`, so a cursor walks one domain in index order. The
@@ -56,6 +58,7 @@ table!(Checkpoints, u64);
 table!(Cursor, u32);
 table!(MetaTable, u64);
 table!(Relay, u64);
+table!(Attempts, u64);
 
 #[derive(Debug)]
 struct Tables;
@@ -69,6 +72,7 @@ impl TableSet for Tables {
                 Box::new(Cursor),
                 Box::new(MetaTable),
                 Box::new(Relay),
+                Box::new(Attempts),
             ]
             .into_iter(),
         )
@@ -477,6 +481,38 @@ impl Store {
         Ok(())
     }
 
+    /// Stores the hash of the `process` transaction that the relayer sent for
+    /// the message at `index`.
+    pub fn put_attempt(&self, domain: u32, index: u32, hash: B256) -> Result<()> {
+        let tx = self.db.tx_mut()?;
+        tx.put::<Attempts>(key(domain, index), hash.to_vec())?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn attempt(&self, domain: u32, index: u32) -> Result<Option<B256>> {
+        let hash = self.db.tx()?.get::<Attempts>(key(domain, index))?;
+        Ok(hash.and_then(|hash| B256::try_from(hash.as_slice()).ok()))
+    }
+
+    /// Removes the attempts of `domain` below `index`.
+    pub fn delete_attempts_below(&self, domain: u32, index: u32) -> Result<()> {
+        let tx = self.db.tx_mut()?;
+        let mut old = Vec::new();
+        for row in tx.cursor_read::<Attempts>()?.walk(Some(key(domain, 0)))? {
+            let (k, _) = row?;
+            if k >= key(domain, index) {
+                break;
+            }
+            old.push(k);
+        }
+        for k in old {
+            tx.delete::<Attempts>(k, None)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// The relay rows of `domain` in index order.
     pub fn relay_rows(&self, domain: u32) -> Result<Vec<(u32, RelayRow)>> {
         let tx = self.db.tx()?;
@@ -701,6 +737,25 @@ mod tests {
             store.meta(4, Meta::Announcement).unwrap().as_deref(),
             Some(&b"a"[..])
         );
+    }
+
+    #[test]
+    fn attempts_of_one_domain_go_away_below_an_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let hash = |n: u8| B256::repeat_byte(n);
+        for index in [3, 5, 9] {
+            store.put_attempt(1, index, hash(index as u8)).unwrap();
+        }
+        store.put_attempt(2, 3, hash(0x23)).unwrap();
+        assert_eq!(store.attempt(1, 5).unwrap(), Some(hash(5)));
+        assert_eq!(store.attempt(1, 4).unwrap(), None);
+
+        store.delete_attempts_below(1, 9).unwrap();
+        assert_eq!(store.attempt(1, 3).unwrap(), None);
+        assert_eq!(store.attempt(1, 5).unwrap(), None);
+        assert_eq!(store.attempt(1, 9).unwrap(), Some(hash(9)));
+        assert_eq!(store.attempt(2, 3).unwrap(), Some(hash(0x23)));
     }
 
     #[test]

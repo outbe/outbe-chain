@@ -52,7 +52,9 @@ contract AddRemoteChainTest is Test {
                 factory,
                 "HyperlaneGatewayAdapter",
                 address(new HyperlaneGatewayAdapter(mailbox)),
-                abi.encodeCall(HyperlaneGatewayAdapter.initialize, (GOVERNANCE))
+                abi.encodeCall(
+                    HyperlaneGatewayAdapter.initialize, (GOVERNANCE, new HyperlaneGatewayAdapter.RemoteRouter[](0))
+                )
             )
         );
         hub = ERC7786Bridge(
@@ -60,7 +62,7 @@ contract AddRemoteChainTest is Test {
                 factory,
                 "ERC7786Bridge",
                 address(new ERC7786Bridge()),
-                abi.encodeCall(ERC7786Bridge.initialize, (GOVERNANCE, address(adapter)))
+                abi.encodeCall(ERC7786Bridge.initialize, (GOVERNANCE, address(adapter), new bytes[](0)))
             )
         );
         vm.stopPrank();

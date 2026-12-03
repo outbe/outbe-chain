@@ -66,9 +66,8 @@ interface IHyperlaneController {
     /// `reasons` is the sum of: 1 = no vote at the target index or a root
     /// that is not the quorum root, 2 = a quorum named the validator in
     /// `notServing`, 4 = a quorum named it in `notDelivered`, 8 = its report
-    /// did not name a validator that a quorum named in `notServing`. Reason 4 alone adds no miss:
-    /// the event then has the count 0 and the reasons 4. It is 0 when the count goes to 0 for no
-    /// reason.
+    /// did not name a validator that a quorum named in `notServing`. It is 0 when the count goes
+    /// to 0.
     event LivenessMissCountSet(address indexed validator, uint32 misses, uint8 reasons);
     /// The vote approved a Hyperlane action. `kind`: 0 AddHyperlaneChain, 1 RemoveHyperlaneChain,
     /// 2 SetGasConfig, 3 SetOutbeGasData, 4 SetGasMarkup.

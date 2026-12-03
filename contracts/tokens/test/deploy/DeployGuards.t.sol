@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 
 import {Create3Factory} from "@shared/Create3Factory.sol";
+import {DeployScript} from "@shared/DeployScript.sol";
 import {CROSSCHAIN_BRIDGE} from "@precompiles/ICrosschainBridge.sol";
 import {RouteSpec, BaseRoute} from "../../script/routes/BaseRoute.sol";
 import {Route} from "../../script/routes/Routes.sol";
@@ -240,5 +241,16 @@ contract DeployGuardsTest is Test {
 
         assertEq(usdt, usdtAgain);
         assertEq(usdtBridge, usdtBridgeAgain);
+    }
+
+    function test_Rerun_RevertsWhenTheBridgeHasAnotherOwner() public {
+        vm.chainId(EXTERNAL_CHAIN);
+        (, address usdtBridge) = deploy.deployRoute(address(factory), SALT, deploy.routeByLabel("USDT"));
+        vm.prank(GOVERNANCE_ICA);
+        ERC20Router(usdtBridge).transferOwnership(address(0xBEEF));
+
+        Route memory usdt = deploy.routeByLabel("USDT");
+        vm.expectRevert(abi.encodeWithSelector(DeployScript.LinkMismatch.selector, usdtBridge, "owner"));
+        deploy.deployRoute(address(factory), SALT, usdt);
     }
 }

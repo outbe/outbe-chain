@@ -67,10 +67,21 @@ contract LayerZeroGatewayAdapter is OAppUpgradeable, UUPSUpgradeable, IERC7786Ga
         _disableInitializers();
     }
 
-    function initialize(address owner_) external initializer {
+    /// @dev The adapter on another LayerZero endpoint, as `initialize` takes it.
+    struct RemotePeer {
+        uint32 eid;
+        bytes32 peer;
+        uint256 chainId;
+    }
+
+    /// @param owner_ The owner, also the OApp delegate of the endpoint.
+    function initialize(address owner_, RemotePeer[] calldata peers_) external initializer {
         __Ownable_init(owner_);
         __OApp_init(owner_);
         _s().defaultGasLimit = 200_000;
+        for (uint256 i = 0; i < peers_.length; i++) {
+            _setPeerWithChain(peers_[i].eid, peers_[i].peer, peers_[i].chainId);
+        }
     }
 
     function _authorizeUpgrade(address) internal override onlyOwner {}
@@ -103,7 +114,12 @@ contract LayerZeroGatewayAdapter is OAppUpgradeable, UUPSUpgradeable, IERC7786Ga
      * ERC-7786 layer needs.
      */
     function setPeerWithChain(uint32 eid, bytes32 peer, uint256 chainId) public virtual onlyOwner {
-        setPeer(eid, peer);
+        _setPeerWithChain(eid, peer, chainId);
+    }
+
+    function _setPeerWithChain(uint32 eid, bytes32 peer, uint256 chainId) internal {
+        _getOAppCoreStorage().peers[eid] = peer;
+        emit PeerSet(eid, peer);
         LayerZeroGatewayAdapterStorage storage $ = _s();
         $.chainIdToEid[chainId] = eid;
         $.eidToChainId[eid] = chainId;

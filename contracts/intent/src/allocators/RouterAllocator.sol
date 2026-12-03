@@ -13,8 +13,7 @@ import {ResetPeriod} from "the-compact/src/types/ResetPeriod.sol";
 /// @title RouterAllocator
 /// @notice Allocator for The Compact that authorizes claims from registered router operators.
 /// @dev Pure validation contract - no token operations. Registers itself with The Compact on deploy.
-///      The owner adds authorized operators (LayerZeroRouter, HyperlaneRouter, etc.) post-deploy
-///      via addOperator().
+///      The operators come with initialize; the owner can add or remove one later.
 ///      UUPS upgradeable behind an ERC1967 proxy. The proxy registers itself with The Compact in
 ///      `initialize`, so the allocator id stays with the proxy address across upgrades.
 contract RouterAllocator is IAllocator, OwnableUpgradeable, UUPSUpgradeable {
@@ -65,8 +64,11 @@ contract RouterAllocator is IAllocator, OwnableUpgradeable, UUPSUpgradeable {
         _disableInitializers();
     }
 
-    function initialize(address _owner) external initializer {
+    function initialize(address _owner, address[] calldata _operators) external initializer {
         __Ownable_init(_owner);
+        for (uint256 i = 0; i < _operators.length; i++) {
+            _addOperator(_operators[i]);
+        }
         // The Compact accepts the registration because the proxy itself calls it.
         // Returns the unique allocatorId used to build lockTags.
         _s().allocatorId = COMPACT.__registerAllocator(address(this), "");
@@ -93,17 +95,20 @@ contract RouterAllocator is IAllocator, OwnableUpgradeable, UUPSUpgradeable {
     // ============ Owner Functions ============
 
     /// @notice Authorize a router contract to trigger allocations
-    /// @dev Call after deploying LayerZeroRouter (or any other router) - pass its address here
     function addOperator(address _operator) external onlyOwner {
-        if (_operator == address(0)) revert ZeroOperator();
-        _s().authorizedOperators[_operator] = true;
-        emit OperatorAdded(_operator);
+        _addOperator(_operator);
     }
 
     /// @notice Revoke operator authorization
     function removeOperator(address _operator) external onlyOwner {
         _s().authorizedOperators[_operator] = false;
         emit OperatorRemoved(_operator);
+    }
+
+    function _addOperator(address _operator) private {
+        if (_operator == address(0)) revert ZeroOperator();
+        _s().authorizedOperators[_operator] = true;
+        emit OperatorAdded(_operator);
     }
 
     // ============ View ============

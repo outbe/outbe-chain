@@ -819,6 +819,55 @@ fn seeded_scurve_matches_a_curve_that_the_oracle_starts() {
     }
 }
 
+/// Seeding `bdp` initializes `AttestersRegistry`, `EnclaveRegistry`, `FsEpochRegistry`,
+/// and `SpendingUnitV2` at their canonical `0x0000..ee16..ee19` addresses with `0xef` marker
+/// bytecode and matching storage slots readable by the native precompiles.
+#[test]
+fn seeded_bdp_initializes_native_registry_precompiles() {
+    use outbe_attestersregistry::AttestersRegistryContract;
+    use outbe_enclaveregistry::EnclaveRegistryContract;
+    use outbe_system_common::addresses::{ATTESTERS_REGISTRY_ADDRESS, ENCLAVE_REGISTRY_ADDRESS};
+
+    const ADMIN: Address = Address::repeat_byte(0xAA);
+    const SEED: &str = r#"{
+      "bdp": {
+        "admin": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "devnet_admin_register": true
+      }
+    }"#;
+
+    let (_tmp, genesis, _raw) =
+        run_seed_genesis(FIXTURE_GENESIS, SEED, FIXTURE_VALIDATORS_4_PUBLIC_ONLY);
+
+    let mut provider = HashMapStorageProvider::new(512_215);
+    for addr in [ATTESTERS_REGISTRY_ADDRESS, ENCLAVE_REGISTRY_ADDRESS] {
+        let hex = format!("{:x}", addr);
+        let entry = alloc_entry(&genesis, &hex);
+        assert_eq!(
+            entry.get("code").and_then(Value::as_str),
+            Some(MARKER_BYTECODE_HEX),
+            "BDP precompile {addr} must carry 0xef marker bytecode at genesis"
+        );
+        load_seeded_storage(&mut provider, &genesis, addr);
+    }
+
+    StorageHandle::enter(&mut provider, |storage| {
+        let attesters = AttestersRegistryContract::new(storage.clone());
+        assert_eq!(attesters.admin.read().unwrap(), ADMIN);
+
+        let enclaves = EnclaveRegistryContract::new(storage);
+        assert_eq!(enclaves.admin.read().unwrap(), ADMIN);
+        assert_eq!(
+            enclaves.attesters_registry.read().unwrap(),
+            ATTESTERS_REGISTRY_ADDRESS
+        );
+        assert_eq!(enclaves.retiring_grace.read().unwrap(), 7200);
+        assert_eq!(enclaves.max_schema.read().unwrap(), 8);
+        assert!(enclaves.devnet_admin_register.read().unwrap());
+        assert_eq!(enclaves.min_registration_version.read().unwrap(), 2);
+    });
+}
+
 /// Round-trips an `outbe-genesis-cli` seeded genesis through
 /// `DcapSeededChainSpecBindingV1::from_genesis_path` and `from_chain_spec`,
 /// catching any ValidatorSet storage slot drift between the seeder and `outbe-tee`.

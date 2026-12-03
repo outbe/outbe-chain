@@ -34,12 +34,12 @@ contract SolverEscrowTest is Test {
         intentRouter = makeAddr("intentRouter");
         token = new MockERC20("Test Token", "TT");
 
-        // Deploy stack: Compact -> Allocator -> Escrow -> wire arbiter
+        // Deploy stack: Compact -> Allocator (arbiter: the next escrow) -> Escrow
         compact = new MockTheCompact();
-        allocator = Proxies.solverAllocator(address(compact), address(this));
+        allocator = Proxies.solverAllocatorForNextEscrow(address(compact), address(this));
         lockTag = allocator.buildLockTag(Scope.ChainSpecific, ResetPeriod.TenMinutes);
         escrow = Proxies.solverEscrow(address(compact), lockTag, COLLATERAL_BPS, address(this), intentRouter);
-        allocator.setArbiter(address(escrow));
+        assertEq(allocator.arbiter(), address(escrow));
 
         // Solver approves escrow as ERC6909 operator (required for transferFrom)
         vm.prank(solver);
@@ -364,13 +364,13 @@ contract SolverEscrowTest is Test {
 
     // ============ slashCollateral on Outbe Chain (WCOEN set) ============
 
-    /// @dev An escrow of Outbe Chain: it knows WCOEN. The arbiter of an allocator is set once, so
-    ///      the escrow gets its own allocator.
+    /// @dev An escrow of Outbe Chain: it knows WCOEN. The arbiter of an allocator is fixed, so the
+    ///      escrow gets its own allocator.
     function _outbeEscrow(address wcoen) internal returns (SolverEscrow outbe) {
-        SolverAllocator outbeAllocator = Proxies.solverAllocator(address(compact), address(this));
+        SolverAllocator outbeAllocator = Proxies.solverAllocatorForNextEscrow(address(compact), address(this));
         bytes12 tag = outbeAllocator.buildLockTag(Scope.ChainSpecific, ResetPeriod.TenMinutes);
         outbe = Proxies.solverEscrow(address(compact), tag, wcoen, COLLATERAL_BPS, address(this), intentRouter);
-        outbeAllocator.setArbiter(address(outbe));
+        assertEq(outbeAllocator.arbiter(), address(outbe));
         vm.prank(solver);
         compact.setOperator(address(outbe), true);
     }

@@ -93,17 +93,17 @@ contract UpgradeTest is Test {
     function test_RevertWhen_InitializedAgain() public {
         address[3] memory proxies = _deployAll();
         vm.expectRevert(Initializable.InvalidInitialization.selector);
-        ERC7786Bridge(proxies[0]).initialize(stranger, gateway);
-        for (uint256 i = 1; i < proxies.length; i++) {
-            vm.expectRevert(Initializable.InvalidInitialization.selector);
-            HyperlaneGatewayAdapter(proxies[i]).initialize(stranger);
-        }
+        ERC7786Bridge(proxies[0]).initialize(stranger, gateway, new bytes[](0));
+        vm.expectRevert(Initializable.InvalidInitialization.selector);
+        HyperlaneGatewayAdapter(proxies[1]).initialize(stranger, new HyperlaneGatewayAdapter.RemoteRouter[](0));
+        vm.expectRevert(Initializable.InvalidInitialization.selector);
+        LayerZeroGatewayAdapter(proxies[2]).initialize(stranger, new LayerZeroGatewayAdapter.RemotePeer[](0));
     }
 
     function test_RevertWhen_ImplementationInitialized() public {
         ERC7786Bridge implementation = new ERC7786Bridge();
         vm.expectRevert(Initializable.InvalidInitialization.selector);
-        implementation.initialize(stranger, gateway);
+        implementation.initialize(stranger, gateway, new bytes[](0));
     }
 
     function _deployAll() internal returns (address[3] memory) {

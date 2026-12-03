@@ -32,7 +32,7 @@ use crate::validator::signer::DomainSigner;
 
 use deliver::{
     announced, cancel_stuck, delivered, is_contract, metadata, multisig_ism, paid_gas, process,
-    turn_position, Chain, Chains, MAX_IN_POOL, RELAY_TURN_SECS,
+    turn_position, Chain, Chains, Delivery, MAX_IN_POOL, RELAY_TURN_SECS,
 };
 use fetch::{Fetcher, Quorum, Want};
 use message::{message_id, Message};
@@ -325,9 +325,10 @@ impl Relayer {
             error
         };
         let my_turn = self.my_turn(&dest, row, id, round.now, round.active);
-        if let ControlFlow::Break(outcome) = my_turn.await.map_err(rotate)? {
-            return Ok(outcome);
-        }
+        let prove = match my_turn.await.map_err(rotate)? {
+            ControlFlow::Continue(first_turn) => first_turn,
+            ControlFlow::Break(outcome) => return Ok(outcome),
+        };
         // Before the other reads: a message with no payment costs one read.
         let paid = match round.free_sender == Some(message.sender) {
             true => None,
@@ -350,23 +351,23 @@ impl Relayer {
             ControlFlow::Continue(signed) => signed,
             ControlFlow::Break(outcome) => return Ok(outcome),
         };
-        let metadata = metadata(self.origin.hook, root, index, &signatures);
-        self.send(&dest, index, row, metadata, paid).await
+        let delivery = Delivery {
+            metadata: metadata(self.origin.hook, root, index, &signatures),
+            message: &row.message,
+            paid,
+            prove,
+        };
+        self.send(&dest, index, delivery).await
     }
 
-    /// Sends the `process` transaction of the message of `row` to `dest`.
-    async fn send(
-        &self,
-        dest: &Chain,
-        index: u32,
-        row: &RelayRow,
-        metadata: Vec<u8>,
-        paid: Option<U256>,
-    ) -> Result<Outcome> {
+    /// Sends the `process` transaction of `delivery` to `dest`, and stores
+    /// its hash: the other validators read it in their delivery check.
+    async fn send(&self, dest: &Chain, index: u32, delivery: Delivery<'_>) -> Result<Outcome> {
         let (domain, destination) = (self.origin.domain, dest.origin.domain);
-        let id = message_id(&row.message);
-        match process(dest, &self.wallet, metadata, &row.message, paid).await {
+        let id = message_id(delivery.message);
+        match process(dest, &self.wallet, delivery).await {
             Ok(Some(hash)) => {
+                self.store.put_attempt(domain, index, hash)?;
                 self.health
                     .record_delivery(domain, index, destination, hash);
                 info!(domain, index, %id, destination, %hash, "delivery sent");
@@ -438,7 +439,8 @@ impl Relayer {
     }
 
     /// The checks before a send. `Break`: the message is delivered, or this
-    /// relayer does not have the turn.
+    /// relayer does not have the turn. `Continue(true)`: this relayer has the
+    /// first turn, the turn did not end, and it sent nothing for the message.
     async fn my_turn(
         &self,
         dest: &Chain,
@@ -446,7 +448,7 @@ impl Relayer {
         id: B256,
         now: u64,
         active: &[Address],
-    ) -> Result<ControlFlow<Outcome>> {
+    ) -> Result<ControlFlow<Outcome, bool>> {
         let mailbox = dest.origin.mailbox;
         let provider = dest.provider();
         let last_final = finalized_block(provider, dest.period).await?;
@@ -458,10 +460,12 @@ impl Relayer {
         let delivered = delivered(provider, mailbox, id, BlockId::latest()).await?;
         // A validator that is not active does not send: it only removes
         // its rows when another relayer delivers.
-        let turn = turn_position(active, self.validator, id)
-            .map(|place| row.first_seen + place as u64 * RELAY_TURN_SECS);
-        Ok(match turn {
-            Some(turn) if !delivered && now >= turn => ControlFlow::Continue(()),
+        let place = turn_position(active, self.validator, id).map(|place| place as u64);
+        Ok(match place {
+            Some(place) if !delivered && now >= row.first_seen + place * RELAY_TURN_SECS => {
+                let turn_end = row.first_seen + RELAY_TURN_SECS;
+                ControlFlow::Continue(place == 0 && now < turn_end && row.attempts == 0)
+            }
             _ => ControlFlow::Break(Outcome::Wait),
         })
     }

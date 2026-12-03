@@ -55,7 +55,8 @@ pub struct TxSender<'a> {
 /// Submits `calldata` to `to` as a signed EIP-1559 transaction and returns
 /// its hash without waiting for inclusion. With `gasless`, the function shapes
 /// the transaction for the ZeroFee txpool policy. The priority fee is zero. The
-/// fee cap is at the protocol minimum, so Reth's public txpool checks still pass.
+/// fee cap is 2 times the gas price of the node, and the protocol minimum or
+/// more. The transaction then stays valid when the base fee grows after the send.
 ///
 /// The gas limit is the estimate of the node plus one half. The pool accepts
 /// a transaction only when the balance of the sender is the gas limit times
@@ -81,7 +82,8 @@ pub async fn send_tx(sender: &TxSender<'_>, to: Address, calldata: &[u8]) -> Res
             .get_gas_price()
             .await
             .unwrap_or(MIN_PROTOCOL_BASE_FEE as u128)
-            .max(MIN_PROTOCOL_BASE_FEE as u128);
+            .max(MIN_PROTOCOL_BASE_FEE as u128)
+            .saturating_mul(2);
         tx = tx.max_fee_per_gas(fee_cap).max_priority_fee_per_gas(0);
     }
     let lock = send_lock(sender.chain_id);

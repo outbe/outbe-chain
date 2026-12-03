@@ -80,9 +80,19 @@ contract HyperlaneGatewayAdapter is
         _disableInitializers();
     }
 
-    function initialize(address owner_) external initializer {
+    /// @dev The adapter on another Hyperlane domain, as `initialize` takes it.
+    struct RemoteRouter {
+        uint32 domain;
+        bytes32 router;
+        uint256 chainId;
+    }
+
+    function initialize(address owner_, RemoteRouter[] calldata routers_) external initializer {
         __Ownable_init(owner_);
         _s().defaultGasLimit = 200_000;
+        for (uint256 i = 0; i < routers_.length; i++) {
+            _setRouterWithChain(routers_[i].domain, routers_[i].router, routers_[i].chainId);
+        }
     }
 
     function _authorizeUpgrade(address) internal override onlyOwner {}
@@ -118,6 +128,10 @@ contract HyperlaneGatewayAdapter is
      * to an EVM `chainId`.
      */
     function setRouterWithChain(uint32 domain, bytes32 router, uint256 chainId) public virtual onlyOwner {
+        _setRouterWithChain(domain, router, chainId);
+    }
+
+    function _setRouterWithChain(uint32 domain, bytes32 router, uint256 chainId) internal {
         HyperlaneGatewayAdapterStorage storage $ = _s();
         $.routers[domain] = router;
         $.chainIdToDomain[chainId] = domain;

@@ -2,7 +2,6 @@
 pragma solidity 0.8.30;
 
 import {DeployAll} from "../../script/DeployAll.s.sol";
-import {HandOver} from "../../script/6_HandOver.s.sol";
 import {PrepareUpgrade} from "../../script/PrepareUpgrade.s.sol";
 
 /// @dev The env of a script, held by the script itself, so parallel tests share no env value. A test
@@ -34,7 +33,7 @@ contract DeployAllHarness is DeployAll, ScriptEnv {
         return outbe;
     }
 
-    function _remoteAccount(uint32) internal view override returns (address) {
+    function _governanceAccount(uint32) internal view override returns (address) {
         return outbeIca;
     }
 
@@ -42,34 +41,9 @@ contract DeployAllHarness is DeployAll, ScriptEnv {
     function deployWith(uint256 pk, Config memory c) external {
         address deployer = vm.addr(pk);
         vm.startBroadcast(pk);
-        deployAll(deployer, stack(deployer), c);
+        deployAll(stack(deployer), c);
         vm.stopBroadcast();
         checkLinks(stack(deployer), c);
-    }
-}
-
-contract HandOverHarness is HandOver, ScriptEnv {
-    function create3Factory() public view override returns (address) {
-        return factory;
-    }
-
-    function saltVersion() public view override returns (string memory) {
-        return salt;
-    }
-
-    function onOutbe() public view override returns (bool) {
-        return outbe;
-    }
-
-    function _remoteAccount(uint32) internal view override returns (address) {
-        return outbeIca;
-    }
-
-    function handOverWith(uint256 pk) external {
-        address governance = governanceOwner();
-        vm.startBroadcast(pk);
-        handOver(governance, stack(vm.addr(pk)));
-        vm.stopBroadcast();
     }
 }
 
@@ -86,7 +60,7 @@ contract PrepareUpgradeHarness is PrepareUpgrade, ScriptEnv {
         return outbe;
     }
 
-    function _remoteAccount(uint32) internal view override returns (address) {
+    function _governanceAccount(uint32) internal view override returns (address) {
         return outbeIca;
     }
 

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.30;
 
-import {Script} from "forge-std/Script.sol";
 import {console2} from "forge-std/console2.sol";
 
 import {Create3Factory} from "@shared/Create3Factory.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
-import {CROSSCHAIN_BRIDGE, ICrosschainBridge} from "@precompiles/ICrosschainBridge.sol";
+import {DeployScript} from "@shared/DeployScript.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 import {ERC20Router} from "../../src/ERC20Router.sol";
 
@@ -44,12 +43,11 @@ struct RouteSpec {
 ///      before the remote chain is deployed.
 ///
 /// Required env: `DEPLOYER_PK`, `CONTRACT_SALT` (default `SALT_VERSION`), `BRIDGE_ADDRESS`, `OUTBE_CHAIN_ID`, `EXTERNAL_CHAIN_ID`,
-///   `REMOTE_CHAIN_IDS`.
-/// Optional env: `CREATE3_FACTORY_ADDRESS`, `OUTBE_RPC` (an `rpc_endpoints` alias, default `outbe-testnet`),
-///   `KEEP_DEPLOYER_AS_OWNER`, the route's `canonicalTokenEnv`, `INITIAL_MINT_AMOUNT`, `INITIAL_MINT_RECIPIENT`.
-abstract contract BaseRoute is Script {
+///   `REMOTE_CHAIN_IDS`, and `OUTBE_RPC_URL` on a chain other than Outbe unless `KEEP_DEPLOYER_AS_OWNER` is true.
+/// Optional env: `CREATE3_FACTORY_ADDRESS`, `KEEP_DEPLOYER_AS_OWNER`, the route's `canonicalTokenEnv`, `INITIAL_MINT_AMOUNT`,
+///   `INITIAL_MINT_RECIPIENT`.
+abstract contract BaseRoute is DeployScript {
     error MissingCode(address target);
-    error DomainTooLarge(uint256 chainId);
     error UndeclaredChain(uint256 chainId);
     error SyntheticTokenNotSet(string env);
 
@@ -65,26 +63,11 @@ abstract contract BaseRoute is Script {
         return vm.addr(_pk());
     }
 
-    /// @dev The deployer can temporarily retain ownership until governance is initialized. Otherwise,
-    ///      the owner is CrosschainBridge on Outbe and its Interchain Account elsewhere.
+    /// @dev The deployer with `KEEP_DEPLOYER_AS_OWNER`; otherwise CrosschainBridge on Outbe and its
+    ///      Interchain Account elsewhere.
     function _bridgeOwner() internal returns (address) {
         if (vm.envOr("KEEP_DEPLOYER_AS_OWNER", false)) return _deployer();
-        return _isOutbe() ? CROSSCHAIN_BRIDGE : _governanceAccount(_toDomain(block.chainid));
-    }
-
-    /// @dev Asks CrosschainBridge on Outbe for its Interchain Account on `domain`. A fork cannot run
-    ///      the precompile, so this is a raw `eth_call` to the Outbe node. `virtual` so a test
-    ///      harness, which has no Outbe node, can supply the account.
-    function _governanceAccount(uint32 domain) internal virtual returns (address) {
-        string memory params = string.concat(
-            '[{"to":"',
-            vm.toString(CROSSCHAIN_BRIDGE),
-            '","data":"',
-            vm.toString(abi.encodeCall(ICrosschainBridge.remoteAccount, (domain))),
-            '"},"latest"]'
-        );
-        string memory outbe = vm.envOr("OUTBE_RPC", string("outbe-testnet"));
-        return abi.decode(vm.rpc(outbe, "eth_call", params), (address));
+        return governanceOwner();
     }
 
     /// @dev One remote router per `REMOTE_CHAIN_IDS` entry other than this chain. CREATE3 puts the
@@ -100,7 +83,7 @@ abstract contract BaseRoute is Script {
         for (uint256 i = 0; i < remotes.length; i++) {
             if (remotes[i] != block.chainid) {
                 peers[count++] = ERC20Router.RemoteRouter(
-                    _toDomain(remotes[i]), InteroperableAddress.formatEvmV1(remotes[i], tokenBridge)
+                    _domain(remotes[i]), InteroperableAddress.formatEvmV1(remotes[i], tokenBridge)
                 );
             }
         }
@@ -111,14 +94,8 @@ abstract contract BaseRoute is Script {
         return recipient != address(0) ? recipient : _deployer();
     }
 
-    /// @dev The chain is Outbe iff it is the chain the operator declared as Outbe. `envUint`, not `envOr`: an unset
-    ///      value must not silently mean "external" and deploy the Outbe half onto the wrong chain.
-    function _isOutbe() internal view returns (bool) {
-        return block.chainid == vm.envUint("OUTBE_CHAIN_ID");
-    }
-
     function _isCanonicalHere(RouteSpec memory spec) internal view returns (bool) {
-        return _isOutbe() == spec.canonicalOnOutbe;
+        return onOutbe() == spec.canonicalOnOutbe;
     }
 
     // ==================================================== Salt =====================================================
@@ -147,11 +124,6 @@ abstract contract BaseRoute is Script {
 
     function _requireCode(address target) internal view {
         if (target.code.length == 0) revert MissingCode(target);
-    }
-
-    function _toDomain(uint256 chainId) internal pure returns (uint32) {
-        if (chainId > type(uint32).max) revert DomainTooLarge(chainId);
-        return uint32(chainId);
     }
 
     /// @dev Nothing may be deployed onto a chain the operator did not declare as one end of a route. A wrong
@@ -222,10 +194,25 @@ abstract contract BaseRoute is Script {
             }
         }
 
+        address owner = _bridgeOwner();
         if (tokenBridge.code.length == 0) {
             address impl = address(new ERC20Router(token, hub, _bridgeMode(spec, canonical)));
-            bytes memory init = abi.encodeCall(ERC20Router.initialize, (_bridgeOwner(), _remoteRouters(tokenBridge)));
+            bytes memory init = abi.encodeCall(ERC20Router.initialize, (owner, _remoteRouters(tokenBridge)));
             Create3Proxy.deploy(Create3Factory(factory), bridgeSalt, impl, init);
+        }
+        _checkRoute(token, tokenBridge, hub, owner);
+    }
+
+    /// @dev Reverts unless the bridge holds the token, the hub, the owner and every remote router.
+    function _checkRoute(address token, address tokenBridge, address hub, address owner) internal view {
+        ERC20Router router = ERC20Router(tokenBridge);
+        _check(tokenBridge, address(router.token()) == token, "token");
+        _check(tokenBridge, address(router.bridge()) == hub, "bridge");
+        _check(tokenBridge, router.owner() == owner, "owner");
+        ERC20Router.RemoteRouter[] memory remotes = _remoteRouters(tokenBridge);
+        for (uint256 i = 0; i < remotes.length; i++) {
+            bytes memory held = router.remoteRouter(remotes[i].chainId);
+            _check(tokenBridge, keccak256(held) == keccak256(remotes[i].interop), "remoteRouter");
         }
     }
 

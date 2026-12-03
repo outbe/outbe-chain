@@ -85,11 +85,14 @@ contract IntentAuction is IIntentAuction, OwnableUpgradeable, UUPSUpgradeable {
         _disableInitializers();
     }
 
-    function initialize(address _owner) external initializer {
+    function initialize(address _owner, uint256 _commitPeriod, uint256 _revealPeriod, uint256 _maxQuotesPerOrder)
+        external
+        initializer
+    {
         __Ownable_init(_owner);
-        _setCommitPeriod(5);
-        _setRevealPeriod(5);
-        _setMaxQuotesPerOrder(10);
+        _setCommitPeriod(_commitPeriod);
+        _setRevealPeriod(_revealPeriod);
+        _setMaxQuotesPerOrder(_maxQuotesPerOrder);
     }
 
     function _authorizeUpgrade(address) internal override onlyOwner {}

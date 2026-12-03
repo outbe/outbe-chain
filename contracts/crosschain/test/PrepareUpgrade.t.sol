@@ -66,14 +66,16 @@ contract PrepareUpgradeTest is Test {
             _deploy(
                 "HyperlaneGatewayAdapter",
                 address(new HyperlaneGatewayAdapter(mailbox)),
-                abi.encodeCall(HyperlaneGatewayAdapter.initialize, (deployer))
+                abi.encodeCall(
+                    HyperlaneGatewayAdapter.initialize, (deployer, new HyperlaneGatewayAdapter.RemoteRouter[](0))
+                )
             )
         );
         hub = ERC7786Bridge(
             _deploy(
                 "ERC7786Bridge",
                 address(new ERC7786Bridge()),
-                abi.encodeCall(ERC7786Bridge.initialize, (deployer, address(adapter)))
+                abi.encodeCall(ERC7786Bridge.initialize, (deployer, address(adapter), new bytes[](0)))
             )
         );
         vm.stopPrank();

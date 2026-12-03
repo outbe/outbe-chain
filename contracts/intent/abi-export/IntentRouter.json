@@ -291,6 +291,23 @@
         "name": "_owner",
         "type": "address",
         "internalType": "address"
+      },
+      {
+        "name": "_remoteRouters",
+        "type": "tuple[]",
+        "internalType": "struct IntentRouter.RemoteRouter[]",
+        "components": [
+          {
+            "name": "chainId",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "interop",
+            "type": "bytes",
+            "internalType": "bytes"
+          }
+        ]
       }
     ],
     "outputs": [],
