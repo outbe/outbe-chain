@@ -45,8 +45,6 @@ interface IPayNote {
     error CommitmentExists(bytes32 commitment);
     /// @notice The commitment tree is at its 2^32-leaf capacity.
     error TreeFull();
-    /// @notice `transfer` got a KYC proof. The pool cannot verify one yet.
-    error KycProofNotSupported();
 
     /// @notice Deposit `amount` of `asset` into the pool under `noteSn`.
     /// @dev `noteSn` is the note serial number — a hiding commitment to the spend key,
@@ -116,7 +114,7 @@ interface IPayNote {
     /// salted per transfer, so it does not link the transfers of one sender.
     /// The pool does not verify it yet.
     /// @param kycProof Reserved for the proof of a non-zero KYC commitment.
-    /// Must be empty.
+    /// The pool ignores it for now.
     function transfer(
         bytes calldata proof,
         bytes calldata ephemeralPubKey,

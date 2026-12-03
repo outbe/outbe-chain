@@ -95,9 +95,9 @@ pub const ANNOUNCEMENT_METADATA_LEN: usize = 1 + 96 + 16 + ANNOUNCEMENT_KYC_LEN;
 /// transfer without KYC. The word is part of the preimage, so the transfer
 /// proof binds it and nobody can replace it.
 ///
-/// NB: the pool does not verify a non-zero commitment yet. Once the KYC
-/// circuit exists, a non-zero commitment will require a proof in the
-/// `kycProof` argument of `transfer`. That proof will expose the same
+/// TODO: the pool does not verify a non-zero commitment yet, and it ignores
+/// the `kycProof` argument of `transfer`. Once the KYC circuit exists, a
+/// non-zero commitment must require a proof there. That proof will expose the same
 /// commitment and bind the transfer's public nullifier, which shows that the
 /// holder of the registered identity is the one who spends the note.
 pub fn transfer_context(ephemeral_pub_key: &[u8], metadata: &[u8]) -> Result<B256> {

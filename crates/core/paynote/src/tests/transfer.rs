@@ -74,7 +74,7 @@ fn a_transfer_locks_a_note_that_only_a_timely_proof_resolves() {
         // One second late leaves the recipient less than the timelock.
         storage.set_block_timestamp(U256::from(NOW + 1)).unwrap();
         assert_revert(
-            runtime::transfer(&storage, &transfer, (&key, &metadata), &Bytes::new()),
+            runtime::transfer(&storage, &transfer, &key, &metadata),
             "PayNote transfer deadline is earlier than the 30-day timelock",
         );
         storage.set_block_timestamp(U256::from(NOW)).unwrap();
@@ -83,7 +83,7 @@ fn a_transfer_locks_a_note_that_only_a_timely_proof_resolves() {
         forged[1] ^= 1;
         let mismatch = |forged: Vec<u8>| {
             let forged =
-                runtime::transfer(&storage, &transfer, (&key, &forged.into()), &Bytes::new());
+                runtime::transfer(&storage, &transfer, &key, &forged.into());
             assert!(
                 matches!(&forged, Err(PrecompileError::Revert(message)) if message.contains("does not match the expected")),
                 "{forged:?}"
@@ -97,33 +97,19 @@ fn a_transfer_locks_a_note_that_only_a_timely_proof_resolves() {
         let mut not_a_field = sealed.metadata.clone();
         not_a_field[113..].fill(0xff);
         assert_revert(
-            runtime::transfer(
-                &storage,
-                &transfer,
-                (&key, &not_a_field.into()),
-                &Bytes::new(),
-            ),
+            runtime::transfer(&storage, &transfer, &key, &not_a_field.into()),
             "PayNote transfer KYC commitment is not a canonical field",
         );
         assert_revert(
-            runtime::transfer(
-                &storage,
-                &transfer,
-                (&key, &metadata.slice(1..)),
-                &Bytes::new(),
-            ),
+            runtime::transfer(&storage, &transfer, &key, &metadata.slice(1..)),
             "PayNote transfer announcement must be a 64-byte key and 145 bytes of metadata",
-        );
-        // The pool has no KYC verifier yet, so it takes no KYC proof.
-        assert_revert(
-            runtime::transfer(&storage, &transfer, (&key, &metadata), &Bytes::from([1])),
-            "PayNote KYC proofs are not supported yet",
         );
         let data = IPayNote::transferCall {
             proof: transfer.clone().into(),
             ephemeralPubKey: key.clone(),
             metadata: metadata.clone(),
-            kycProof: Bytes::new(),
+            // The pool ignores the KYC proof for now.
+            kycProof: Bytes::from([1]),
         }
         .abi_encode();
         assert_eq!(base_gas(&data), crate::precompile::PAYNOTE_MERGE_BASE_GAS);
@@ -134,7 +120,7 @@ fn a_transfer_locks_a_note_that_only_a_timely_proof_resolves() {
         assert_eq!(c.leaf_count.read().unwrap(), 3);
         assert!(c.commitments.read(&b256(locked.commitment)).unwrap());
         assert_revert(
-            runtime::transfer(&storage, &transfer, (&key, &metadata), &Bytes::new()),
+            runtime::transfer(&storage, &transfer, &key, &metadata),
             "PayNote nullifier has already been spent",
         );
     });

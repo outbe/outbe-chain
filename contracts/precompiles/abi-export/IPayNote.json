@@ -440,11 +440,6 @@
   },
   {
     "type": "error",
-    "name": "KycProofNotSupported",
-    "inputs": []
-  },
-  {
-    "type": "error",
     "name": "MustBeNonZero",
     "inputs": [
       {

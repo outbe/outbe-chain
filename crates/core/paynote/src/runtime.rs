@@ -187,17 +187,15 @@ fn check_transfer_deadline(storage: &StorageHandle<'_>, deadline: u64) -> Result
 /// through [`transfer_context`], so a relayer cannot replace it. That covers
 /// the KYC commitment at the end of `metadata`.
 ///
-/// NB: `kyc_proof` is reserved and must be empty. The pool accepts a non-zero
-/// KYC commitment without verifying it until the KYC verifier exists.
+/// TODO: verify the `kycProof` argument of the call against a non-zero KYC
+/// commitment. Until then the pool ignores that argument and accepts any
+/// canonical commitment unverified.
 pub(crate) fn transfer(
     storage: &StorageHandle<'_>,
     proof: &[u8],
-    (ephemeral_pub_key, metadata): (&Bytes, &Bytes),
-    kyc_proof: &Bytes,
+    ephemeral_pub_key: &Bytes,
+    metadata: &Bytes,
 ) -> Result<()> {
-    if !kyc_proof.is_empty() {
-        return Err(PayNoteError::KycProofNotSupported.into());
-    }
     let claim: paynote_transfer::alloy::PublicInputs =
         paynote_transfer::decode_public_inputs(proof)
             .and_then(TryInto::try_into)
