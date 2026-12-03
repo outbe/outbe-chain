@@ -124,6 +124,9 @@ pub enum Saved {
         deadline: u64,
         asset: Address,
         amount: U256,
+        /// What the announcement publishes about the sender's KYC. Zero without KYC.
+        #[serde(default)]
+        kyc_commitment: B256,
     },
 }
 
@@ -144,6 +147,7 @@ impl Saved {
             deadline: note.deadline,
             asset: note.asset,
             amount: note.amount,
+            kyc_commitment: word(&note.kyc_commitment)?,
         })
     }
 }
@@ -168,13 +172,17 @@ impl Held {
                 deadline,
                 asset,
                 amount,
-            } => Self::Locked(LockedNote::new(
-                chain_id,
-                (field(recipient_pk)?, field(sender_serial)?, field(rho)?),
-                *deadline,
-                *asset,
-                *amount,
-            )?),
+                kyc_commitment,
+            } => Self::Locked(LockedNote {
+                kyc_commitment: field(kyc_commitment)?,
+                ..LockedNote::new(
+                    chain_id,
+                    (field(recipient_pk)?, field(sender_serial)?, field(rho)?),
+                    *deadline,
+                    *asset,
+                    *amount,
+                )?
+            }),
         })
     }
 

@@ -34,6 +34,9 @@ pub enum PayNoteError {
     UnauthorizedSpender,
     #[error("PayNote handle belongs to another owner")]
     NotHandleOwner,
+    /// NB: the pool has no KYC verifier yet, so `transfer` takes no KYC proof.
+    #[error("PayNote KYC proofs are not supported yet")]
+    KycProofNotSupported,
     #[error("PayNote context {actual} does not match the expected {expected}")]
     ContextMismatch {
         expected: alloy_primitives::B256,

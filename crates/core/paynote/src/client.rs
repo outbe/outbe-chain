@@ -27,7 +27,7 @@ use outbe_zk_backend::barretenberg::{Barretenberg, BarretenbergHandler};
 
 use crate::Field;
 use crate::{
-    context::{ANNOUNCEMENT_KEY_LEN, ANNOUNCEMENT_METADATA_LEN},
+    context::{ANNOUNCEMENT_KEY_LEN, ANNOUNCEMENT_KYC_LEN, ANNOUNCEMENT_METADATA_LEN},
     errors::PayNoteError,
     hash::{
         change_key, empty_leaf, note_commitment, note_nullifier, note_sn, paynote_domain,
@@ -111,6 +111,9 @@ pub struct TransferDetails {
     pub sender_serial: Field,
     /// The sender's nonce. It blinds the lock and keys the nullifier.
     pub rho: Field,
+    /// The sender's [`crate::hash::kyc_commitment`], or zero without KYC. It
+    /// is published in the clear, after the encrypted details.
+    pub kyc_commitment: Field,
 }
 
 /// The two values `IPayNote.transfer` publishes beside the proof.
@@ -118,7 +121,8 @@ pub struct TransferDetails {
 pub struct Announcement {
     /// The sender's one-time Grumpkin public key, `x || y`.
     pub ephemeral_pub_key: Vec<u8>,
-    /// The view tag, then the encrypted [`TransferDetails`].
+    /// The view tag, the encrypted [`TransferDetails`], then the KYC
+    /// commitment in the clear.
     pub metadata: Vec<u8>,
 }
 
@@ -178,6 +182,7 @@ pub fn seal_announcement(
         chacha20poly1305_encrypt(&key, &MEMO_NONCE, &memo)
             .map_err(|_| invalid("announcement encryption failed"))?,
     );
+    metadata.extend(word(&details.kyc_commitment)?);
     Ok(Announcement {
         ephemeral_pub_key,
         metadata,
@@ -212,7 +217,8 @@ pub fn open_announcement(
     }
     let (view_tag, key) =
         announcement_keys(view_secret, &ephemeral, &event.lockedCommitment).ok()?;
-    let (tag, sealed) = event.metadata.split_first()?;
+    let (tag, rest) = event.metadata.split_first()?;
+    let (sealed, kyc) = rest.split_at(rest.len() - ANNOUNCEMENT_KYC_LEN);
     if *tag != view_tag {
         return None;
     }
@@ -224,6 +230,7 @@ pub fn open_announcement(
         amount: U256::from_be_slice(&memo[..32]),
         sender_serial: field(&memo[32..64])?,
         rho: field(&memo[64..])?,
+        kyc_commitment: field(kyc)?,
     };
     let lock = transfer_lock(recipient_pk, details.sender_serial, details.rho).ok()?;
     let commitment =
@@ -445,6 +452,9 @@ pub struct LockedNote {
     pub amount: U256,
     pub commitment: Field,
     pub nullifier: Field,
+    /// The KYC commitment its announcement publishes, or zero without KYC.
+    /// It is not part of the note: [`Self::new`] leaves it zero.
+    pub kyc_commitment: Field,
 }
 
 impl LockedNote {
@@ -471,6 +481,7 @@ impl LockedNote {
             amount,
             commitment,
             nullifier: note_nullifier(commitment, rho).map_err(|_| PayNoteError::Hash)?,
+            kyc_commitment: Field::default(),
         })
     }
 
@@ -480,6 +491,7 @@ impl LockedNote {
             amount: self.amount,
             sender_serial: self.sender_serial,
             rho: self.rho,
+            kyc_commitment: self.kyc_commitment,
         }
     }
 }

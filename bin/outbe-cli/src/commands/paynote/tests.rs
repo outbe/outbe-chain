@@ -365,8 +365,10 @@ async fn a_payment_travels_from_a_deposit_to_a_withdrawal() {
         bob.wallet.bundle().unwrap()
     );
     assert!(alice.receiver("carol").await.is_err());
+    // Alice attaches her KYC. Bob reads its commitment from the event.
+    let kyc = B256::with_last_byte(7);
     alice
-        .transfer(key, &merged[0].0, "bob.shop", "40")
+        .transfer(key, (&merged[0].0, "bob.shop", "40"), Some(kyc))
         .await
         .unwrap();
     let change = notes_in(&alice, "spendable").await;
@@ -385,6 +387,16 @@ async fn a_payment_travels_from_a_deposit_to_a_withdrawal() {
     let incoming = notes_in(&bob, "incoming").await;
     assert_eq!(incoming.len(), 1);
     assert_eq!(incoming[0], (sent, U256::from(40)));
+    let received = bob.store.notes(CHAIN_ID).unwrap();
+    let received = find_locked(&received, &incoming[0].0).unwrap();
+    assert_eq!(
+        received.kyc_commitment,
+        outbe_paynote::hash::kyc_commitment(
+            outbe_zk::codec::field_from_b256(&kyc).unwrap(),
+            received.rho
+        )
+        .unwrap()
+    );
 
     bob.resolve(key, &incoming[0].0, false, false)
         .await

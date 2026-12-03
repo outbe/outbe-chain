@@ -142,7 +142,12 @@ pub fn dispatch(
                 runtime::withdraw(&storage, &c.proof, c.recipient)
             }),
             transfer(c) => mutate_void(&storage, c, caller, |_, c| {
-                runtime::transfer(&storage, &c.proof, &c.ephemeralPubKey, &c.metadata)
+                runtime::transfer(
+                    &storage,
+                    &c.proof,
+                    (&c.ephemeralPubKey, &c.metadata),
+                    &c.kycProof,
+                )
             }),
             resolveTransfer(c) => mutate_void(&storage, c, caller, |_, c| {
                 runtime::resolve_transfer(&storage, &c.proof)

@@ -48,6 +48,14 @@
 //! anyone spend. The transfer proof binds the announcement, so a relayer cannot
 //! replace it.
 //!
+//! A sender may attach their KYC to a transfer. The announcement then ends
+//! with [`hash::kyc_commitment`], a salted commitment that the proof binds
+//! like the rest of the announcement. The recipient learns the salt, so they
+//! can check what the sender discloses to them and show it to a third party.
+//!
+//! NB: the pool does not verify the commitment yet. See
+//! [`context::transfer_context`] for what the KYC proof will bind.
+//!
 //! # Address privacy
 //!
 //! The pool hides who owns a note. It cannot hide who sends a transaction, so

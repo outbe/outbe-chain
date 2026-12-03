@@ -45,6 +45,8 @@ interface IPayNote {
     error CommitmentExists(bytes32 commitment);
     /// @notice The commitment tree is at its 2^32-leaf capacity.
     error TreeFull();
+    /// @notice `transfer` got a KYC proof. The pool cannot verify one yet.
+    error KycProofNotSupported();
 
     /// @notice Deposit `amount` of `asset` into the pool under `noteSn`.
     /// @dev `noteSn` is the note serial number — a hiding commitment to the spend key,
@@ -107,9 +109,20 @@ interface IPayNote {
     /// @param proof The combined transfer proof.
     /// @param ephemeralPubKey The sender's one-time Grumpkin public key, 64
     /// bytes: `x || y`.
-    /// @param metadata 113 bytes. Byte 0 is the view tag. The rest is the note
-    /// details, encrypted to the recipient's view key.
-    function transfer(bytes calldata proof, bytes calldata ephemeralPubKey, bytes calldata metadata) external;
+    /// @param metadata 145 bytes. Byte 0 is the view tag. The next 112 bytes
+    /// are the note details, encrypted to the recipient's view key. The last
+    /// 32 bytes are the sender's KYC commitment in the clear: a canonical
+    /// BN254 word, or zero for a transfer without KYC. The commitment is
+    /// salted per transfer, so it does not link the transfers of one sender.
+    /// The pool does not verify it yet.
+    /// @param kycProof Reserved for the proof of a non-zero KYC commitment.
+    /// Must be empty.
+    function transfer(
+        bytes calldata proof,
+        bytes calldata ephemeralPubKey,
+        bytes calldata metadata,
+        bytes calldata kycProof
+    ) external;
 
     /// @notice Turn a locked transfer note into an ordinary note. Any address
     /// may relay the proof.

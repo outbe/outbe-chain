@@ -127,6 +127,7 @@ fn transferred() -> (EvmWorld, PayNoteTree, LockedNote) {
         proof: proof.into(),
         ephemeralPubKey: sealed.ephemeral_pub_key.into(),
         metadata: sealed.metadata.into(),
+        kycProof: Default::default(),
     };
     assert!(call(&mut world, RELAYER, U256::ZERO, transfer.abi_encode()));
     assert!(is_spent(&mut world, source.nullifier));
@@ -225,6 +226,7 @@ fn the_recipient_resolves_a_transfer_from_its_announcement_alone() {
         commitment,
         // The event carries the nullifier of Alice's spent note, not this one.
         nullifier: outbe_paynote::hash::note_nullifier(commitment, details.rho).unwrap(),
+        kyc_commitment: details.kyc_commitment,
     };
     assert_eq!(found.nullifier, sent.nullifier);
     let (accepted, claimed) = resolve(&mut world, &tree, &found, (BOB_KEY, 0), BOB_NOTE_KEY);

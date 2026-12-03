@@ -13,17 +13,19 @@ mod sync;
 
 use std::path::PathBuf;
 
-use alloy_primitives::{Address, B256, U256};
+use alloy_primitives::{Address, Bytes, B256, U256};
 use alloy_sol_types::SolCall;
 use clap::{Args, Subcommand};
 use eyre::{bail, ensure, Result};
 use outbe_paynote::client::{self, open_announcement, LockedNote, Note, ReceiverBundle};
 use outbe_paynote::context::withdraw_context;
 use outbe_paynote::errors::PayNoteError;
+use outbe_paynote::hash::{kyc_commitment, kyc_salt};
 use outbe_paynote::precompile::{IPayNote, IPayNoteRegistry};
 use outbe_paynote::registry;
 use outbe_paynote::runtime::PAYNOTE_TRANSFER_TIMELOCK_SECS;
 use outbe_system_common::addresses::PAYNOTE_ADDRESS;
+use outbe_zk::codec::field_from_b256;
 use serde::{Deserialize, Serialize};
 
 use self::store::{find_locked, find_ordinary, transfer_secrets, word, Held, Saved, Store, Wallet};
@@ -92,6 +94,12 @@ pub enum PaynoteCmd {
         /// Amount in base units.
         #[arg(long)]
         amount: String,
+        /// Attach the sender's KYC: the 32-byte value that the KYC proof
+        /// exposes. The transfer publishes a salted commitment to it.
+        ///
+        /// NB: the pool does not verify it yet.
+        #[arg(long)]
+        kyc: Option<B256>,
     },
     /// Resolve a locked transfer: accept it, decline it, or refund it after its deadline.
     #[command(alias = "resolveTransfer")]
@@ -144,8 +152,15 @@ impl PaynoteArgs {
                 session.deposit(private_key, &amount, asset).await
             }
             PaynoteCmd::Merge { notes } => session.merge(private_key, &notes).await,
-            PaynoteCmd::Transfer { note, to, amount } => {
-                session.transfer(private_key, &note, &to, &amount).await
+            PaynoteCmd::Transfer {
+                note,
+                to,
+                amount,
+                kyc,
+            } => {
+                session
+                    .transfer(private_key, (&note, &to, &amount), kyc)
+                    .await
             }
             PaynoteCmd::ResolveTransfer {
                 note,
@@ -392,7 +407,12 @@ impl<'a, R: Rpc + Sync> Session<'a, R> {
         Ok(())
     }
 
-    async fn transfer(&self, key: Option<&str>, note: &str, to: &str, amount: &str) -> Result<()> {
+    async fn transfer(
+        &self,
+        key: Option<&str>,
+        (note, to, amount): (&str, &str, &str),
+        kyc: Option<B256>,
+    ) -> Result<()> {
         require_signer(key)?;
         let held = self.store.notes(self.chain_id)?;
         let note = find_ordinary(&held, note)?.clone();
@@ -409,13 +429,16 @@ impl<'a, R: Rpc + Sync> Session<'a, R> {
             .await?
             .saturating_add(PAYNOTE_TRANSFER_TIMELOCK_SECS)
             .saturating_add(DEADLINE_MARGIN_SECS);
-        let locked = LockedNote::new(
+        let mut locked = LockedNote::new(
             self.chain_id,
             (bundle.recipient_pk, refund.serial, rho),
             deadline,
             note.asset,
             amount,
         )?;
+        if let Some(inner) = kyc {
+            locked.kyc_commitment = kyc_commitment(field_from_b256(&inner)?, rho)?;
+        }
         let announcement = client::seal_announcement(
             &bundle,
             &ephemeral,
@@ -441,9 +464,13 @@ impl<'a, R: Rpc + Sync> Session<'a, R> {
             proof: proof.into(),
             ephemeralPubKey: announcement.ephemeral_pub_key.into(),
             metadata: announcement.metadata.into(),
+            kycProof: Bytes::new(),
         };
         self.send(key, call, U256::ZERO).await?;
         println!("Locked note: {}", word(&locked.commitment)?);
+        if kyc.is_some() {
+            println!("KYC commitment: {}", word(&locked.kyc_commitment)?);
+        }
         if let Some(change) = change {
             println!("Change note: {}", word(&change.commitment)?);
         }
@@ -564,13 +591,16 @@ impl<'a, R: Rpc + Sync> Session<'a, R> {
             else {
                 continue;
             };
-            let locked = LockedNote::new(
-                self.chain_id,
-                (recipient_pk, details.sender_serial, details.rho),
-                event.deadline,
-                event.asset,
-                details.amount,
-            )?;
+            let locked = LockedNote {
+                kyc_commitment: details.kyc_commitment,
+                ..LockedNote::new(
+                    self.chain_id,
+                    (recipient_pk, details.sender_serial, details.rho),
+                    event.deadline,
+                    event.asset,
+                    details.amount,
+                )?
+            };
             found.push((block, locked));
         }
         Ok(found)
@@ -595,6 +625,15 @@ impl<'a, R: Rpc + Sync> Session<'a, R> {
                 word(&locked.commitment)?,
                 locked.deadline
             );
+            let kyc = word(&locked.kyc_commitment)?;
+            if !kyc.is_zero() {
+                // NB: nothing has verified the commitment. The sender opens it
+                // with the value their KYC proof exposes and this salt.
+                println!(
+                    "  KYC commitment {kyc}, salt {}",
+                    word(&kyc_salt(locked.rho)?)?
+                );
+            }
         }
         let next = latest.saturating_add(1);
         self.store.write(WATCH_FILE, &Watch { next_block: next })?;

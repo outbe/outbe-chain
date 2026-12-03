@@ -196,6 +196,11 @@
         "name": "metadata",
         "type": "bytes",
         "internalType": "bytes"
+      },
+      {
+        "name": "kycProof",
+        "type": "bytes",
+        "internalType": "bytes"
       }
     ],
     "outputs": [],
@@ -432,6 +437,11 @@
         "internalType": "bytes32"
       }
     ]
+  },
+  {
+    "type": "error",
+    "name": "KycProofNotSupported",
+    "inputs": []
   },
   {
     "type": "error",
