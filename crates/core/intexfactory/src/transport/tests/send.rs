@@ -4,7 +4,7 @@
 use alloy_primitives::{Bytes, B256, U256};
 use alloy_sol_types::SolCall;
 use outbe_core_common::addresses::INTEX_AUCTION_TARGET_ROUTER_ADDRESS;
-use outbe_primitives::error::Result;
+use outbe_primitives::error::{PassFailure, Result};
 use outbe_primitives::storage::hashmap::HashMapStorageProvider;
 use outbe_primitives::storage::StorageHandle;
 use outbe_system_common::addresses::CROSSCHAIN_BRIDGE_ADDRESS;
@@ -13,7 +13,7 @@ use outbe_system_common::crosschain_bridge::{callRemoteCall, TICKET_SLOT};
 use crate::schema::IntexFactoryContract;
 use crate::targets::{pack_target, TargetMode};
 use crate::transport::gas::ica_gas_limit;
-use crate::transport::send::{receiveFromOutbeCall, send_to, Outcome};
+use crate::transport::send::{receiveFromOutbeCall, send_to, Outcome, SEND_GAS_RESERVE};
 
 const MESSAGE_GAS: u64 = 500_000;
 
@@ -105,6 +105,36 @@ fn a_reverted_send_is_reported_and_the_other_chains_still_get_the_message() {
             Outcome::Sent { chain_id: 98, .. }
         ]
     ));
+}
+
+#[test]
+fn a_send_the_bridge_reverts_is_reported_and_leaves_no_ticket() {
+    let mut storage = provider(&[(97, TargetMode::Series)]);
+    storage.stub_sub_call_revert_at(CROSSCHAIN_BRIDGE_ADDRESS, Bytes::from(vec![0xde, 0xad]));
+    let outcomes = send(&mut storage, &[97]).unwrap();
+    assert_eq!(
+        outcomes,
+        [Outcome::Failed {
+            chain_id: 97,
+            error_data: Bytes::from(vec![0xde, 0xad]),
+        }]
+    );
+    StorageHandle::enter(&mut storage, |s| {
+        assert_eq!(
+            s.tload(CROSSCHAIN_BRIDGE_ADDRESS, TICKET_SLOT).unwrap(),
+            U256::ZERO
+        );
+    });
+}
+
+#[test]
+fn a_send_without_its_gas_reserve_fails_instead_of_reporting() {
+    let mut storage = provider(&[(97, TargetMode::Series)]);
+    storage.stub_sub_call_at(CROSSCHAIN_BRIDGE_ADDRESS, message_id());
+    storage.set_gas_limit(SEND_GAS_RESERVE - 1);
+    let error = send(&mut storage, &[97]).unwrap_err();
+    assert_eq!(error.pass_failure(), PassFailure::Stop);
+    assert!(storage.sub_call_inputs().is_empty());
 }
 
 #[test]

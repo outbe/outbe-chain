@@ -10,6 +10,10 @@ use outbe_system_common::crosschain_bridge;
 
 use crate::transport::gas::ica_gas_limit;
 
+/// Gas a send must have left. A caller that runs low, for example a delivery sent with too little
+/// gas, fails the work that made the message instead of losing the message in a deep frame.
+pub const SEND_GAS_RESERVE: u64 = 1_000_000;
+
 sol! {
     function receiveFromOutbe(bytes message) external;
 }
@@ -52,6 +56,12 @@ pub fn send_to(
 ) -> Result<()> {
     let active = crate::targets::series_target_chains(storage)?;
     for &chain_id in chains.iter().filter(|chain_id| active.contains(chain_id)) {
+        if storage
+            .metered_gas_remaining()?
+            .is_some_and(|left| left < SEND_GAS_RESERVE)
+        {
+            return Err(PrecompileError::OutOfGas);
+        }
         let outcome =
             match storage.with_checkpoint(|| send(storage, chain_id, message_gas, payload)) {
                 Ok(message_id) => Outcome::Sent {
