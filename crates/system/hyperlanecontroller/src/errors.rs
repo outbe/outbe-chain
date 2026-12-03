@@ -47,6 +47,9 @@ pub enum HyperlaneControllerError {
     #[error("domains and ValidatorAnnounce contracts length mismatch")]
     ValidatorAnnounceLengthMismatch,
 
+    #[error("domains and HyperlaneRelay contracts length mismatch")]
+    RelayLengthMismatch,
+
     #[error("no MerkleTreeHook configured for domain {domain}")]
     UnknownHook { domain: u32 },
 
@@ -154,6 +157,9 @@ impl From<HyperlaneControllerError> for PrecompileError {
             ),
             HyperlaneControllerError::HookLengthMismatch => PrecompileError::RevertBytes(
                 Bytes::from(IHyperlaneController::HookLengthMismatch {}.abi_encode()),
+            ),
+            HyperlaneControllerError::RelayLengthMismatch => PrecompileError::RevertBytes(
+                Bytes::from(IHyperlaneController::RelayLengthMismatch {}.abi_encode()),
             ),
             HyperlaneControllerError::ValidatorAnnounceLengthMismatch => {
                 PrecompileError::RevertBytes(Bytes::from(
