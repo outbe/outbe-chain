@@ -2,6 +2,7 @@
 pragma solidity ^0.8.30;
 
 import {Script} from "forge-std/Script.sol";
+import {console2} from "forge-std/console2.sol";
 import {CROSSCHAIN_BRIDGE, ICrosschainBridge} from "@precompiles/ICrosschainBridge.sol";
 import {SALT_VERSION} from "@shared/SaltVersion.sol";
 
@@ -72,6 +73,12 @@ abstract contract DeployScript is Script {
     /// @dev The read-back after a deploy: each link, setting and owner of a proxy must hold.
     function _check(address proxy, bool holds, string memory link) internal pure {
         if (!holds) revert LinkMismatch(proxy, link);
+    }
+
+    /// @dev One `NAME=0x…` line of the deploy output; NAME is the env name another deploy reads it by,
+    ///      else the contract's.
+    function _logAddress(string memory name, address account) internal pure {
+        console2.log(string.concat(name, "=%s"), account);
     }
 
     function _domain(uint256 chainId) internal pure returns (uint32) {

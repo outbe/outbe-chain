@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.30;
 
-import {console2} from "forge-std/console2.sol";
-
 import {Create3Factory} from "@shared/Create3Factory.sol";
 import {Create3Label} from "@shared/Create3Label.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
@@ -204,8 +202,20 @@ abstract contract BaseRoute is DeployScript {
         return ERC20Router.TokenBridgeMode.IssuerBurnMint;
     }
 
-    function _logRoute(string memory prefix, address token, address tokenBridge) internal pure {
-        console2.log(string.concat(prefix, "_TOKEN="), token);
-        console2.log(string.concat(prefix, "_BRIDGE="), tokenBridge);
+    /// @dev The token and the bridge of `spec`; `configured` is a token to adopt, or 0.
+    function routeAddresses(
+        address factory,
+        string memory salt,
+        address deployer,
+        RouteSpec memory spec,
+        address configured
+    ) public view returns (address token, address tokenBridge) {
+        token = configured != address(0) ? configured : Create3Label.predict(factory, deployer, spec.tokenLabel, salt);
+        tokenBridge = Create3Label.predict(factory, deployer, TokensCreate3.bridgeLabel(spec.tokenLabel), salt);
+    }
+
+    function _logRoute(string memory label, address token, address tokenBridge) internal pure {
+        _logAddress(string.concat(label, "_ADDRESS"), token);
+        _logAddress(string.concat(label, "_BRIDGE_ADDRESS"), tokenBridge);
     }
 }

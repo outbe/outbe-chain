@@ -87,22 +87,35 @@ abstract contract Routes is BaseRoute {
         _requireDeclaredChain(c.remoteChainIds);
         c.owner = vm.envOr("KEEP_DEPLOYER_AS_OWNER", false) ? deployer : governanceOwner();
         c.hub = vm.envAddress("BRIDGE_ADDRESS");
-        Route[] memory list = routes();
-        c.tokens = new address[](list.length);
-        for (uint256 i = 0; i < list.length; i++) {
-            RouteSpec memory spec = list[i].spec;
-            c.tokens[i] = vm.envOr(_isCanonicalHere(spec) ? spec.canonicalTokenEnv : spec.syntheticTokenEnv, address(0));
-        }
+        c.tokens = adoptedTokens();
         c.mintRecipient = vm.envOr("INITIAL_MINT_RECIPIENT", deployer);
         c.mintAmount = vm.envOr("INITIAL_MINT_AMOUNT", uint256(1_000_000_000e6));
+    }
+
+    /// @dev Per route, the token its env names on the side where it is canonical (or synthetic), or 0.
+    function adoptedTokens() public view returns (address[] memory tokens) {
+        Route[] memory list = routes();
+        tokens = new address[](list.length);
+        for (uint256 i = 0; i < list.length; i++) {
+            RouteSpec memory spec = list[i].spec;
+            tokens[i] = vm.envOr(_isCanonicalHere(spec) ? spec.canonicalTokenEnv : spec.syntheticTokenEnv, address(0));
+        }
+    }
+
+    /// @dev Prints the token and the bridge of every route; `tokens` as in `adoptedTokens`.
+    function logRoutes(address factory, string memory salt, address deployer, address[] memory tokens) public view {
+        Route[] memory list = routes();
+        for (uint256 i = 0; i < list.length; i++) {
+            (address token, address tokenBridge) = routeAddresses(factory, salt, deployer, list[i].spec, tokens[i]);
+            _logRoute(list[i].spec.tokenLabel, token, tokenBridge);
+        }
     }
 
     /// @dev Requires an active broadcast from `deployer`.
     function deployAll(address factory, string memory salt, address deployer, Config memory c) public {
         Route[] memory list = routes();
         for (uint256 i = 0; i < list.length; i++) {
-            (address token, address tokenBridge) = deployRoute(factory, salt, deployer, list[i], c.tokens[i], c);
-            _logRoute(list[i].spec.tokenLabel, token, tokenBridge);
+            deployRoute(factory, salt, deployer, list[i], c.tokens[i], c);
         }
     }
 

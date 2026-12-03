@@ -23,7 +23,7 @@ import {Routes} from "./routes/Routes.sol";
 /// Optional env: `CONTRACT_SALT` (blank or unset: `SALT_VERSION`), `KEEP_DEPLOYER_AS_OWNER`, each route's
 ///   `canonicalTokenEnv`, `INITIAL_MINT_AMOUNT`, `INITIAL_MINT_RECIPIENT`.
 contract DeployAll is Routes {
-    function run() public {
+    function run() public virtual {
         address deployer = _deployer();
         string memory salt = saltVersion();
         address factory = create3Factory();
@@ -36,6 +36,7 @@ contract DeployAll is Routes {
         deployAll(factory, salt, deployer, c);
         vm.stopBroadcast();
 
+        logRoutes(factory, salt, deployer, c.tokens);
         console2.log("=== DeployAll complete ===");
     }
 }

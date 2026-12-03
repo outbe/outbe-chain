@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity 0.8.30;
 
-import {console} from "forge-std/console.sol";
+import {console2} from "forge-std/console2.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 import {INTEX_FACTORY} from "@precompiles/IIntexFactory.sol";
@@ -50,25 +50,30 @@ contract DeployAll is
         Transport transport;
     }
 
-    function run() public {
+    function run() public virtual {
         uint256 pk = vm.envUint("DEPLOYER_PK");
         address deployer = vm.addr(pk);
         IntexCreate3.Stack memory s = stack(deployer);
         // Read before the broadcast: off Outbe the Interchain Account comes from the Outbe node.
         Config memory c = config(deployer);
-        console.log("Salt:", saltVersion());
+        console2.log("Salt:", saltVersion());
 
         vm.startBroadcast(pk);
         deployAll(s, c);
         vm.stopBroadcast();
 
         checkLinks(s, c);
-        console.log("IntexNFT1155:", s.intexNFT1155);
-        console.log("IntexNFT1155Router:", s.intexNFT1155Router);
-        console.log("EscrowAdapter:", s.escrowAdapter);
-        console.log("IntexAuction:", s.intexAuction);
-        console.log("IntexAuctionTargetRouter:", s.intexAuctionTargetRouter);
-        console.log("=== DeployAll complete ===");
+        logStack(s);
+        console2.log("=== DeployAll complete ===");
+    }
+
+    /// @dev Prints every proxy of `s`, under the names of the node constants.
+    function logStack(IntexCreate3.Stack memory s) public pure {
+        _logAddress("INTEX_NFT1155_ADDRESS", s.intexNFT1155);
+        _logAddress("INTEX_NFT1155_ROUTER_ADDRESS", s.intexNFT1155Router);
+        _logAddress("ESCROW_ADAPTER_ADDRESS", s.escrowAdapter);
+        _logAddress("INTEX_AUCTION_ADDRESS", s.intexAuction);
+        _logAddress("INTEX_AUCTION_TARGET_ROUTER_ADDRESS", s.intexAuctionTargetRouter);
     }
 
     function config(address deployer) public returns (Config memory) {

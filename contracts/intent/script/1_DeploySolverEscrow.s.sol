@@ -2,7 +2,6 @@
 pragma solidity 0.8.30;
 
 import {Script} from "forge-std/Script.sol";
-import {console2} from "forge-std/console2.sol";
 import {ResetPeriod} from "the-compact/src/types/ResetPeriod.sol";
 import {Scope} from "the-compact/src/types/Scope.sol";
 
@@ -53,6 +52,5 @@ contract DeploySolverEscrow is Script {
                 abi.encodeCall(SolverEscrow.initialize, (owner, collateralBps))
             );
         }
-        console2.log("SolverAllocator:", allocator);
     }
 }

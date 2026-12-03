@@ -42,7 +42,7 @@ contract DeployAll is DeployScript, DeployRouter, DeploySolverEscrow, DeployAuct
         AuctionSettings auction;
     }
 
-    function run() public {
+    function run() public virtual {
         uint256 deployerPk = vm.envUint("DEPLOYER_PK");
         address deployer = vm.addr(deployerPk);
         string memory salt = saltVersion();
@@ -55,7 +55,9 @@ contract DeployAll is DeployScript, DeployRouter, DeploySolverEscrow, DeployAuct
         deployAll(factory, salt, deployer, c);
         vm.stopBroadcast();
 
-        checkStack(stack(factory, salt, deployer), c);
+        address[5] memory s = stack(factory, salt, deployer);
+        checkStack(s, c);
+        logStack(s);
         console2.log("=== DeployAll complete ===");
     }
 
@@ -76,10 +78,8 @@ contract DeployAll is DeployScript, DeployRouter, DeploySolverEscrow, DeployAuct
     /// @dev Requires an active broadcast from `deployer`.
     function deployAll(address factory, string memory salt, address deployer, Config memory c) public {
         address escrow = deployEscrow(factory, salt, c.compact, c.collateralBps, c.wcoen, deployer, c.owner);
-        console2.log("SolverEscrow:", escrow);
         address auction = deployAuction(factory, salt, deployer, c.owner, c.auction);
-        console2.log("IntentAuction:", auction);
-        (address router, address allocator) = deployRouter(
+        deployRouter(
             factory,
             salt,
             RouterLinks({bridge: c.bridge, compact: c.compact, escrow: escrow, auction: auction}),
@@ -87,8 +87,6 @@ contract DeployAll is DeployScript, DeployRouter, DeploySolverEscrow, DeployAuct
             c.owner,
             c.remoteChainIds
         );
-        console2.log("RouterAllocator:", allocator);
-        console2.log("IntentRouter:", router);
     }
 
     /// @dev The five intent proxies of `deployer`, the Router last.
@@ -100,6 +98,15 @@ contract DeployAll is DeployScript, DeployRouter, DeploySolverEscrow, DeployAuct
             Create3Label.predict(factory, deployer, IntentCreate3.SOLVER_ALLOCATOR, salt),
             Create3Label.predict(factory, deployer, IntentCreate3.ROUTER, salt)
         ];
+    }
+
+    /// @dev Prints every proxy of `s` (see stack).
+    function logStack(address[5] memory s) public pure {
+        _logAddress("INTENT_AUCTION_ADDRESS", s[0]);
+        _logAddress("SOLVER_ESCROW_ADDRESS", s[1]);
+        _logAddress("ROUTER_ALLOCATOR_ADDRESS", s[2]);
+        _logAddress("SOLVER_ALLOCATOR_ADDRESS", s[3]);
+        _logAddress("INTENT_ROUTER_ADDRESS", s[4]);
     }
 
     /// @dev Reverts unless every proxy of `s` (see stack) holds the links, settings and

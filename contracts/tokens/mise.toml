@@ -62,6 +62,13 @@ forge soldeer clean
 rm -rf ./out ./build ./cache
 '''
 
+[tasks.predict-addresses]
+description = "Print the CREATE3 address of every token and bridge for the current salt"
+run = '''
+set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
+forge script script/PredictAddresses.s.sol:PredictAddresses --rpc-url "$NETWORK" -vvv
+'''
+
 [tasks.deploy-all]
 description = "Deploy every token route on one chain via CREATE3"
 run = '''

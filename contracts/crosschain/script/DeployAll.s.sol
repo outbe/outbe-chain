@@ -5,12 +5,14 @@ import {console2} from "forge-std/console2.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 
+import {Create3Label} from "@shared/Create3Label.sol";
 import {DeployScript} from "@shared/DeployScript.sol";
 import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
 import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
 import {LayerZeroGatewayAdapter} from "src/adapters/LayerZeroGatewayAdapter.sol";
 import {DeployAdapters} from "./1_DeployAdapters.s.sol";
 import {DeployBridge} from "./2_DeployBridge.s.sol";
+import {CrosschainCreate3} from "./CrosschainCreate3.sol";
 
 interface IEndpointDelegates {
     function delegates(address oapp) external view returns (address);
@@ -47,7 +49,7 @@ contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
         address gateway;
     }
 
-    function run() public {
+    function run() public virtual {
         uint256 deployerPk = vm.envUint("DEPLOYER_PK");
         string memory salt = saltVersion();
         address factory = create3Factory();
@@ -61,6 +63,7 @@ contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
         vm.stopBroadcast();
 
         checkHub(hub, c);
+        logHub(hub);
         console2.log("=== DeployAll complete ===");
     }
 
@@ -84,16 +87,27 @@ contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
             hub.lz = deployLayerZeroAdapter(
                 factory, salt, deployer, c.owner, c.lzEndpoint, c.remoteChainIds, c.remoteEids
             );
-            console2.log("LayerZeroGatewayAdapter:", hub.lz);
         }
         if (c.mailbox != address(0)) {
             hub.hl = deployHyperlaneAdapter(factory, salt, deployer, c.owner, c.mailbox, c.remoteChainIds);
-            console2.log("HyperlaneGatewayAdapter:", hub.hl);
         }
         hub.gateway = _pickGateway(c.active, hub.lz, hub.hl);
         hub.bridge = deployBridge(factory, salt, deployer, c.owner, hub.gateway, c.remoteChainIds);
         console2.log("active gateway:", hub.gateway);
-        console2.log("ERC7786Bridge:", hub.bridge);
+    }
+
+    /// @dev Every proxy of the hub at its CREATE3 address, deployed or not; the gateway is unknown.
+    function predictHub(address factory, string memory salt, address deployer) public view returns (Hub memory hub) {
+        hub.bridge = Create3Label.predict(factory, deployer, CrosschainCreate3.BRIDGE, salt);
+        hub.hl = Create3Label.predict(factory, deployer, CrosschainCreate3.HYPERLANE_ADAPTER, salt);
+        hub.lz = Create3Label.predict(factory, deployer, CrosschainCreate3.LAYER_ZERO_ADAPTER, salt);
+    }
+
+    /// @dev Prints the bridge and each adapter that `hub` holds.
+    function logHub(Hub memory hub) public pure {
+        _logAddress("BRIDGE_ADDRESS", hub.bridge);
+        if (hub.hl != address(0)) _logAddress("HYPERLANE_GATEWAY_ADAPTER_ADDRESS", hub.hl);
+        if (hub.lz != address(0)) _logAddress("LAYER_ZERO_GATEWAY_ADAPTER_ADDRESS", hub.lz);
     }
 
     /// @dev Reverts unless every contract of `hub` holds the owner, endpoint, gateway and remotes `c` asks for.
