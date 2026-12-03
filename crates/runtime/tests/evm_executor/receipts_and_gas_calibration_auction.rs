@@ -614,3 +614,38 @@ fn calibration_desis_cleanup_max_page_and_four_headers() {
         });
     }
 }
+
+/// The clearing that the delivery of the last bids may run: every bid of a day at the cap wins.
+#[test]
+fn an_all_winning_clearing_at_the_event_cap_stays_under_10m_gas() {
+    let proposer = test_evm_signer().address();
+    let timestamp = GENESIS + SECONDS_PER_DAY + 60;
+    let bids = outbe_desis::constants::EVENT_CLEARING_MAX_BIDS;
+    let batches = u16::try_from(bids / 64).unwrap();
+    let (_, samples, logs, _) = run_prefix(
+        (
+            &format!("all-winning {bids} bids"),
+            &[(proposer, dummy_pubkey(0xa2))],
+            (1, timestamp),
+        ),
+        |storage| {
+            seed_accepted_auction(storage.clone(), timestamp, batches);
+            let auction = outbe_desis::DesisContract::new(storage);
+            let day = EmissionDate::new(20240101);
+            auction.pending_desis_limit_units.write(&day, bids).unwrap();
+            auction
+                .pending_desis_limit_minor
+                .write(&day, U256::from(u64::from(bids) * 1_000_000))
+                .unwrap();
+        },
+        vec![(RELAY, Bytecode::new_legacy(bridge_work(false).into()))],
+        None,
+        false,
+    );
+    assert!(logs.iter().any(|log| {
+        outbe_desis::precompile::IDesis::DesisCompleted::decode_log(log)
+            .is_ok_and(|event| event.data.quantity == bids)
+    }));
+    let cost = samples.iter().find(|(id, _)| *id == 4).unwrap().1;
+    assert!(cost <= 10_000_000, "clearing gross {cost}");
+}

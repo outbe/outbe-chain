@@ -198,3 +198,90 @@ fn schedule_terminal_stages_are_idempotent_even_if_still_scheduled() {
         }
     });
 }
+
+/// Runs the Cycle tick of 08:00 at `timestamp`.
+fn force_clear_tick(s: &StorageHandle, timestamp: u64) -> outbe_primitives::error::Result<()> {
+    use outbe_primitives::block::{BlockContext, BlockRuntimeContext};
+    let ctx = BlockRuntimeContext::new(
+        BlockContext {
+            block_gas_limit: 0,
+            user_gas_used: 0,
+            block_number: 1,
+            timestamp,
+            chain_id: CHAIN_ID,
+            genesis_hash: alloy_primitives::B256::ZERO,
+            genesis_timestamp: NOW,
+            proposer: Address::ZERO,
+            validators: Vec::new(),
+        },
+        s.clone(),
+    );
+    runtime::force_clear_desis(&ctx)
+}
+
+fn fanin_end() -> u64 {
+    u64::from(runtime::auction_anchor(EMISSION_DAY).unwrap())
+        + crate::constants::COMMIT_WINDOW_SECONDS
+        + crate::constants::REVEAL_WINDOW_SECONDS
+        + crate::constants::BIDS_FANIN_TIMEOUT_SECS
+}
+
+#[test]
+fn the_force_clear_tick_clears_at_the_fanin_end_after_a_late_reveal_tick() {
+    let (chain_a, chain_b) = (10u32, 20u32);
+    with_targets(&[chain_a, chain_b], |s| {
+        brief_at(&s, EMISSION_DAY, 2 * LOAD_MINOR, true);
+        runtime::advance_desis_at(&s, NOW).unwrap();
+        schedule_after(&s, crate::constants::COMMIT_WINDOW_SECONDS);
+        // The reveal-end tick lands 30 seconds after the reveal end.
+        schedule_after(
+            &s,
+            crate::constants::COMMIT_WINDOW_SECONDS + crate::constants::REVEAL_WINDOW_SECONDS + 30,
+        );
+        submit_one_batch(&s, chain_a, one_bid(bidder(1), 300));
+        mark_done(&s, chain_a, 1, 1);
+
+        force_clear_tick(&s, fanin_end() - 1).unwrap();
+        assert_eq!(stage_of(&s), AuctionStage::CollectingBids);
+        force_clear_tick(&s, fanin_end()).unwrap();
+        assert_eq!(stage_of(&s), AuctionStage::Completed);
+    });
+}
+
+#[test]
+fn a_clearing_that_reverts_at_the_force_clear_tick_fails_the_day() {
+    with_storage(|s| {
+        open_clearing(&s, 2);
+        relay_bids(&s, SRC_CHAIN, 1, 200);
+        // Without its clearing data the clearing reverts.
+        s.contract::<DesisContract>()
+            .clearing_initiated
+            .write(&EMISSION_DAY, 0)
+            .unwrap();
+        force_clear_tick(&s, fanin_end()).unwrap();
+        assert_eq!(stage_of(&s), AuctionStage::Failed);
+        assert_eq!(
+            PromisLimitContract::new(s.clone()).promis_limit().unwrap(),
+            U256::from(2 * LOAD_MINOR)
+        );
+    });
+}
+
+#[test]
+fn a_force_clear_tick_over_its_budget_leaves_the_day_collecting() {
+    let mut provider = fixture_provider(&[SRC_CHAIN]);
+    StorageHandle::enter(&mut provider, |s| {
+        open_clearing(&s, 2);
+        relay_bids(&s, SRC_CHAIN, 1, 200);
+    });
+    provider.enable_production_storage_gas_metering();
+    provider.set_gas_limit(32_000_000);
+    StorageHandle::enter(&mut provider, |s| {
+        let over = s.with_trigger_budget(1_000, || force_clear_tick(&s, fanin_end()));
+        assert!(matches!(
+            over,
+            Err(outbe_primitives::error::PrecompileError::TriggerBudgetExceeded { .. })
+        ));
+        assert_eq!(stage_of(&s), AuctionStage::CollectingBids);
+    });
+}

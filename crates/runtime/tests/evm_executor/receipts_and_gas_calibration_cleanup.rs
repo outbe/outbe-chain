@@ -30,6 +30,18 @@ pub(super) fn verify_accepted_auction_cleanup(
             std::sync::Arc::clone(&host),
         );
         StorageHandle::enter(&mut provider, |storage| {
+            let before = storage.gas_used().unwrap();
+            outbe_desis::precompile::dispatch(
+                storage.clone(),
+                &outbe_desis::precompile::IDesis::cleanupCall {}.abi_encode(),
+                Address::repeat_byte(0x5c),
+                U256::ZERO,
+            )
+            .unwrap();
+            eprintln!(
+                "ACCEPTED1088 cleanup call block={block}, gross={}",
+                storage.gas_used().unwrap() - before
+            );
             let auction = outbe_desis::DesisContract::new(storage.clone());
             let key = outbe_desis::DesisContract::chain_key(day, 1);
             assert_eq!(auction.auction_stage.read(&day).unwrap(), stage as u8);
@@ -55,18 +67,6 @@ pub(super) fn verify_accepted_auction_cleanup(
             let balance = promis.promis_limit().unwrap();
             assert_eq!(balance, returned);
             assert_eq!(*credit.get_or_insert(balance), balance);
-            let before = storage.gas_used().unwrap();
-            outbe_desis::precompile::dispatch(
-                storage.clone(),
-                &outbe_desis::precompile::IDesis::cleanupCall {}.abi_encode(),
-                Address::repeat_byte(0x5c),
-                U256::ZERO,
-            )
-            .unwrap();
-            eprintln!(
-                "ACCEPTED1088 cleanup call block={block}, gross={}",
-                storage.gas_used().unwrap() - before
-            );
             if block == 8 {
                 assert_eq!(auction.chain_bid_count.read(&key).unwrap(), 0);
                 assert_eq!(auction.bids_completed.read(&key).unwrap(), 0);

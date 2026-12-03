@@ -330,3 +330,101 @@ fn a_failed_send_emits_its_send_failed_event_and_stays() {
     assert_eq!(failed[0].failures, 1);
     assert_eq!(failed[0].dstChainId, SRC_CHAIN);
 }
+
+#[test]
+fn the_last_bids_clear_the_day_in_their_delivery() {
+    with_targets(&[SRC_CHAIN], |s| {
+        open_clearing(&s, 3);
+        from_intex_auction_target_router(&s, bids_page(SRC_CHAIN, 3));
+        assert_eq!(stage_of(&s), AuctionStage::CollectingBids);
+        from_intex_auction_target_router(&s, bids_totals(3));
+        assert_eq!(stage_of(&s), AuctionStage::Completed);
+    });
+}
+
+#[test]
+fn a_day_above_the_event_cap_clears_at_the_tick() {
+    with_targets(&[SRC_CHAIN], |s| {
+        open_clearing(&s, 3);
+        s.contract::<DesisContract>()
+            .day_bid_count
+            .write(&EMISSION_DAY, crate::constants::EVENT_CLEARING_MAX_BIDS)
+            .unwrap();
+        from_intex_auction_target_router(&s, bids_page(SRC_CHAIN, 3));
+        from_intex_auction_target_router(&s, bids_totals(3));
+        assert_eq!(stage_of(&s), AuctionStage::CollectingBids);
+    });
+}
+
+#[test]
+fn a_clearing_that_reverts_on_the_last_bids_keeps_them_for_the_tick() {
+    with_targets(&[SRC_CHAIN], |s| {
+        open_clearing(&s, 3);
+        // Without its clearing data the clearing reverts.
+        s.contract::<DesisContract>()
+            .clearing_initiated
+            .write(&EMISSION_DAY, 0)
+            .unwrap();
+        from_intex_auction_target_router(&s, bids_page(SRC_CHAIN, 3));
+        from_intex_auction_target_router(&s, bids_totals(3));
+        assert_eq!(stage_of(&s), AuctionStage::CollectingBids);
+        assert_eq!(chain_bids(&s, SRC_CHAIN), 3);
+    });
+}
+
+/// A delivery with gas for the marker but not for the clearing reverts whole, so a relayer's
+/// estimate must cover the clearing.
+#[test]
+fn a_delivery_short_of_gas_for_the_clearing_reverts_and_leaves_the_day() {
+    let marker_gas = {
+        let mut provider = fixture_provider(&[SRC_CHAIN]);
+        StorageHandle::enter(&mut provider, |s| {
+            open_clearing(&s, 3);
+            s.contract::<DesisContract>()
+                .day_bid_count
+                .write(&EMISSION_DAY, crate::constants::EVENT_CLEARING_MAX_BIDS)
+                .unwrap();
+            from_intex_auction_target_router(&s, bids_page(SRC_CHAIN, 3));
+        });
+        provider.enable_production_storage_gas_metering();
+        provider.set_gas_limit(32_000_000);
+        StorageHandle::enter(&mut provider, |s| {
+            let before = s.gas_used().unwrap();
+            from_intex_auction_target_router(&s, bids_totals(3));
+            s.gas_used().unwrap() - before
+        })
+    };
+    let mut provider = fixture_provider(&[SRC_CHAIN]);
+    StorageHandle::enter(&mut provider, |s| {
+        open_clearing(&s, 3);
+        from_intex_auction_target_router(&s, bids_page(SRC_CHAIN, 3));
+    });
+    provider.enable_production_storage_gas_metering();
+    provider.set_gas_limit(32_000_000);
+    StorageHandle::enter(&mut provider, |s| {
+        let short = s.with_trigger_budget(marker_gas + 20_000, || {
+            deliver(
+                &s,
+                ERC7786_HUB_ADDRESS,
+                interop(SRC_CHAIN, INTEX_AUCTION_TARGET_ROUTER_ADDRESS),
+                bids_totals(3),
+            )
+        });
+        assert!(matches!(
+            short,
+            Err(
+                outbe_primitives::error::PrecompileError::TriggerBudgetExceeded { .. }
+                    | outbe_primitives::error::PrecompileError::OutOfGas
+            )
+        ));
+        let completed = s
+            .contract::<DesisContract>()
+            .bids_completed
+            .read(&DesisContract::chain_key(EMISSION_DAY, SRC_CHAIN))
+            .unwrap();
+        assert_eq!(completed, 0);
+        assert_eq!(stage_of(&s), AuctionStage::CollectingBids);
+        from_intex_auction_target_router(&s, bids_totals(3));
+        assert_eq!(stage_of(&s), AuctionStage::Completed);
+    });
+}
