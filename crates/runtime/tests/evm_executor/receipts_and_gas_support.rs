@@ -541,7 +541,7 @@ fn intex_auction_target_router_sender(chain: u32) -> Vec<u8> {
     out
 }
 
-fn deliver_bids_message(storage: &StorageHandle<'_>, chain: u32, payload: Vec<u8>) {
+pub(super) fn deliver_bids_message(storage: &StorageHandle<'_>, chain: u32, payload: Vec<u8>) {
     let call = outbe_desis::precompile::IDesis::receiveMessageCall {
         receiveId: alloy_primitives::B256::ZERO,
         sender: intex_auction_target_router_sender(chain).into(),

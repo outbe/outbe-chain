@@ -198,34 +198,6 @@ fn schedule_terminal_stages_are_idempotent_even_if_still_scheduled() {
         }
     });
 }
-
-/// Runs the Cycle tick of 08:00 at `timestamp`.
-fn force_clear_tick(s: &StorageHandle, timestamp: u64) -> outbe_primitives::error::Result<()> {
-    use outbe_primitives::block::{BlockContext, BlockRuntimeContext};
-    let ctx = BlockRuntimeContext::new(
-        BlockContext {
-            block_gas_limit: 0,
-            user_gas_used: 0,
-            block_number: 1,
-            timestamp,
-            chain_id: CHAIN_ID,
-            genesis_hash: alloy_primitives::B256::ZERO,
-            genesis_timestamp: NOW,
-            proposer: Address::ZERO,
-            validators: Vec::new(),
-        },
-        s.clone(),
-    );
-    runtime::force_clear_desis(&ctx)
-}
-
-fn fanin_end() -> u64 {
-    u64::from(runtime::auction_anchor(EMISSION_DAY).unwrap())
-        + crate::constants::COMMIT_WINDOW_SECONDS
-        + crate::constants::REVEAL_WINDOW_SECONDS
-        + crate::constants::BIDS_FANIN_TIMEOUT_SECS
-}
-
 #[test]
 fn the_force_clear_tick_clears_at_the_fanin_end_after_a_late_reveal_tick() {
     let (chain_a, chain_b) = (10u32, 20u32);
@@ -268,20 +240,18 @@ fn a_clearing_that_reverts_at_the_force_clear_tick_fails_the_day() {
 }
 
 #[test]
-fn a_force_clear_tick_over_its_budget_leaves_the_day_collecting() {
-    let mut provider = fixture_provider(&[SRC_CHAIN]);
-    StorageHandle::enter(&mut provider, |s| {
-        open_clearing(&s, 2);
-        relay_bids(&s, SRC_CHAIN, 1, 200);
-    });
-    provider.enable_production_storage_gas_metering();
-    provider.set_gas_limit(32_000_000);
-    StorageHandle::enter(&mut provider, |s| {
-        let over = s.with_trigger_budget(1_000, || force_clear_tick(&s, fanin_end()));
-        assert!(matches!(
-            over,
-            Err(outbe_primitives::error::PrecompileError::TriggerBudgetExceeded { .. })
-        ));
+fn a_clearing_armed_after_the_halt_of_the_chain_waits_for_the_chains() {
+    with_storage(|s| {
+        brief_at(&s, EMISSION_DAY, 2 * LOAD_MINOR, true);
+        runtime::advance_desis_at(&s, NOW).unwrap();
+        schedule_after(&s, crate::constants::COMMIT_WINDOW_SECONDS);
+        // The chain stood still over 08:00: the reveal-end tick lands at 09:30.
+        let late = fanin_end() + 3_600 + 1_800;
+        runtime::advance_desis_at(&s, late).unwrap();
+        force_clear_tick(&s, late).unwrap();
         assert_eq!(stage_of(&s), AuctionStage::CollectingBids);
+        relay_bids(&s, SRC_CHAIN, 1, 200);
+        force_clear_tick(&s, late + 1_800).unwrap();
+        assert_eq!(stage_of(&s), AuctionStage::Completed);
     });
 }

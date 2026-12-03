@@ -388,6 +388,33 @@ fn relay_bids(s: &StorageHandle, chain: u32, n: u8, rate: u32) {
     mark_done(s, chain, total_pages, u32::from(n));
 }
 
+/// Runs the Cycle tick of 08:00 at `timestamp`.
+fn force_clear_tick(s: &StorageHandle, timestamp: u64) -> outbe_primitives::error::Result<()> {
+    use outbe_primitives::block::{BlockContext, BlockRuntimeContext};
+    let ctx = BlockRuntimeContext::new(
+        BlockContext {
+            block_gas_limit: 0,
+            user_gas_used: 0,
+            block_number: 1,
+            timestamp,
+            chain_id: CHAIN_ID,
+            genesis_hash: alloy_primitives::B256::ZERO,
+            genesis_timestamp: NOW,
+            proposer: Address::ZERO,
+            validators: Vec::new(),
+        },
+        s.clone(),
+    );
+    runtime::force_clear_desis(&ctx)
+}
+
+fn fanin_end() -> u64 {
+    u64::from(runtime::auction_anchor(EMISSION_DAY).unwrap())
+        + crate::constants::COMMIT_WINDOW_SECONDS
+        + crate::constants::REVEAL_WINDOW_SECONDS
+        + crate::constants::BIDS_FANIN_TIMEOUT_SECS
+}
+
 /// Run the begin-block gate clearing for the day (every snapshot chain finalized).
 fn clear(s: &StorageHandle) -> crate::schema::ClearingResult {
     runtime::force_clear(s.clone(), EMISSION_DAY, NOW)
