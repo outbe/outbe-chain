@@ -439,7 +439,7 @@ pub(crate) use algorithm::rate_lock;
 pub use bids::receive_bids_message;
 #[cfg(test)]
 pub(crate) use bids::{collect_intex_auction_bids, complete_intex_auction_bids, Inbound};
-pub use clearing::complete_intex_auctions;
+pub use clearing::force_clear_desis;
 #[cfg(test)]
 pub(crate) use clearing::force_clear;
 #[cfg(test)]
@@ -447,8 +447,8 @@ pub(crate) use clearing::{
     clearing_run_gas, intex_auction_winners_page_count, intex_auction_winners_pages,
     issuance_groups, IntexAuctionWinnersPage,
 };
-pub use schedule::advance_intex_auctions;
+pub use schedule::advance_desis;
 #[cfg(test)]
-pub(crate) use schedule::advance_intex_auctions_at;
+pub(crate) use schedule::advance_desis_at;
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) use schedule::take_due_days;

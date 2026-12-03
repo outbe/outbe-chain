@@ -162,9 +162,9 @@ impl TaskHandler {
             Self::Test(handler) => handler(ctx),
             Self::ProcessEmissionDay => return crate::handler::process_emission_day(ctx),
             Self::ScheduleIntexCallPass => outbe_intexfactory::call::schedule_call_pass(ctx),
-            Self::AdvanceAuctions => outbe_desis::advance_intex_auctions(ctx),
+            Self::AdvanceAuctions => outbe_desis::advance_desis(ctx),
             Self::ScheduleGemCallPass => outbe_gemfactory::call::schedule_call_pass(ctx),
-            Self::CompleteAuctions => outbe_desis::complete_intex_auctions(ctx),
+            Self::CompleteAuctions => outbe_desis::force_clear_desis(ctx),
             Self::ScheduleCredisCallPass => outbe_credisfactory::call::schedule_call_pass(ctx),
             Self::ScheduleNodCallPass => outbe_nodfactory::call::schedule_call_pass(ctx),
         };

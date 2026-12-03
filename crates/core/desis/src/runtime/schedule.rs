@@ -10,18 +10,18 @@ use sweep::Sweep;
 
 mod sweep;
 
-/// Cycle `advance_intex_auctions` trigger: takes the emission days whose auction is due, then
+/// Cycle `advance_desis` trigger: takes the emission days whose auction is due, then
 /// advances every scheduled day that has a due step.
 /// Each day runs in its own checkpoint. A day that reverts is retried on a later pass.
 /// The sweep stops before a day whose due steps the rest of the trigger budget cannot pay for.
-pub fn advance_intex_auctions(ctx: &BlockRuntimeContext) -> Result<()> {
+pub fn advance_desis(ctx: &BlockRuntimeContext) -> Result<()> {
     let genesis_day = timestamp_to_date_key(ctx.block.genesis_timestamp);
     ctx.storage
         .with_checkpoint(|| take_due_days(&ctx.storage, genesis_day, ctx.block.timestamp))?;
-    advance_intex_auctions_at(&ctx.storage, ctx.block.timestamp)
+    advance_desis_at(&ctx.storage, ctx.block.timestamp)
 }
 
-pub(crate) fn advance_intex_auctions_at(storage: &StorageHandle<'_>, now: u64) -> Result<()> {
+pub(crate) fn advance_desis_at(storage: &StorageHandle<'_>, now: u64) -> Result<()> {
     storage.with_checkpoint(|| poll_schedule(storage, now))
 }
 

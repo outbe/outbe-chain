@@ -67,7 +67,7 @@ fn deadline_retirement_fits_budget_for_1088_and_64_accepted_bids() {
             let gas_before = s.gas_used().unwrap();
             let deadline = last_clearing_for(&s);
             s.with_trigger_budget(ADVANCE_BUDGET, || {
-                runtime::advance_intex_auctions_at(&s, deadline)
+                runtime::advance_desis_at(&s, deadline)
             })
             .unwrap();
             let cost = s.gas_used().unwrap() - gas_before;
@@ -116,7 +116,7 @@ fn deadline_retirement_fits_budget_for_1088_and_64_accepted_bids() {
                 );
             }
             s.with_trigger_budget(ADVANCE_BUDGET, || {
-                runtime::advance_intex_auctions_at(&s, deadline + 1)
+                runtime::advance_desis_at(&s, deadline + 1)
             })
             .unwrap();
             assert_eq!(
@@ -159,7 +159,7 @@ fn schedule_retires_every_backlogged_day_in_one_tick_and_keeps_a_not_ready_day()
                 .unwrap();
             contract.push_sched_active(day).unwrap();
         }
-        runtime::advance_intex_auctions_at(&s, LAST_CLEARING).unwrap();
+        runtime::advance_desis_at(&s, LAST_CLEARING).unwrap();
         assert_eq!(
             contract.read_stage(EMISSION_DAY).unwrap(),
             AuctionStage::Failed
@@ -192,7 +192,7 @@ fn schedule_terminal_stages_are_idempotent_even_if_still_scheduled() {
         ] {
             contract.write_stage(EMISSION_DAY, stage).unwrap();
             contract.push_sched_active(EMISSION_DAY).unwrap();
-            runtime::advance_intex_auctions_at(&s, LAST_CLEARING).unwrap();
+            runtime::advance_desis_at(&s, LAST_CLEARING).unwrap();
             assert_eq!(contract.read_stage(EMISSION_DAY).unwrap(), stage);
             assert_eq!(contract.sched_active_count.read().unwrap(), 0);
             assert_eq!(

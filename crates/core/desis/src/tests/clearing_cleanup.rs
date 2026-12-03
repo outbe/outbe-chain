@@ -33,7 +33,7 @@ fn poll(s: &StorageHandle<'_>) {
         },
         s.clone(),
     );
-    runtime::complete_intex_auctions(&ctx).unwrap();
+    runtime::force_clear_desis(&ctx).unwrap();
 }
 
 #[test]

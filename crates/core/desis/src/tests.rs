@@ -54,7 +54,7 @@ const LAUNCH_EXPONENT: u32 = 12;
 fn the_first_priced_start_captures_its_currency_at_the_launch_rung() {
     with_storage(|s| {
         brief(&s, true);
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
 
         let contract = s.contract::<DesisContract>();
         assert_eq!(
@@ -90,7 +90,7 @@ fn the_fixture_load_is_the_one_the_ladder_picks() {
     assert_eq!(LOAD_MINOR, runtime::promis_load_minor(LAUNCH_EXPONENT));
     with_storage(|s| {
         brief(&s, true);
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
         assert_eq!(
             s.contract::<DesisContract>()
                 .config_promis_load_minor
@@ -315,13 +315,13 @@ fn brief(s: &StorageHandle, has_limit: bool) {
 /// Brief and drive the schedule to `RevealingBids` (bid intake open, gate not armed).
 fn open_revealing(s: &StorageHandle) {
     brief(s, true);
-    runtime::advance_intex_auctions_at(s, NOW).unwrap();
+    runtime::advance_desis_at(s, NOW).unwrap();
     schedule_after(s, crate::constants::COMMIT_WINDOW_SECONDS);
 }
 
 fn schedule_after(s: &StorageHandle, elapsed: u64) {
     let anchor = u64::from(runtime::auction_anchor(EMISSION_DAY).unwrap());
-    runtime::advance_intex_auctions_at(s, anchor + elapsed).unwrap();
+    runtime::advance_desis_at(s, anchor + elapsed).unwrap();
 }
 
 /// The reveal-end tick: arms the clearing gate from the briefed Desis Limit.
@@ -335,7 +335,7 @@ fn arm_clearing(s: &StorageHandle) {
 /// Brief `units` whole Intex units and drive the schedule until the gate is armed.
 fn open_clearing(s: &StorageHandle, units: u128) {
     brief_at(s, EMISSION_DAY, units * LOAD_MINOR, true);
-    runtime::advance_intex_auctions_at(s, NOW).unwrap();
+    runtime::advance_desis_at(s, NOW).unwrap();
     schedule_after(s, crate::constants::COMMIT_WINDOW_SECONDS);
     arm_clearing(s);
 }
@@ -451,7 +451,7 @@ fn submit_one_batch(s: &StorageHandle, chain: u32, rows: Vec<IntexAuctionBidData
 /// Started, not Revealing. The batch must be rejected.
 fn reject_batch_before_reveal(s: &StorageHandle, bid_count: u8) {
     brief(s, true);
-    runtime::advance_intex_auctions_at(s, NOW).unwrap();
+    runtime::advance_desis_at(s, NOW).unwrap();
     assert!(runtime::collect_intex_auction_bids(
         s.clone(),
         origin(SRC_CHAIN),
@@ -663,7 +663,7 @@ fn a_brief_after_the_start_sets_the_size_of_the_live_auction() {
     with_storage(|s| {
         seed_rate(&s, ANCHOR, ENTRY_PRICE);
         schedule(&s);
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
         let contract = s.contract::<DesisContract>();
         assert_eq!(
             contract.read_stage(EMISSION_DAY).unwrap(),
@@ -676,7 +676,7 @@ fn a_brief_after_the_start_sets_the_size_of_the_live_auction() {
                 .unwrap(),
             DesisLimitReceipt::Accepted
         );
-        runtime::advance_intex_auctions_at(&s, NOW + 3_600).unwrap();
+        runtime::advance_desis_at(&s, NOW + 3_600).unwrap();
         let after = s.contract::<DesisContract>();
         assert_eq!(
             after.read_stage(EMISSION_DAY).unwrap(),
@@ -795,7 +795,7 @@ fn overflow_brief(
                 .unwrap(),
             AuctionStage::None
         );
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
         let contract = s.contract::<DesisContract>();
         assert_eq!(
             contract.read_stage(EMISSION_DAY).unwrap(),
@@ -927,7 +927,7 @@ fn started_without_brief() -> HashMapStorageProvider {
     StorageHandle::enter(&mut provider, |s| {
         seed_rate(&s, ANCHOR, ENTRY_PRICE);
         schedule(&s);
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
         assert_eq!(stage_of(&s), AuctionStage::CommittingBids);
     });
     provider
@@ -939,13 +939,13 @@ fn auction_starts_before_its_size() {
     assert_eq!(sent_starts(&mut provider), vec![EMISSION_DAY.value()]);
     StorageHandle::enter(&mut provider, |s| {
         let brief_at = ANCHOR + 12 * 3600;
-        runtime::advance_intex_auctions_at(&s, brief_at).unwrap();
+        runtime::advance_desis_at(&s, brief_at).unwrap();
         assert_eq!(
             crate::api::set_desis_limit(s.clone(), live_brief(U256::from(7 * LOAD_MINOR), true))
                 .unwrap(),
             DesisLimitReceipt::Accepted
         );
-        runtime::advance_intex_auctions_at(&s, REVEAL_END).unwrap();
+        runtime::advance_desis_at(&s, REVEAL_END).unwrap();
         let contract = s.contract::<DesisContract>();
         assert_eq!(
             contract.read_stage(EMISSION_DAY).unwrap(),
@@ -967,12 +967,12 @@ fn auction_starts_before_its_size() {
 fn cancel_before_the_result() {
     let mut provider = started_without_brief();
     let returned = StorageHandle::enter(&mut provider, |s| {
-        runtime::advance_intex_auctions_at(&s, ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS)
+        runtime::advance_desis_at(&s, ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS)
             .unwrap();
         assert_eq!(stage_of(&s), AuctionStage::RevealingBids);
         let limit = U256::from(LOAD_MINOR - 1);
         crate::api::set_desis_limit(s.clone(), live_brief(limit, true)).unwrap();
-        runtime::advance_intex_auctions_at(
+        runtime::advance_desis_at(
             &s,
             ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS + 3_600,
         )
@@ -1000,7 +1000,7 @@ fn a_brief_with_no_limit_cancels_the_started_auction() {
     let mut provider = started_without_brief();
     StorageHandle::enter(&mut provider, |s| {
         crate::api::set_desis_limit(s.clone(), live_brief(U256::ZERO, false)).unwrap();
-        runtime::advance_intex_auctions_at(&s, NOW + 3_600).unwrap();
+        runtime::advance_desis_at(&s, NOW + 3_600).unwrap();
         assert_eq!(stage_of(&s), AuctionStage::Canceled);
     });
     assert_eq!(
@@ -1013,9 +1013,9 @@ fn a_brief_with_no_limit_cancels_the_started_auction() {
 fn no_brief_at_the_end_of_the_reveal_stage_cancels_the_auction() {
     let mut provider = started_without_brief();
     StorageHandle::enter(&mut provider, |s| {
-        runtime::advance_intex_auctions_at(&s, ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS)
+        runtime::advance_desis_at(&s, ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS)
             .unwrap();
-        runtime::advance_intex_auctions_at(&s, REVEAL_END).unwrap();
+        runtime::advance_desis_at(&s, REVEAL_END).unwrap();
         assert_eq!(stage_of(&s), AuctionStage::Canceled);
 
         let late = U256::from(7 * LOAD_MINOR);
@@ -1043,7 +1043,7 @@ fn a_failed_metadosis_cancels_the_started_auction() {
             closed(limit),
             "a day that waits for its cancel takes no brief"
         );
-        runtime::advance_intex_auctions_at(&s, NOW + 3_600).unwrap();
+        runtime::advance_desis_at(&s, NOW + 3_600).unwrap();
         assert_eq!(stage_of(&s), AuctionStage::Canceled);
     });
     assert_eq!(
@@ -1058,7 +1058,7 @@ fn a_cancel_of_a_day_that_never_started_sends_no_message() {
     StorageHandle::enter(&mut provider, |s| {
         schedule(&s);
         crate::api::cancel_desis(s.clone(), EMISSION_DAY).unwrap();
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
         assert_eq!(stage_of(&s), AuctionStage::Canceled);
     });
     assert!(sent_cancels(&mut provider).is_empty());
@@ -1118,7 +1118,7 @@ fn a_late_brief_keeps_its_emission_day_anchor_and_prices() {
         seed_rate(&s, ANCHOR + SECONDS_PER_DAY, 7 * ENTRY_PRICE);
         let late = ANCHOR + 4 * 3600;
         brief_at(&s, EMISSION_DAY, 10 * LOAD_MINOR, true);
-        runtime::advance_intex_auctions_at(&s, late).unwrap();
+        runtime::advance_desis_at(&s, late).unwrap();
         let contract = s.contract::<DesisContract>();
         assert_eq!(
             contract.read_stage(EMISSION_DAY).unwrap(),
@@ -1153,7 +1153,7 @@ fn a_start_with_the_minimum_commit_window_opens() {
                 has_limit: true,
             },
         );
-        runtime::advance_intex_auctions_at(&s, LAST_START).unwrap();
+        runtime::advance_desis_at(&s, LAST_START).unwrap();
         assert_eq!(
             s.contract::<DesisContract>()
                 .read_stage(EMISSION_DAY)
@@ -1182,7 +1182,7 @@ fn start_at(
     let (stage, pool) = StorageHandle::enter(&mut storage, |s| {
         brief(&s);
         seed_rate(&s, ANCHOR, ENTRY_PRICE);
-        match runtime::advance_intex_auctions_at(&s, start) {
+        match runtime::advance_desis_at(&s, start) {
             Err(outbe_primitives::error::PrecompileError::SubCall(
                 outbe_primitives::storage::SubCallError::NotAvailable,
             )) if !router => {}
@@ -1307,7 +1307,7 @@ fn a_price_lost_between_brief_and_start_cancels_the_day_and_returns_its_limit() 
         brief(&s, true);
         unprice_day(&s, NOW);
 
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
         assert_eq!(
             s.contract::<DesisContract>()
                 .read_stage(EMISSION_DAY)
@@ -1348,7 +1348,7 @@ fn the_price_chosen_at_start_is_the_one_the_series_carries() {
 fn schedule_starts_a_brief_with_a_limit() {
     with_storage(|s| {
         brief(&s, true);
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
         let contract = s.contract::<DesisContract>();
         assert_eq!(
             contract.read_stage(EMISSION_DAY).unwrap(),
@@ -1367,8 +1367,8 @@ fn schedule_starts_a_brief_with_a_limit() {
 fn schedule_flips_to_revealing_at_commit_end() {
     with_storage(|s| {
         brief(&s, true);
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
-        runtime::advance_intex_auctions_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
         let contract = s.contract::<DesisContract>();
         assert_eq!(
             contract.read_stage(EMISSION_DAY).unwrap(),
@@ -1382,9 +1382,9 @@ fn schedule_flips_to_revealing_at_commit_end() {
 fn schedule_arms_the_clearing_gate_at_reveal_end() {
     with_storage(|s| {
         brief(&s, true);
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
-        runtime::advance_intex_auctions_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
-        runtime::advance_intex_auctions_at(&s, ANCHOR + 2 * SECONDS_PER_DAY).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + 2 * SECONDS_PER_DAY).unwrap();
         let contract = s.contract::<DesisContract>();
         assert_eq!(
             contract.read_stage(EMISSION_DAY).unwrap(),
@@ -1410,8 +1410,8 @@ fn schedule_arms_the_clearing_gate_at_reveal_end() {
 fn schedule_catches_up_over_missed_ticks() {
     with_storage(|s| {
         brief(&s, true);
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
-        runtime::advance_intex_auctions_at(&s, ANCHOR + 2 * SECONDS_PER_DAY + 3600).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + 2 * SECONDS_PER_DAY + 3600).unwrap();
         let contract = s.contract::<DesisContract>();
         assert_eq!(
             contract.read_stage(EMISSION_DAY).unwrap(),
@@ -1425,7 +1425,7 @@ fn schedule_catches_up_over_missed_ticks() {
 fn schedule_cancels_a_brief_with_no_limit() {
     with_storage(|s| {
         brief(&s, false);
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
         let contract = s.contract::<DesisContract>();
         assert_eq!(
             contract.read_stage(EMISSION_DAY).unwrap(),
@@ -1440,7 +1440,7 @@ fn schedule_cancels_a_missed_start() {
     use outbe_promislimit::PromisLimitContract;
     with_storage(|s| {
         brief(&s, true);
-        runtime::advance_intex_auctions_at(&s, ANCHOR + SECONDS_PER_DAY + 3600).unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + SECONDS_PER_DAY + 3600).unwrap();
         let contract = s.contract::<DesisContract>();
         assert_eq!(
             contract.read_stage(EMISSION_DAY).unwrap(),
@@ -1480,8 +1480,8 @@ fn a_started_day_with_no_result_fails_at_its_last_clearing_time_without_a_messag
     );
     StorageHandle::enter(&mut storage, |s| {
         brief(&s, true);
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
-        runtime::advance_intex_auctions_at(&s, LAST_CLEARING - 1).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, LAST_CLEARING - 1).unwrap();
         assert_eq!(
             s.contract::<DesisContract>()
                 .read_stage(EMISSION_DAY)
@@ -1493,7 +1493,7 @@ fn a_started_day_with_no_result_fails_at_its_last_clearing_time_without_a_messag
     let sends_before = router_sends(&mut storage);
     StorageHandle::enter(&mut storage, |s| {
         use outbe_promislimit::PromisLimitContract;
-        runtime::advance_intex_auctions_at(&s, LAST_CLEARING).unwrap();
+        runtime::advance_desis_at(&s, LAST_CLEARING).unwrap();
         let contract = s.contract::<DesisContract>();
         assert_eq!(
             contract.read_stage(EMISSION_DAY).unwrap(),
@@ -1579,7 +1579,7 @@ fn a_failed_day_queues_its_bids_for_bounded_deletion() {
     with_storage(|s| {
         open_clearing(&s, 100);
         relay_bids(&s, SRC_CHAIN, 3, 200);
-        runtime::advance_intex_auctions_at(&s, last_clearing_for(&s)).unwrap();
+        runtime::advance_desis_at(&s, last_clearing_for(&s)).unwrap();
         let contract = s.contract::<DesisContract>();
         assert_eq!(
             contract.read_stage(EMISSION_DAY).unwrap(),
@@ -1604,9 +1604,9 @@ fn failed_auction_needs_no_message() {
     );
     StorageHandle::enter(&mut storage, |s| {
         brief(&s, true);
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
-        runtime::advance_intex_auctions_at(&s, ANCHOR + 2 * SECONDS_PER_DAY).unwrap();
-        runtime::advance_intex_auctions_at(&s, LAST_CLEARING - 1).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + 2 * SECONDS_PER_DAY).unwrap();
+        runtime::advance_desis_at(&s, LAST_CLEARING - 1).unwrap();
         let contract = s.contract::<DesisContract>();
         assert_eq!(
             contract.read_stage(EMISSION_DAY).unwrap(),
@@ -1620,7 +1620,7 @@ fn failed_auction_needs_no_message() {
     let sends = |storage: &mut HashMapStorageProvider| outbox_messages(storage).len();
     let sends_before = sends(&mut storage);
     StorageHandle::enter(&mut storage, |s| {
-        runtime::advance_intex_auctions_at(&s, LAST_CLEARING).unwrap();
+        runtime::advance_desis_at(&s, LAST_CLEARING).unwrap();
         assert_eq!(
             s.contract::<DesisContract>()
                 .read_stage(EMISSION_DAY)
@@ -1643,7 +1643,7 @@ fn desis_deletes_bids_of_closed_auction() {
             if completes {
                 clear(&s);
             } else {
-                runtime::advance_intex_auctions_at(&s, last_clearing_for(&s)).unwrap();
+                runtime::advance_desis_at(&s, last_clearing_for(&s)).unwrap();
             }
             assert_eq!(
                 s.contract::<DesisContract>()
@@ -1700,11 +1700,11 @@ fn a_decade_step_rescales_both_the_tirage_and_the_min_bid_floor() {
                 has_limit: true,
             },
         );
-        runtime::advance_intex_auctions_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
         // One bounded poll retires yesterday; the next starts the new day.
-        runtime::advance_intex_auctions_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
-        runtime::advance_intex_auctions_at(&s, ANCHOR + 2 * SECONDS_PER_DAY).unwrap();
-        runtime::advance_intex_auctions_at(&s, ANCHOR + 3 * SECONDS_PER_DAY).unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + 2 * SECONDS_PER_DAY).unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + 3 * SECONDS_PER_DAY).unwrap();
 
         let contract = s.contract::<DesisContract>();
         assert_eq!(
@@ -1750,8 +1750,8 @@ fn schedule_derives_min_bid_qty_from_prior_clearing() {
         clear(&s);
 
         brief_at(&s, NEXT_EMISSION_DAY, 10 * LOAD_MINOR, true);
-        runtime::advance_intex_auctions_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
-        runtime::advance_intex_auctions_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
         let contract = s.contract::<DesisContract>();
         let min_qty = contract
             .config_min_bid_quantity
@@ -2070,7 +2070,7 @@ fn start_day(
     seed_targets(&mut storage, &[SRC_CHAIN]);
     let (stage, unallocated) = StorageHandle::enter(&mut storage, |s| {
         brief_at(&s, EMISSION_DAY, desis_limit_minor, has_limit);
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
         (
             s.contract::<DesisContract>()
                 .read_stage(EMISSION_DAY)
@@ -2108,7 +2108,7 @@ fn the_load_steps_on_a_day_the_new_load_cancels() {
     seed_targets(&mut storage, &[SRC_CHAIN]);
     StorageHandle::enter(&mut storage, |s| {
         brief_at(&s, EMISSION_DAY, 10 * LOAD_MINOR, true);
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
         // COEN a decade cheaper: ten times the PROMIS per Intex, more than the day's limit holds.
         brief_at_rate_from(
             &s,
@@ -2119,8 +2119,8 @@ fn the_load_steps_on_a_day_the_new_load_cancels() {
                 has_limit: true,
             },
         );
-        runtime::advance_intex_auctions_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
-        runtime::advance_intex_auctions_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
         let contract = s.contract::<DesisContract>();
         assert_eq!(
             contract.read_stage(NEXT_EMISSION_DAY).unwrap(),
@@ -2244,8 +2244,8 @@ fn a_failed_day_records_a_zero_desis_allocation() {
     );
     StorageHandle::enter(&mut storage, |s| {
         brief(&s, true);
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
-        runtime::advance_intex_auctions_at(&s, ANCHOR + 3 * SECONDS_PER_DAY).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + 3 * SECONDS_PER_DAY).unwrap();
     });
 
     let events = storage.get_events(outbe_system_common::addresses::DESIS_ADDRESS);
@@ -2289,7 +2289,7 @@ fn a_day_briefed_with_no_limit_is_cancelled_with_no_limit() {
         unprice_day(&s, NOW);
         let contract = s.contract::<DesisContract>();
         assert_eq!(contract.has_desis_limit.read(&EMISSION_DAY).unwrap(), 0);
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
         s.contract::<DesisContract>()
             .read_stage(EMISSION_DAY)
             .unwrap()
@@ -2470,8 +2470,8 @@ fn clearing_returns_the_unused_limit_and_dust_to_promis() {
 
     with_storage(|s| {
         brief_at(&s, EMISSION_DAY, 3 * LOAD_MINOR + 7, true);
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
-        runtime::advance_intex_auctions_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
         arm_clearing(&s);
         runtime::collect_intex_auction_bids(
             s.clone(),
@@ -2709,7 +2709,7 @@ fn complete_auctions_without_active_days_is_noop() {
             },
             s.clone(),
         );
-        runtime::complete_intex_auctions(&ctx).unwrap();
+        runtime::force_clear_desis(&ctx).unwrap();
     });
 }
 
@@ -2746,7 +2746,7 @@ fn complete_auctions_clears_a_ready_day() {
             },
             s.clone(),
         );
-        runtime::complete_intex_auctions(&ctx).unwrap();
+        runtime::force_clear_desis(&ctx).unwrap();
         let contract = s.contract::<DesisContract>();
         assert_eq!(
             contract.read_stage(EMISSION_DAY).unwrap(),
@@ -2781,8 +2781,8 @@ fn open_clearing_priced(s: &StorageHandle, units: u128, references: &[u16]) {
             ENTRY_PRICE * u128::from(iso_code),
         );
     }
-    runtime::advance_intex_auctions_at(s, NOW).unwrap();
-    runtime::advance_intex_auctions_at(s, ANCHOR + SECONDS_PER_DAY).unwrap();
+    runtime::advance_desis_at(s, NOW).unwrap();
+    runtime::advance_desis_at(s, ANCHOR + SECONDS_PER_DAY).unwrap();
     arm_clearing(s);
 }
 
@@ -3008,7 +3008,7 @@ fn a_day_nobody_priced_carries_the_launch_load_and_captures_nothing() {
     with_storage(|s| {
         brief_at(&s, EMISSION_DAY, 10 * LOAD_MINOR, true);
         unprice_day(&s, NOW);
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
 
         let contract = s.contract::<DesisContract>();
         assert_eq!(
@@ -3037,8 +3037,8 @@ fn a_day_nobody_could_price_is_cancelled_rather_than_failed() {
         brief_at(&s, EMISSION_DAY, 4 * LOAD_MINOR, true);
         unprice_day(&s, NOW);
 
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
-        runtime::advance_intex_auctions_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
 
         let contract = s.contract::<DesisContract>();
         assert_eq!(
