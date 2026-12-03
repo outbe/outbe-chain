@@ -1,5 +1,5 @@
-//! The outbox of a module: its messages to each target chain, sent in order through
-//! `CrosschainBridge.callRemoteWithGasLimit` to `receiveFromOutbe` of IntexAuctionTargetRouter.
+//! The outbox of a module: its messages to each target chain, sent in order as remote owner
+//! calls of CrosschainBridge to `receiveFromOutbe` of IntexAuctionTargetRouter.
 
 use alloy_primitives::{Address, Bytes, B256, U256};
 use alloy_sol_types::{sol, SolCall};
@@ -7,7 +7,7 @@ use outbe_core_common::addresses::INTEX_AUCTION_TARGET_ROUTER_ADDRESS;
 use outbe_primitives::error::{PassFailure, PrecompileError, Result};
 use outbe_primitives::storage::dsl::{Bytes as StorageBytes, Map};
 use outbe_primitives::storage::StorageHandle;
-use outbe_system_common::addresses::CROSSCHAIN_BRIDGE_ADDRESS;
+use outbe_system_common::crosschain_bridge;
 
 use crate::transport::gas::ica_gas_limit;
 
@@ -19,16 +19,6 @@ pub const RETRY_SECONDS: u64 = 300;
 pub const SEND_GAS_RESERVE: u64 = 1_000_000;
 
 sol! {
-    struct Call {
-        address to;
-        uint256 value;
-        bytes data;
-    }
-
-    function callRemoteWithGasLimit(uint32 domain, Call[] calls, uint256 gasLimit)
-        external
-        returns (bytes32 messageId);
-
     function receiveFromOutbe(bytes message) external;
 }
 
@@ -398,26 +388,19 @@ fn send(
     message_gas: u64,
     payload: &Bytes,
 ) -> Result<B256> {
-    let call = callRemoteWithGasLimitCall {
-        domain: chain_id,
-        calls: vec![Call {
-            to: INTEX_AUCTION_TARGET_ROUTER_ADDRESS,
-            value: U256::ZERO,
-            data: receiveFromOutbeCall {
-                message: payload.clone(),
-            }
-            .abi_encode()
-            .into(),
-        }],
-        gasLimit: U256::from(ica_gas_limit(message_gas)),
-    };
-    let returned = storage.call(
-        CROSSCHAIN_BRIDGE_ADDRESS,
-        U256::ZERO,
-        call.abi_encode().into(),
-    )?;
-    callRemoteWithGasLimitCall::abi_decode_returns(&returned)
-        .map_err(|_| PrecompileError::RevertBytes(returned))
+    let call = crosschain_bridge::call(
+        INTEX_AUCTION_TARGET_ROUTER_ADDRESS,
+        receiveFromOutbeCall {
+            message: payload.clone(),
+        }
+        .abi_encode(),
+    );
+    crosschain_bridge::call_remote_with_gas_limit(
+        storage,
+        chain_id,
+        vec![call],
+        ica_gas_limit(message_gas),
+    )
 }
 
 fn revert_data(error: PrecompileError) -> Bytes {

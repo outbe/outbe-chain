@@ -8,19 +8,13 @@ address constant CROSSCHAIN_BRIDGE = 0x000000000000000000000000000000000000EE15;
 /// CrosschainBridge precompile at `CROSSCHAIN_BRIDGE`.
 ///
 /// The owner of every multi-chain contract: on Outbe directly, on another chain
-/// through its Interchain Account. It has no vote of its own. An upgrade or a configuration
-/// change of our contracts is the `upgradeContracts` vote of IUpdate, and a Hyperlane chain
-/// change is a vote of IHyperlaneController. Both call `callLocal` and `callRemote` here.
+/// through its Interchain Account. It has no vote of its own. Only node code makes the owner
+/// calls: an upgrade or a configuration change of our contracts (the `upgradeContracts` vote
+/// of IUpdate), a Hyperlane chain change (a vote of IHyperlaneController) and the Intex
+/// messages of Desis and IntexFactory.
 interface ICrosschainBridge {
-    /// One owner call.
-    struct Call {
-        address to;
-        uint256 value;
-        bytes data;
-    }
-
     /// Caller-facing domain revert.
-    error CallerNotAllowed(address caller);
+    error NotOwnerCall();
     error NotInitialized();
     error InvalidAddress();
     error InvalidDomain();
@@ -41,20 +35,6 @@ interface ICrosschainBridge {
 
     /// Tops up the balance that pays Interchain Account dispatch fees (IGP quote).
     function fund() external payable;
-
-    /// Calls `call.to` on Outbe as the owner. The owner balance pays `call.value`. Only a
-    /// precompile in the allowed-caller list may call it: the HyperlaneController and Update.
-    function callLocal(Call calldata call) external returns (bytes memory);
-
-    /// Runs `calls` on `domain` through the Interchain Account of the owner, in one message.
-    /// The owner balance pays the dispatch fee for a destination gas limit of 200000. Same
-    /// caller list as `callLocal`.
-    function callRemote(uint32 domain, Call[] calldata calls) external returns (bytes32 messageId);
-
-    /// As `callRemote`, with the dispatch fee for `gasLimit` gas on `domain`.
-    function callRemoteWithGasLimit(uint32 domain, Call[] calldata calls, uint256 gasLimit)
-        external
-        returns (bytes32 messageId);
 
     /// Interchain Account of the owner on `domain`. It executes every remote call of the owner,
     /// so it is the governance owner of contracts on that chain.
