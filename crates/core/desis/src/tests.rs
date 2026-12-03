@@ -1399,10 +1399,6 @@ fn schedule_arms_the_clearing_gate_at_reveal_end() {
             10
         );
         assert_eq!(contract.gate_active_count.read().unwrap(), 1);
-        assert_eq!(
-            contract.clearing_deadline.read(&EMISSION_DAY).unwrap(),
-            ANCHOR + 2 * SECONDS_PER_DAY + crate::constants::BIDS_FANIN_TIMEOUT_SECS
-        );
     });
 }
 
@@ -1594,7 +1590,6 @@ fn a_failed_day_queues_its_bids_for_bounded_deletion() {
 
 #[test]
 fn failed_auction_needs_no_message() {
-    use crate::constants::BIDS_FANIN_TIMEOUT_SECS;
     let mut storage = HashMapStorageProvider::new(CHAIN_ID);
     storage.set_timestamp(U256::from(NOW));
     seed_targets(&mut storage, &[SRC_CHAIN]);
@@ -1611,10 +1606,6 @@ fn failed_auction_needs_no_message() {
         assert_eq!(
             contract.read_stage(EMISSION_DAY).unwrap(),
             AuctionStage::CollectingBids
-        );
-        assert_eq!(
-            contract.clearing_deadline.read(&EMISSION_DAY).unwrap(),
-            ANCHOR + 2 * SECONDS_PER_DAY + BIDS_FANIN_TIMEOUT_SECS
         );
     });
     let sends = |storage: &mut HashMapStorageProvider| outbox_messages(storage).len();

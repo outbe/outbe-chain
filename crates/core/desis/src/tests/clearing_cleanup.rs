@@ -58,10 +58,6 @@ fn a_waiting_gate_does_not_starve_another_ready_auction() {
             .write(&NEXT_EMISSION_DAY, 1)
             .unwrap();
         contract
-            .clearing_deadline
-            .write(&NEXT_EMISSION_DAY, NOW + 100)
-            .unwrap();
-        contract
             .bids_completed
             .write(&DesisContract::chain_key(NEXT_EMISSION_DAY, SRC_CHAIN), 1)
             .unwrap();

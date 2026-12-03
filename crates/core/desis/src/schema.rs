@@ -235,9 +235,6 @@ pub struct DesisContract {
     pub day_bid_count: outbe_primitives::storage::dsl::Map<EmissionDate, u32>,
 
     // --- Clearing fan-in gate ---
-    /// emission_day -> deadline after which clearing proceeds without the missing chains.
-    #[attribute(order = 26)]
-    pub clearing_deadline: outbe_primitives::storage::dsl::Map<EmissionDate, u64>,
     /// Days awaiting the clearing gate (dense active set for the begin-block tick).
     #[attribute(order = 27)]
     pub gate_active_count: outbe_primitives::storage::dsl::Value<u32>,

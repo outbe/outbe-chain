@@ -17,7 +17,7 @@ pub fn force_clear(
     let (included, skipped) = {
         let contract = storage.contract::<DesisContract>();
         let parts = partition_chains(&contract, emission_day, &snapshot)?;
-        if !parts.1.is_empty() && now < contract.clearing_deadline.read(&emission_day)? {
+        if !parts.1.is_empty() && now < super::schedule::fanin_end(emission_day)? {
             return Ok(None);
         }
         parts
@@ -180,7 +180,6 @@ fn clear_inner(
         .pending_desis_limit_minor
         .write(&emission_day, U256::ZERO)?;
     contract.clearing_initiated.write(&emission_day, 0u8)?;
-    contract.clearing_deadline.clear(&emission_day)?;
     contract.remove_gate_active(emission_day)?;
     contract.queue_intake_cleanup(emission_day)?;
 
