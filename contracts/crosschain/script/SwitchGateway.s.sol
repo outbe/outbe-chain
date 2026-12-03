@@ -18,6 +18,9 @@ import {CrosschainCreate3} from "./CrosschainCreate3.sol";
 ///   ("lz" | "hyperlane"), `EXECUTION_DELAY_BLOCKS`, and
 ///   `RPC_URLS` (comma-separated; unset means the `--rpc-url` chain only).
 contract SwitchGateway is VoteProposal {
+    error UnknownGateway(string gateway);
+    error NotDeployed(address proxy);
+
     function run() public {
         string[] memory rpcs = vm.envOr("RPC_URLS", ",", new string[](0));
         if (rpcs.length == 0) {
@@ -34,17 +37,16 @@ contract SwitchGateway is VoteProposal {
     /// @dev Records the switch of the current chain.
     function switchGateway() public {
         address deployer = vm.envAddress("DEPLOYER_ADDRESS");
-        bytes32 gateway = keccak256(bytes(vm.envString("ACTIVE_GATEWAY")));
-        require(
-            gateway == keccak256("lz") || gateway == keccak256("hyperlane"), "ACTIVE_GATEWAY must be lz or hyperlane"
-        );
+        string memory active = vm.envString("ACTIVE_GATEWAY");
+        bytes32 gateway = keccak256(bytes(active));
+        if (gateway != keccak256("lz") && gateway != keccak256("hyperlane")) revert UnknownGateway(active);
         string memory label = gateway == keccak256("hyperlane")
             ? CrosschainCreate3.HYPERLANE_ADAPTER
             : CrosschainCreate3.LAYER_ZERO_ADAPTER;
         address adapter = _compute(deployer, label);
-        require(adapter.code.length != 0, "the adapter is not deployed on this chain");
+        if (adapter.code.length == 0) revert NotDeployed(adapter);
         address bridge = _compute(deployer, CrosschainCreate3.BRIDGE);
-        require(bridge.code.length != 0, "the bridge is not deployed on this chain");
+        if (bridge.code.length == 0) revert NotDeployed(bridge);
         bytes memory call = abi.encodeWithSelector(bytes4(keccak256("setGateway(address)")), adapter);
         _recordOwnerCall(deployer, bridge, call);
     }

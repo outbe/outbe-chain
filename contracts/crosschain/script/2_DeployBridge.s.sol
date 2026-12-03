@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.30;
 
-import {Script} from "forge-std/Script.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 
 import {Create3Factory} from "@shared/Create3Factory.sol";
 import {Create3Label} from "@shared/Create3Label.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
+import {DeployScript} from "@shared/DeployScript.sol";
 import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
 import {CrosschainCreate3} from "./CrosschainCreate3.sol";
 
 /// @dev Deploys the {ERC7786Bridge} facade as a UUPS proxy via CREATE3, with one adapter as the active
 ///      gateway and the hub of each chain of `REMOTE_CHAIN_IDS`, this one included, at the local
 ///      CREATE3 address. A proxy that already exists is kept. DeployAll runs it.
-contract DeployBridge is Script {
+contract DeployBridge is DeployScript {
     /// @dev `deployer` sends the factory call; `owner` owns the bridge.
     function deployBridge(
         address factory,

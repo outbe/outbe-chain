@@ -42,6 +42,10 @@ contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
         uint256[] remoteEids;
     }
 
+    error NoGateway();
+    error GatewayNotDeployed(string gateway);
+    error UnknownGateway(string gateway);
+
     struct Hub {
         address bridge;
         address lz;
@@ -73,7 +77,7 @@ contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
         c.owner = vm.envOr("KEEP_DEPLOYER_AS_OWNER", false) ? deployer : governanceOwner();
         c.lzEndpoint = vm.envOr("LZ_ENDPOINT", address(0));
         c.mailbox = vm.envOr("HYPERLANE_MAILBOX", address(0));
-        require(c.lzEndpoint != address(0) || c.mailbox != address(0), "set LZ_ENDPOINT and/or HYPERLANE_MAILBOX");
+        if (c.lzEndpoint == address(0) && c.mailbox == address(0)) revert NoGateway();
         c.active = vm.envOr("ACTIVE_GATEWAY", string(""));
         if (c.lzEndpoint != address(0)) c.remoteEids = vm.envOr("REMOTE_EIDS", ",", new uint256[](0));
     }
@@ -145,14 +149,14 @@ contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
     function _pickGateway(string memory active, address lz, address hl) internal pure returns (address) {
         bytes32 a = keccak256(bytes(active));
         if (a == keccak256("hyperlane")) {
-            require(hl != address(0), "hyperlane adapter not deployed");
+            if (hl == address(0)) revert GatewayNotDeployed(active);
             return hl;
         }
         if (a == keccak256("lz")) {
-            require(lz != address(0), "lz adapter not deployed");
+            if (lz == address(0)) revert GatewayNotDeployed(active);
             return lz;
         }
-        require(a == keccak256(""), "ACTIVE_GATEWAY must be lz or hyperlane");
+        if (a != keccak256("")) revert UnknownGateway(active);
         return lz != address(0) ? lz : hl; // default: prefer LayerZero, else Hyperlane
     }
 }
