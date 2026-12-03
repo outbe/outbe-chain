@@ -394,7 +394,9 @@ fn an_owner_call_runs_only_once_with_the_ticket_of_its_calldata() {
 
         owner_call(storage.clone(), &call).unwrap();
         assert_eq!(
-            storage.tload(CROSSCHAIN_BRIDGE_ADDRESS, TICKET_SLOT).unwrap(),
+            storage
+                .tload(CROSSCHAIN_BRIDGE_ADDRESS, TICKET_SLOT)
+                .unwrap(),
             U256::ZERO
         );
         assert!(not_owner_call(dispatch(

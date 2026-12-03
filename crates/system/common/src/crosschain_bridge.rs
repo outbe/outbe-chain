@@ -82,7 +82,8 @@ pub fn call_remote_with_gas_limit(
     }
     .abi_encode();
     let returned = enter(storage, data)?;
-    callRemoteCall::abi_decode_returns(&returned).map_err(|_| PrecompileError::RevertBytes(returned))
+    callRemoteCall::abi_decode_returns(&returned)
+        .map_err(|_| PrecompileError::RevertBytes(returned))
 }
 
 fn enter(storage: &StorageHandle<'_>, data: Vec<u8>) -> Result<Bytes> {

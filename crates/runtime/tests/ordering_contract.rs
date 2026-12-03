@@ -348,10 +348,7 @@ fn runtime_plan_and_fsm_preserve_static_indices_across_filtering() {
                     .collect::<Vec<_>>(),
                 expected_consensus
             );
-            assert_eq!(
-                plan.begin_block_steps.len(),
-                if block == 0 { 0 } else { 9 }
-            );
+            assert_eq!(plan.begin_block_steps.len(), if block == 0 { 0 } else { 9 });
             assert_eq!(plan.end_block_steps.len(), if block >= 2 { 5 } else { 0 });
             assert_eq!(plan.allows_user_txs, block >= 2);
             assert_fsm_reaches_completed(plan);

@@ -51,12 +51,7 @@ impl<'a> CrosschainBridgeContract<'a> {
 
     /// Runs `calls` on `domain` through the Interchain Account. The owner
     /// balance pays the dispatch fee for `gas_limit` destination gas.
-    pub fn call_remote(
-        &mut self,
-        domain: u32,
-        calls: &[Call],
-        gas_limit: U256,
-    ) -> Result<B256> {
+    pub fn call_remote(&mut self, domain: u32, calls: &[Call], gas_limit: U256) -> Result<B256> {
         self.require_remote(domain)?;
         if calls.is_empty() {
             return Err(CrosschainBridgeError::EmptyCalls.into());

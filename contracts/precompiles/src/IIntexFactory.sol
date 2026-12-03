@@ -186,7 +186,9 @@ interface IIntexFactory {
     event IntexSeriesSyncSent(bytes32 indexed sendId, uint32 indexed dstChainId, uint32 seriesCount);
 
     /// @notice The send of the message reverted; the message is not sent again.
-    event IntexSeriesSendFailed(uint32 indexed emissionDay, uint32 indexed dstChainId, uint32 pageIndex, bytes errorData);
+    event IntexSeriesSendFailed(
+        uint32 indexed emissionDay, uint32 indexed dstChainId, uint32 pageIndex, bytes errorData
+    );
     event IntexSeriesCallNoticeSendFailed(bytes14 indexed seriesId, uint32 indexed dstChainId, bytes errorData);
     event IntexSeriesSyncSendFailed(uint32 indexed dstChainId, bytes errorData);
 

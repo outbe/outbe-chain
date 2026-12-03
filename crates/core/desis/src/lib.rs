@@ -8,10 +8,10 @@ pub mod api;
 mod cleanup;
 pub mod constants;
 pub mod errors;
-pub mod send;
 pub mod precompile;
 pub(crate) mod runtime;
 pub mod schema;
+pub mod send;
 pub(crate) mod state;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_support;

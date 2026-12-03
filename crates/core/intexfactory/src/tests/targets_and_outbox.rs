@@ -487,10 +487,7 @@ fn a_long_sync_resumes_next_block_and_two_chains_share_the_budget() {
             .read(&97)
             .unwrap()
     });
-    let first: usize = synced(&storage, 97)
-        .iter()
-        .map(|(ids, _)| ids.len())
-        .sum();
+    let first: usize = synced(&storage, 97).iter().map(|(ids, _)| ids.len()).sum();
     assert_eq!(first, SWEEP_VISITS_PER_BLOCK as usize, "one block's visits");
     assert!(
         synced(&storage, 98).is_empty(),

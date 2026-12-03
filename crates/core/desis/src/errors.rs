@@ -78,7 +78,6 @@ pub enum DesisError {
     #[error("HyperlaneController does not know target chain {0}")]
     TargetChainUnknownToHyperlane(u32),
 
-
     #[error("target chain {0} goes to Off only from Series")]
     TargetChainNotInSeries(u32),
 
