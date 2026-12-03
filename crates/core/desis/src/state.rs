@@ -54,6 +54,8 @@ impl<'storage> DesisContract<'storage> {
                 .write(&EmissionDate::new(tail), day.value())?;
         }
         self.cleanup_tail.write(day.value())?;
+        self.cleanup_count
+            .write(self.cleanup_count.read()?.saturating_add(1))?;
         self.cleanup_pending.write(&day, 1)
     }
 

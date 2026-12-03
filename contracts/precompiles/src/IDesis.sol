@@ -63,6 +63,12 @@ interface IDesis {
     ///         chain in Off. Anyone may call it.
     function flush() external;
 
+    /// @notice Removes one bounded page of the bids of closed days. Any account may call it.
+    function cleanup() external;
+
+    /// @notice How many closed days wait for `cleanup`, and the day the next call works on (0 when none).
+    function desisCleanupQueue() external view returns (uint32 queuedDays, uint32 nextDay);
+
     /// @notice The first message of the outbox of `chainId`: its type and day, the messages
     ///         that wait for that chain, the failed tries of the first one and its next try.
     function outboxHead(uint32 chainId)

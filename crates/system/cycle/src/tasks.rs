@@ -10,20 +10,6 @@ use outbe_primitives::{block::BlockRuntimeContext, error::Result};
 
 use crate::errors::CycleError;
 
-/// Stable identifier for Cycle tail-worker failure events.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum CycleWorkerId {
-    DesisCleanup = 1,
-}
-
-impl CycleWorkerId {
-    #[must_use]
-    pub const fn as_u8(self) -> u8 {
-        self as u8
-    }
-}
-
 /// Stable on-chain identifier for each task. The module emits it as the indexed
 /// `task` of [`crate::ICycle::CycleTaskCompleted`] and persists it in the
 /// [`crate::schema::Cycle`] mappings.
@@ -197,10 +183,6 @@ pub const PROCESS_EMISSION_DAY_PERIOD_SECONDS: u64 = 3_600;
 /// `process_emission_day` runs from one second into each hour, so Metadosis of E runs in the
 /// slot at 12:00:01 of E+1. The auction tasks share the offset to land in the slot of the day start.
 pub const PROCESS_EMISSION_DAY_START_OFFSET_SECONDS: u64 = 1;
-
-/// Desis cleanup: 2,880,000 worst-case gas for four headers and 256 bid clears,
-/// multiplied by four and rounded up to 1,000 gas.
-pub const DESIS_CLEANUP_WORKER_BUDGET_GAS: u64 = 11_520_000;
 
 /// Active task table in permanent numeric-id order.
 /// The dispatcher walks this array in order inside one block.
@@ -433,7 +415,6 @@ mod protocol_parameter_tests {
         use crate::ICycle::{CycleTask, CycleTaskCompleted};
         use alloy_sol_types::SolEvent;
 
-        assert_eq!(CycleWorkerId::DesisCleanup.as_u8(), 1);
         for (id, task) in [
             (TaskId::ProcessEmissionDay, CycleTask::ProcessEmissionDay),
             (
@@ -474,11 +455,6 @@ mod protocol_parameter_tests {
             !TaskSpec::new(9, "t", (60, 0), 1_000, TaskHandler::ScheduleNodCallPass)
                 .unwrap()
                 .isolates_panic
-        );
-        assert_eq!(DESIS_CLEANUP_WORKER_BUDGET_GAS, 11_520_000);
-        assert_eq!(
-            DESIS_CLEANUP_WORKER_BUDGET_GAS,
-            (2_880_000u64 * 4).div_ceil(1_000) * 1_000
         );
     }
 

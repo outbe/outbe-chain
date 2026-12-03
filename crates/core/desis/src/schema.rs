@@ -306,6 +306,9 @@ pub struct DesisContract {
     /// 0 = never queued, 1 = pending, 2 = cleaned (prevents duplicate enqueue).
     #[attribute(order = 49)]
     pub cleanup_pending: outbe_primitives::storage::dsl::Map<EmissionDate, u8>,
+    /// Days in the cleanup queue.
+    #[attribute(order = 51)]
+    pub cleanup_count: outbe_primitives::storage::dsl::Value<u32>,
     /// Round-robin position in the dense schedule set.
     #[attribute(order = 50)]
     pub sched_poll_cursor: outbe_primitives::storage::dsl::Value<u32>,

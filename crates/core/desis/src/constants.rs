@@ -90,7 +90,7 @@ pub const CLEARING_BID_GAS: u64 = 10_000;
 pub const CLEARING_HISTORY_DAYS: u32 = 7;
 pub const CLEARING_MIN_BIDS: u64 = 32;
 
-/// Cleanup work per Cycle body, independent of auction trigger budgets.
+/// Cleanup work per call of `cleanup`.
 pub const CLEANUP_WORK_UNITS: u32 = 256;
 /// Bounds empty chains and empty days as well as populated chain headers.
 pub const CLEANUP_MAX_HEADERS: u32 = 4;

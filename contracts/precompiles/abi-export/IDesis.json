@@ -44,6 +44,31 @@
   },
   {
     "type": "function",
+    "name": "cleanup",
+    "inputs": [],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "desisCleanupQueue",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "queuedDays",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "nextDay",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "flush",
     "inputs": [],
     "outputs": [],

@@ -47,7 +47,7 @@ pub(super) fn verify_accepted_auction_cleanup(
                 assert_eq!(
                     remaining,
                     bids.saturating_sub(248),
-                    "first Cycle page is bounded"
+                    "the first cleanup page is bounded"
                 );
             }
             previous = remaining;
@@ -55,24 +55,16 @@ pub(super) fn verify_accepted_auction_cleanup(
             let balance = promis.promis_limit().unwrap();
             assert_eq!(balance, returned);
             assert_eq!(*credit.get_or_insert(balance), balance);
-            let runtime = BlockRuntimeContext::new(
-                BlockContext {
-                    block_gas_limit: 0,
-                    user_gas_used: 0,
-                    block_number: block,
-                    timestamp: timestamp + block,
-                    chain_id: CHAIN_ID,
-                    genesis_hash: B256::ZERO,
-                    genesis_timestamp: GENESIS,
-                    proposer: test_evm_signer().address(),
-                    validators: vec![test_evm_signer().address()],
-                },
-                storage.clone(),
-            );
             let before = storage.gas_used().unwrap();
-            outbe_cycle::runtime::handle_cycle_tick(&runtime, 1).unwrap();
+            outbe_desis::precompile::dispatch(
+                storage.clone(),
+                &outbe_desis::precompile::IDesis::cleanupCall {}.abi_encode(),
+                Address::repeat_byte(0x5c),
+                U256::ZERO,
+            )
+            .unwrap();
             eprintln!(
-                "ACCEPTED1088 cleanup Cycle block={block}, gross={}",
+                "ACCEPTED1088 cleanup call block={block}, gross={}",
                 storage.gas_used().unwrap() - before
             );
             if block == 8 {

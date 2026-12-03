@@ -15,7 +15,7 @@ use outbe_primitives::{
 use crate::errors::CycleError;
 use crate::schema::Cycle;
 use crate::state::{accounting_gate_blocks, EvmAccountingProgress};
-use crate::tasks::{active_tasks, last_fire_at, next_fire_at, CycleWorkerId, Readiness, TaskSpec};
+use crate::tasks::{active_tasks, last_fire_at, next_fire_at, Readiness, TaskSpec};
 use crate::ICycle;
 
 /// Protocol module for the begin-block cycle step.
@@ -87,8 +87,7 @@ pub fn handle_cycle_tick(
     handle_cycle_tick_with_tasks(ctx, metadosis_genesis_activation_height, &active_tasks()?)
 }
 
-/// Runs the CycleTick body for a supplied task slice, including bootstrap and bounded auction
-/// cleanup.
+/// Runs the CycleTick body for a supplied task slice, including bootstrap.
 pub fn handle_cycle_tick_with_tasks(
     ctx: &BlockRuntimeContext<'_>,
     metadosis_genesis_activation_height: u64,
@@ -102,50 +101,9 @@ pub fn handle_cycle_tick_with_tasks(
     let handler_gas = run_due_tasks_inner(ctx, tasks)?;
     #[cfg(not(feature = "test-utils"))]
     let _ = handler_gas;
-    run_isolated_cycle_worker(
-        ctx,
-        CycleWorkerId::DesisCleanup,
-        crate::tasks::DESIS_CLEANUP_WORKER_BUDGET_GAS,
-        |ctx| outbe_desis::run_cleanup(ctx.storage.clone()),
-    )?;
     #[cfg(feature = "test-utils")]
     record_cycle_gas_sample(ctx, observation_before, handler_gas)?;
     Ok(())
-}
-
-/// Runs one atomic tail page; recoverable failures leave its cursors pending.
-pub(crate) fn run_isolated_cycle_worker(
-    ctx: &BlockRuntimeContext<'_>,
-    worker_id: CycleWorkerId,
-    budget_gas: u64,
-    run: impl FnOnce(&BlockRuntimeContext<'_>) -> Result<()>,
-) -> Result<()> {
-    let result = ctx.storage.with_trigger_budget(budget_gas, || {
-        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(ctx))) {
-            Ok(result) => result,
-            Err(_) => {
-                tracing::error!(target: "outbe::cycle", worker_id = worker_id.as_u8(),
-                    block_number = ctx.block.block_number, "cycle worker panicked");
-                Err(PrecompileError::revert("cycle worker panicked"))
-            }
-        }
-    });
-    match result {
-        Ok(()) => Ok(()),
-        Err(
-            err @ (PrecompileError::Revert(_)
-            | PrecompileError::RevertBytes(_)
-            | PrecompileError::TriggerBudgetExceeded { .. }
-            | PrecompileError::Halt(_)
-            | PrecompileError::WriteProtection),
-        ) => {
-            tracing::warn!(target: "outbe::cycle", worker_id = worker_id.as_u8(),
-                block_number = ctx.block.block_number, error = ?err,
-                "cycle worker failed; rolled back for retry");
-            Ok(())
-        }
-        Err(other) => Err(other),
-    }
 }
 
 /// Dispatches every active task whose `next_fire_at` is `<=
