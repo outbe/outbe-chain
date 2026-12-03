@@ -234,19 +234,6 @@ pub struct DesisContract {
     #[attribute(order = 25)]
     pub day_bid_count: outbe_primitives::storage::dsl::Map<EmissionDate, u32>,
 
-    // --- Clearing fan-in gate ---
-    /// Days awaiting the clearing gate (dense active set for the begin-block tick).
-    #[attribute(order = 27)]
-    pub gate_active_count: outbe_primitives::storage::dsl::Value<u32>,
-    /// dense index -> emission_day. Raw `u32` on the value side: the contract
-    /// macro treats a non-scalar map value as a `StorageRecord` and would size the
-    /// slot span from it, so the day is converted at the read/write sites.
-    #[attribute(order = 28)]
-    pub gate_active_at: outbe_primitives::storage::dsl::Map<u32, u32>,
-    /// emission_day -> (active index + 1); 0 = not active.
-    #[attribute(order = 29)]
-    pub gate_active_slot: outbe_primitives::storage::dsl::Map<EmissionDate, u32>,
-
     // --- Desis Limit ---
     /// emission_day -> Desis Limit awaiting the auction, in raw PROMIS minor units.
     #[attribute(order = 30)]
@@ -319,11 +306,9 @@ pub struct DesisContract {
     /// 0 = never queued, 1 = pending, 2 = cleaned (prevents duplicate enqueue).
     #[attribute(order = 49)]
     pub cleanup_pending: outbe_primitives::storage::dsl::Map<EmissionDate, u8>,
-    /// Round-robin positions in the dense schedule and gate sets.
+    /// Round-robin position in the dense schedule set.
     #[attribute(order = 50)]
     pub sched_poll_cursor: outbe_primitives::storage::dsl::Value<u32>,
-    #[attribute(order = 51)]
-    pub gate_poll_cursor: outbe_primitives::storage::dsl::Value<u32>,
 
     /// `chain_key` -> destination gas of the day's COLLECTING_BIDS rounds to that chain.
     #[attribute(order = 58)]

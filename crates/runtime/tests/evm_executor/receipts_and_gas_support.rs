@@ -693,7 +693,7 @@ fn assert_deferred_state(
             outbe_desis::AuctionStage::CollectingBids as u8
         );
         assert_eq!(auction.day_bid_count.read(&day).unwrap(), 256);
-        assert_eq!(auction.gate_active_count.read().unwrap(), 1);
+        assert_eq!(auction.sched_active_slot.read(&day).unwrap(), 1);
         for chain in 1..=128 {
             assert_eq!(
                 auction

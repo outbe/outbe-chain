@@ -291,7 +291,6 @@ fn fail_intex_auction(
         stage: IDesis::AuctionStage::try_from(stage as u8)
             .map_err(|_| DesisError::InvalidStageTransition)?,
     })?;
-    contract.remove_gate_active(emission_day)?;
     contract.clearing_initiated.write(&emission_day, 0u8)?;
     contract.pending_desis_limit_units.write(&emission_day, 0)?;
     contract.day_bid_count.write(&emission_day, 0)?;
@@ -300,6 +299,13 @@ fn fail_intex_auction(
     outbe_emission::api::record_desis_failed(storage.clone(), emission_day.value())?;
     contract.queue_intake_cleanup(emission_day)?;
     contract.remove_sched_active(emission_day)
+}
+
+/// Fails a started day that has no result.
+pub(super) fn fail_day(storage: &StorageHandle<'_>, emission_day: EmissionDate) -> Result<()> {
+    let mut contract = storage.contract::<DesisContract>();
+    let stage = contract.read_stage(emission_day)?;
+    fail_intex_auction(storage, &mut contract, emission_day, stage)
 }
 
 /// The last moment a started day may still clear: early enough that its result reaches every
@@ -461,7 +467,7 @@ fn return_unused_desis_limit(
 /// Arm the clearing from the Desis Limit: convert raw PROMIS to whole Intex
 /// units, start the fan-in gate and broadcast the collecting-bids stage.
 fn arm_clearing(storage: &StorageHandle<'_>, emission_day: EmissionDate) -> Result<()> {
-    let mut contract = storage.contract::<DesisContract>();
+    let contract = storage.contract::<DesisContract>();
     let config = contract.read_auction_config(emission_day)?;
     if config.promis_load_minor == 0 {
         return Err(DesisError::InvalidEmissionDay(emission_day).into());
@@ -475,7 +481,6 @@ fn arm_clearing(storage: &StorageHandle<'_>, emission_day: EmissionDate) -> Resu
     contract
         .pending_desis_limit_units
         .write(&emission_day, desis_limit_units)?;
-    contract.push_gate_active(emission_day)?;
     contract.write_stage(emission_day, AuctionStage::CollectingBids)?;
 
     let targets = fetch_targets(storage, emission_day)?;

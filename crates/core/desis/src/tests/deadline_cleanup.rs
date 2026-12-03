@@ -105,7 +105,6 @@ fn deadline_retirement_fits_budget_for_1088_and_64_accepted_bids() {
             );
             assert_eq!(contract.clearing_initiated.read(&EMISSION_DAY).unwrap(), 0);
             assert_eq!(contract.sched_active_count.read().unwrap(), 0);
-            assert_eq!(contract.gate_active_count.read().unwrap(), 0);
             for (index, bid) in before.iter().enumerate() {
                 assert_eq!(
                     contract

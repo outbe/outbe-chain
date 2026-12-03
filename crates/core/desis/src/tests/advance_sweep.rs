@@ -89,8 +89,6 @@ fn advance_auctions_moves_each_due_auction() {
         assert_eq!(stage(&s, REVEALING), AuctionStage::CollectingBids);
         assert_eq!(stage(&s, WAITING), AuctionStage::CollectingBids);
         let contract = s.contract::<DesisContract>();
-        assert_ne!(contract.gate_active_slot.read(&REVEALING).unwrap(), 0);
-        assert_eq!(contract.gate_active_slot.read(&WAITING).unwrap(), 0);
         assert_eq!(contract.sched_active_count.read().unwrap(), 4);
         assert_eq!(contract.sched_poll_cursor.read().unwrap(), 0);
     });
@@ -124,7 +122,7 @@ fn a_reverting_day_does_not_stop_the_other_days() {
         assert!(is_scheduled(&s, REVEALING));
         assert_eq!(
             s.contract::<DesisContract>()
-                .gate_active_slot
+                .clearing_initiated
                 .read(&REVEALING)
                 .unwrap(),
             0

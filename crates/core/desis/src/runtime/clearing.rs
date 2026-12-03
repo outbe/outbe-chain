@@ -25,46 +25,28 @@ pub fn force_clear(
     clear_inner(storage, emission_day, &snapshot, &included, &skipped).map(Some)
 }
 
-/// Poll one fan-in gate per invocation, rotating through the active set. A day
-/// runs in its own checkpoint; ordinary reverts do not block other days.
+/// Cycle `force_clear_desis` trigger, at 08:00: the day that collects bids (X−3) clears with the
+/// chains that sent them. A clearing that reverts fails the day: no later tick comes before its
+/// last clearing time.
 pub fn force_clear_desis(ctx: &BlockRuntimeContext) -> Result<()> {
-    ctx.storage.with_checkpoint(|| poll_gate(ctx))
-}
-
-fn poll_gate(ctx: &BlockRuntimeContext) -> Result<()> {
+    let now = ctx.block.timestamp;
     let storage = ctx.storage.clone();
-    let count = {
-        let contract = storage.contract::<DesisContract>();
-        contract.gate_active_count.read()?
-    };
-    if count == 0 {
-        return Ok(());
-    }
-    let contract = storage.contract::<DesisContract>();
-    let index = contract.gate_poll_cursor.read()? % count;
-    let day = contract.gate_active_at.read(&index)?.into();
-    let res = storage.with_checkpoint(|| force_clear(storage.clone(), day, ctx.block.timestamp));
-    match res {
-        Ok(_) => {}
-        Err(
-            error @ (outbe_primitives::error::PrecompileError::Revert(_)
-            | outbe_primitives::error::PrecompileError::RevertBytes(_)),
-        ) => {
-            tracing::warn!(target: "outbe::desis", %day, error = ?error, "clearing gate: skipping day");
+    for day in storage.contract::<DesisContract>().sched_active_days()? {
+        if storage.contract::<DesisContract>().read_stage(day)? != AuctionStage::CollectingBids {
+            continue;
         }
-        Err(error) => return Err(error),
+        match storage.with_checkpoint(|| force_clear(storage.clone(), day, now)) {
+            Ok(_) => {}
+            Err(
+                error @ (outbe_primitives::error::PrecompileError::Revert(_)
+                | outbe_primitives::error::PrecompileError::RevertBytes(_)),
+            ) => {
+                tracing::warn!(target: "outbe::desis", %day, error = ?error, "clearing reverted: the day fails");
+                storage.with_checkpoint(|| super::schedule::fail_day(&storage, day))?;
+            }
+            Err(error) => return Err(error),
+        }
     }
-    let remaining = contract.gate_active_count.read()?;
-    // Removal swap-pops a new day into this slot. Otherwise move past the day
-    // just polled, including one whose fan-in is not ready yet.
-    let next = if remaining == 0 {
-        0
-    } else if contract.gate_active_slot.read(&day)? == 0 {
-        index % remaining
-    } else {
-        (index + 1) % remaining
-    };
-    contract.gate_poll_cursor.write(next)?;
     Ok(())
 }
 
@@ -180,7 +162,7 @@ fn clear_inner(
         .pending_desis_limit_minor
         .write(&emission_day, U256::ZERO)?;
     contract.clearing_initiated.write(&emission_day, 0u8)?;
-    contract.remove_gate_active(emission_day)?;
+    contract.remove_sched_active(emission_day)?;
     contract.queue_intake_cleanup(emission_day)?;
 
     for &chain_id in skipped {

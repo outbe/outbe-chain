@@ -71,9 +71,9 @@ fn populated_auction(chain_count: u32) -> Calibration {
                 .auction_stage
                 .write(&day, outbe_desis::AuctionStage::CollectingBids as u8)
                 .unwrap();
-            auction.gate_active_count.write(1).unwrap();
-            auction.gate_active_at.write(&0, day.value()).unwrap();
-            auction.gate_active_slot.write(&day, 1).unwrap();
+            auction.sched_active_count.write(1).unwrap();
+            auction.sched_active_at.write(&0, day.value()).unwrap();
+            auction.sched_active_slot.write(&day, 1).unwrap();
             auction.clearing_initiated.write(&day, 1).unwrap();
             auction
                 .config_promis_load_minor
@@ -400,9 +400,9 @@ fn seed_accepted_auction(storage: StorageHandle<'_>, timestamp: u64, batches: u1
         .auction_stage
         .write(&day, outbe_desis::AuctionStage::CollectingBids as u8)
         .unwrap();
-    auction.gate_active_count.write(1).unwrap();
-    auction.gate_active_at.write(&0, day.value()).unwrap();
-    auction.gate_active_slot.write(&day, 1).unwrap();
+    auction.sched_active_count.write(1).unwrap();
+    auction.sched_active_at.write(&0, day.value()).unwrap();
+    auction.sched_active_slot.write(&day, 1).unwrap();
     auction.clearing_initiated.write(&day, 1).unwrap();
     auction
         .config_promis_load_minor
