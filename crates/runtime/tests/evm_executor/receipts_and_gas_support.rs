@@ -606,7 +606,7 @@ pub(crate) fn queue_accepted_cleanup(storage: StorageHandle<'_>, chains: u32) {
     let auction = outbe_desis::DesisContract::new(storage.clone());
     auction
         .auction_stage
-        .write(&day, outbe_desis::AuctionStage::CollectingBids as u8)
+        .write(&day, outbe_desis::AuctionStage::RevealingBids as u8)
         .unwrap();
     for chain in 1..=chains {
         accept_auction_batches(

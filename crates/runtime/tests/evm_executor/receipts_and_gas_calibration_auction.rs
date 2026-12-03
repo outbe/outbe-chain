@@ -426,7 +426,15 @@ fn seed_accepted_auction(storage: StorageHandle<'_>, timestamp: u64, batches: u1
         .reference_call_price_minor
         .write(&price, U256::from(2_000_000))
         .unwrap();
+    auction
+        .auction_stage
+        .write(&day, outbe_desis::AuctionStage::RevealingBids as u8)
+        .unwrap();
     accept_auction_batches(storage.clone(), day, 1, batches);
+    auction
+        .auction_stage
+        .write(&day, outbe_desis::AuctionStage::CollectingBids as u8)
+        .unwrap();
     for spec in outbe_cycle::tasks::ACTIVE_TASKS {
         outbe_cycle::schema::Cycle::new(storage.clone())
             .last_executed_at

@@ -80,10 +80,8 @@ fn advance_auctions_moves_each_due_auction() {
     });
     metered(&mut provider);
     StorageHandle::enter(&mut provider, |s| {
-        s.with_trigger_budget(ADVANCE_BUDGET, || {
-            runtime::advance_desis_at(&s, NOW)
-        })
-        .unwrap();
+        s.with_trigger_budget(ADVANCE_BUDGET, || runtime::advance_desis_at(&s, NOW))
+            .unwrap();
         assert_eq!(stage(&s, EMISSION_DAY), AuctionStage::CommittingBids);
         assert_eq!(stage(&s, COMMITTING), AuctionStage::RevealingBids);
         assert_eq!(stage(&s, REVEALING), AuctionStage::CollectingBids);
@@ -191,10 +189,8 @@ fn a_small_budget_stops_before_overrun_and_the_next_run_moves_the_rest() {
     StorageHandle::enter(&mut provider, |s| {
         // Below the bound of the first day: the run moves no day and spends no write.
         let before = s.gas_used().unwrap();
-        s.with_trigger_budget(commit_end - 1, || {
-            runtime::advance_desis_at(&s, NOW)
-        })
-        .unwrap();
+        s.with_trigger_budget(commit_end - 1, || runtime::advance_desis_at(&s, NOW))
+            .unwrap();
         assert!(s.gas_used().unwrap() - before < commit_end);
         assert_eq!(stage(&s, COMMITTING), AuctionStage::CommittingBids);
         assert_eq!(
@@ -267,10 +263,8 @@ fn a_brief_cancel_of_a_started_day_is_budgeted_as_a_cancel() {
         assert!(s.gas_used().unwrap() - before <= small);
         assert_eq!(stage(&s, COMMITTING), AuctionStage::CommittingBids);
 
-        s.with_trigger_budget(ADVANCE_BUDGET, || {
-            runtime::advance_desis_at(&s, NOW)
-        })
-        .unwrap();
+        s.with_trigger_budget(ADVANCE_BUDGET, || runtime::advance_desis_at(&s, NOW))
+            .unwrap();
         assert_eq!(stage(&s, COMMITTING), AuctionStage::Canceled);
     });
 }

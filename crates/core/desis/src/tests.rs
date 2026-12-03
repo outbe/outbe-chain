@@ -967,16 +967,12 @@ fn auction_starts_before_its_size() {
 fn cancel_before_the_result() {
     let mut provider = started_without_brief();
     let returned = StorageHandle::enter(&mut provider, |s| {
-        runtime::advance_desis_at(&s, ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS)
-            .unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS).unwrap();
         assert_eq!(stage_of(&s), AuctionStage::RevealingBids);
         let limit = U256::from(LOAD_MINOR - 1);
         crate::api::set_desis_limit(s.clone(), live_brief(limit, true)).unwrap();
-        runtime::advance_desis_at(
-            &s,
-            ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS + 3_600,
-        )
-        .unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS + 3_600)
+            .unwrap();
         assert_eq!(stage_of(&s), AuctionStage::Canceled);
         assert_eq!(
             s.contract::<DesisContract>()
@@ -1013,8 +1009,7 @@ fn a_brief_with_no_limit_cancels_the_started_auction() {
 fn no_brief_at_the_end_of_the_reveal_stage_cancels_the_auction() {
     let mut provider = started_without_brief();
     StorageHandle::enter(&mut provider, |s| {
-        runtime::advance_desis_at(&s, ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS)
-            .unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS).unwrap();
         runtime::advance_desis_at(&s, REVEAL_END).unwrap();
         assert_eq!(stage_of(&s), AuctionStage::Canceled);
 

@@ -50,6 +50,33 @@ pub fn force_clear_desis(ctx: &BlockRuntimeContext) -> Result<()> {
     Ok(())
 }
 
+/// Clears a collecting day in the delivery that completes its last chain. A clearing that
+/// reverts leaves the day to the 08:00 tick. Running out of gas reverts the whole delivery, so
+/// the relayer's estimate covers the clearing. A day above [`EVENT_CLEARING_MAX_BIDS`] waits for
+/// the tick.
+pub(super) fn clear_on_last_bids(
+    storage: &StorageHandle<'_>,
+    emission_day: EmissionDate,
+) -> Result<()> {
+    let contract = storage.contract::<DesisContract>();
+    if contract.read_stage(emission_day)? != AuctionStage::CollectingBids
+        || contract.day_bid_count.read(&emission_day)? > EVENT_CLEARING_MAX_BIDS
+    {
+        return Ok(());
+    }
+    let now = storage.timestamp()?.saturating_to::<u64>();
+    match storage.with_checkpoint(|| force_clear(storage.clone(), emission_day, now)) {
+        Err(
+            error @ (outbe_primitives::error::PrecompileError::Revert(_)
+            | outbe_primitives::error::PrecompileError::RevertBytes(_)),
+        ) => {
+            tracing::warn!(target: "outbe::desis", day = %emission_day, error = ?error, "clearing on the last bids reverted");
+            Ok(())
+        }
+        other => other.map(|_| ()),
+    }
+}
+
 /// Gas one COLLECTING_BIDS round asks of `chain_id`, from the busiest of its last
 /// [`CLEARING_HISTORY_DAYS`] days and never below [`CLEARING_MIN_BIDS`] bids' worth.
 pub(crate) fn clearing_run_gas(

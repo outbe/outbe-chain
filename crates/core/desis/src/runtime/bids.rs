@@ -306,7 +306,8 @@ pub fn receive_bids_message(
         Err(error) if error.pass_failure() == PassFailure::Skip => {
             ignore(&mut contract, day, src_chain_id, IGNORED_CONFLICT)
         }
-        other => other,
+        Err(error) => Err(error),
+        Ok(()) => super::clearing::clear_on_last_bids(&storage, emission_day),
     }
 }
 

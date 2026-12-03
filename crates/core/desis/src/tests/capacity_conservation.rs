@@ -70,9 +70,7 @@ fn world_selling(units: u16) -> HashMapStorageProvider {
     });
     for at in [NOW, ANCHOR + SECONDS_PER_DAY, CLEAR_AT] {
         p.set_timestamp(U256::from(at));
-        StorageHandle::enter(&mut p, |s| {
-            runtime::advance_desis_at(&s, at).unwrap()
-        });
+        StorageHandle::enter(&mut p, |s| runtime::advance_desis_at(&s, at).unwrap());
     }
     StorageHandle::enter(&mut p, |s| {
         let bids = if units > 0 {

@@ -16,10 +16,10 @@ use crate::constants::{
     BIDS_FANIN_TIMEOUT_SECS, BID_QUANTITY_FLOOR_BPS, CANCELED_BELOW_ONE_UNIT, CANCELED_LATE_START,
     CANCELED_NO_LIMIT, CANCELED_NO_TARGETS, CANCELED_UNPRICED, CLEARING_BID_GAS,
     CLEARING_FIXED_GAS, CLEARING_HISTORY_DAYS, CLEARING_MIN_BIDS, CLEARING_PAGE_GAS,
-    COMMIT_WINDOW_SECONDS, IGNORED_CONFLICT, IGNORED_NOT_FOUND, IGNORED_OBSOLETE,
-    INTEX_ISSUANCE_WINDOW_SECONDS, MAX_BID_PAGES, MAX_INTEX_AUCTION_WINNERS_PAGES,
-    MAX_PAYLOAD_ARRAY_LEN, MAX_TARGET_CHAINS, MIN_COMMIT_WINDOW_SECONDS,
-    RESULT_DELIVERY_MARGIN_SECONDS, REVEAL_WINDOW_SECONDS,
+    COMMIT_WINDOW_SECONDS, EVENT_CLEARING_MAX_BIDS, IGNORED_CONFLICT, IGNORED_NOT_FOUND,
+    IGNORED_OBSOLETE, INTEX_ISSUANCE_WINDOW_SECONDS, MAX_BID_PAGES,
+    MAX_INTEX_AUCTION_WINNERS_PAGES, MAX_PAYLOAD_ARRAY_LEN, MAX_TARGET_CHAINS,
+    MIN_COMMIT_WINDOW_SECONDS, RESULT_DELIVERY_MARGIN_SECONDS, REVEAL_WINDOW_SECONDS,
 };
 use crate::errors::DesisError;
 use crate::precompile::IDesis;
@@ -439,9 +439,9 @@ pub(crate) use algorithm::rate_lock;
 pub use bids::receive_bids_message;
 #[cfg(test)]
 pub(crate) use bids::{collect_intex_auction_bids, complete_intex_auction_bids, Inbound};
-pub use clearing::force_clear_desis;
 #[cfg(test)]
 pub(crate) use clearing::force_clear;
+pub use clearing::force_clear_desis;
 #[cfg(test)]
 pub(crate) use clearing::{
     clearing_run_gas, intex_auction_winners_page_count, intex_auction_winners_pages,

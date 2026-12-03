@@ -66,10 +66,8 @@ fn deadline_retirement_fits_budget_for_1088_and_64_accepted_bids() {
         StorageHandle::enter(&mut provider, |s| {
             let gas_before = s.gas_used().unwrap();
             let deadline = last_clearing_for(&s);
-            s.with_trigger_budget(ADVANCE_BUDGET, || {
-                runtime::advance_desis_at(&s, deadline)
-            })
-            .unwrap();
+            s.with_trigger_budget(ADVANCE_BUDGET, || runtime::advance_desis_at(&s, deadline))
+                .unwrap();
             let cost = s.gas_used().unwrap() - gas_before;
             assert!(
                 cost <= ADVANCE_DAY_BASE_GAS + ADVANCE_FAIL_GAS,

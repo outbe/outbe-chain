@@ -7,6 +7,10 @@ pub const BID_QUANTITY_FLOOR_BPS: u32 = 400;
 /// same UTC day as the dispatch.
 pub const BIDS_FANIN_TIMEOUT_SECS: u64 = 8 * 3600;
 
+/// Most bids of a day that clear in the delivery of its last bids. With every bid winning a bid
+/// costs about 6,300 gas, so 1,024 bids stay under 10,000,000 gas. A larger day clears at 08:00.
+pub const EVENT_CLEARING_MAX_BIDS: u32 = 1_024;
+
 /// Mirrors `outbe_intexfactory::targets::MAX_TARGET_CHAINS`. The work budgets of Desis are measured with this many
 /// targets, so a longer snapshot fails the day instead of the run.
 pub const MAX_TARGET_CHAINS: usize = 16;
