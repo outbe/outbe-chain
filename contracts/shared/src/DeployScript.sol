@@ -48,6 +48,7 @@ abstract contract DeployScript is Script {
         address router = abi.decode(
             _outbeCall(rpcUrl, HYPERLANE_CONTROLLER, abi.encodeCall(IHyperlaneController.icaRouter, ())), (address)
         );
+        if (router == address(0)) revert NoGovernanceAccount(domain);
         return abi.decode(
             _outbeCall(
                 rpcUrl,
