@@ -555,12 +555,17 @@ mod tests {
         (url, sent)
     }
 
+    /// The leaf at `index` of a tree in which every leaf has the same id.
+    /// The signer compares the root with its own tree, so the root is real.
     fn leaf(index: u32) -> SyncedLeaf {
+        let message_id = B256::repeat_byte(1);
+        let mut tree = crate::merkle::IncrementalMerkle::default();
+        (0..=index).for_each(|_| tree.ingest(message_id));
         SyncedLeaf {
             index,
-            message_id: B256::repeat_byte(1),
+            message_id,
             block: 1,
-            root: B256::repeat_byte(2),
+            root: tree.root(),
         }
     }
 

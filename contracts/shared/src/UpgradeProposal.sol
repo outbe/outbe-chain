@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {Script} from "forge-std/Script.sol";
 import {console} from "forge-std/console.sol";
 import {IUUPSUpgradeable} from "@shared/IUUPSUpgradeable.sol";
+import {VoteProposal} from "@shared/VoteProposal.sol";
 
 /// @title UpgradeProposal
 /// @notice Prepares an upgrade of a project's UUPS proxies on every chain of its stack: it deploys
@@ -19,7 +19,7 @@ import {IUUPSUpgradeable} from "@shared/IUUPSUpgradeable.sol";
 ///      the deployer owns some proxies and governance the others reverts. `EXECUTION_DELAY_BLOCKS`
 ///      (required for a payload, at least 50) is the number of blocks between the approval of the
 ///      vote and the first block where `applyApproved` may run the upgrades.
-abstract contract UpgradeProposal is Script {
+abstract contract UpgradeProposal is VoteProposal {
     error MixedOwnership(address proxy);
     error MissingSourceCommit();
     error NotTheDeployerKey(address deployer);
@@ -31,7 +31,6 @@ abstract contract UpgradeProposal is Script {
     }
 
     Mode internal mode;
-    string[] internal upgrades;
     mapping(uint256 chainId => bool) internal prepared;
 
     /// @dev Every proxy of the project on the selected chain, deployed or not.
@@ -47,11 +46,6 @@ abstract contract UpgradeProposal is Script {
     /// @dev The deployer of the stack. The CREATE3 addresses of its proxies depend on it.
     function _deployerAddress(uint256 pk) internal view virtual returns (address) {
         return vm.envOr("DEPLOYER_ADDRESS", vm.addr(pk));
-    }
-
-    /// @dev The blocks between the approval and the first block where `applyApproved` may run.
-    function _executionDelayBlocks() internal view virtual returns (uint256) {
-        return vm.envUint("EXECUTION_DELAY_BLOCKS");
     }
 
     /// @dev The commit the implementations are built from.
@@ -95,32 +89,16 @@ abstract contract UpgradeProposal is Script {
                 IUUPSUpgradeable(proxy).upgradeToAndCall(implementation, "");
                 console.log("upgraded with the key:", proxy);
             } else {
-                upgrades.push(_entry(proxy, implementation));
+                _record(proxy, implementation, "");
             }
         }
         vm.stopBroadcast();
     }
 
-    /// @dev The `upgradeContracts` payload of the recorded upgrades, empty if there are none.
-    function proposal() public view returns (string memory) {
-        if (upgrades.length == 0) return "";
-        string memory list = upgrades[0];
-        for (uint256 i = 1; i < upgrades.length; i++) {
-            list = string.concat(list, ",", upgrades[i]);
-        }
-        return string.concat(
-            '{"operation":"upgradeContracts","executionDelayBlocks":',
-            vm.toString(_executionDelayBlocks()),
-            ',"upgrades":[',
-            list,
-            "]}"
-        );
-    }
-
     /// @dev Prints the payload and, on its own line, the source commit. The payload cannot carry
     ///      the commit: Update rejects unknown fields.
     function printProposal() public view {
-        if (upgrades.length == 0) return;
+        if (entries.length == 0) return;
         console.log(string.concat("upgradeContracts payload: ", proposal()));
         console.log(string.concat("source commit: ", _sourceCommit()));
     }
@@ -129,17 +107,5 @@ abstract contract UpgradeProposal is Script {
         Mode found = _deployerOwns(proxy, deployer) ? Mode.Key : Mode.Vote;
         if (mode == Mode.Unknown) mode = found;
         else if (mode != found) revert MixedOwnership(proxy);
-    }
-
-    function _entry(address proxy, address implementation) internal view returns (string memory) {
-        return string.concat(
-            '{"chainId":',
-            vm.toString(block.chainid),
-            ',"proxy":"',
-            vm.toString(proxy),
-            '","implementation":"',
-            vm.toString(implementation),
-            '","callData":"0x"}'
-        );
     }
 }

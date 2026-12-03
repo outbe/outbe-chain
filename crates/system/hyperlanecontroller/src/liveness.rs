@@ -19,7 +19,8 @@ pub mod miss_reason {
     pub const ROOT: u8 = 1;
     /// A quorum named the validator in `notServing`.
     pub const NOT_SERVING: u8 = 2;
-    /// A quorum named the validator in `notDelivered`.
+    /// A quorum named the validator in `notDelivered`. This reason alone
+    /// gives no miss: the event shows it with the miss count 0.
     pub const NOT_DELIVERED: u8 = 4;
     /// The report of the validator did not name a validator that a quorum
     /// named in `notServing`.
@@ -187,13 +188,17 @@ impl HyperlaneControllerContract<'_> {
     /// `threshold` active validators signed. A validator gets a miss for each
     /// of these reasons (see [`miss_reason`]):
     /// - It has no vote at the target, or its root is not the anchor.
-    /// - At least `threshold` active validators named it in `notServing` or
-    ///   in `notDelivered` of one domain.
+    /// - At least `threshold` active validators named it in `notServing` of
+    ///   one domain.
     /// - It gave a report for a domain and did not name a validator that at
     ///   least `threshold` validators named in `notServing` of that domain.
-    ///   `notDelivered` has no such rule: the delivery check uses values of
-    ///   the agent configuration, so two honest agents can get different
-    ///   results.
+    ///
+    /// A validator that at least `threshold` active validators named in
+    /// `notDelivered` gets the reason [`miss_reason::NOT_DELIVERED`] in the
+    /// event, and no miss for it. A late delivery is not always the fault of
+    /// the validator: a recipient can refuse one validator, and all relayers
+    /// are late when more messages arrive than they deliver. The decision on
+    /// a penalty for it is open.
     ///
     /// A validator gets one miss in a round at most. [`MAX_MISSES`]
     /// consecutive misses jail it (no slash). A domain with no target or no
@@ -317,19 +322,20 @@ impl HyperlaneControllerContract<'_> {
     }
 
     /// Updates the miss count of `validator`: no reason clears it, a reason
-    /// adds one miss. Returns `true` when the validator reached
-    /// [`MAX_MISSES`] and was jailed.
+    /// adds one miss. [`miss_reason::NOT_DELIVERED`] alone is no miss: the
+    /// count goes to 0 and the event has this reason. Returns `true` when the
+    /// validator reached [`MAX_MISSES`] and was jailed.
     fn apply_reasons(
         &mut self,
         validator_set: &mut ValidatorSet<'_>,
         validator: Address,
         reasons: u8,
     ) -> Result<bool> {
-        if reasons != 0 {
+        if reasons & !miss_reason::NOT_DELIVERED != 0 {
             return self.record_miss(validator_set, validator, reasons);
         }
-        if self.miss_count.read(&validator)? != 0 {
-            self.set_miss_count(validator, 0, 0)?;
+        if reasons != 0 || self.miss_count.read(&validator)? != 0 {
+            self.set_miss_count(validator, 0, reasons)?;
         }
         Ok(false)
     }

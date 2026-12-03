@@ -3,7 +3,7 @@ use alloy_sol_types::SolEvent;
 use serde_json::{json, Value};
 
 use super::*;
-use crate::abi::IMailbox;
+use crate::abi::{IInterchainGasPaymaster, IMailbox, IPostDispatchHook};
 use crate::store::Leaf;
 use crate::sync::connect;
 use crate::sync::tests::{receipt_json, serve_json_rpc};
@@ -148,6 +148,7 @@ async fn take_in_accepts_only_messages_that_hash_to_the_leaf() {
 const VA: Address = Address::repeat_byte(0xa1);
 const MAILBOX_97: Address = Address::repeat_byte(0xb9);
 const ISM: Address = Address::repeat_byte(0x15);
+const IGP: Address = Address::repeat_byte(0x19);
 const V: Address = Address::repeat_byte(0x77);
 const W: Address = Address::repeat_byte(0x78);
 
@@ -158,6 +159,9 @@ struct Seen {
     estimate: Option<Bytes>,
     sent: u32,
     delivered: bool,
+    /// The destination gas of the `GasPayment` log of each message. 0: the
+    /// IGP has no log.
+    paid: u64,
 }
 
 /// One endpoint for the origin chain 5, the destination chain 97 and
@@ -176,6 +180,32 @@ async fn chains_rpc(
     serve_json_rpc(move |req: &Value| {
         let mut seen = seen.lock().unwrap();
         let result = match req["method"].as_str().unwrap() {
+            // The IGP: one payment for the message id of the filter.
+            "eth_getLogs" if req["params"][0]["address"] == json!(IGP) => match seen.paid {
+                0 => json!([]),
+                paid => {
+                    let topics = &req["params"][0]["topics"];
+                    let event = IInterchainGasPaymaster::GasPayment {
+                        messageId: serde_json::from_value(topics[1].clone()).unwrap(),
+                        destinationDomain: 97,
+                        gasAmount: alloy_primitives::U256::from(paid),
+                        payment: alloy_primitives::U256::from(1),
+                    };
+                    let data: LogData = event.encode_log_data();
+                    assert_eq!(topics[2], json!(data.topics()[2]));
+                    json!([{
+                        "address": IGP,
+                        "topics": data.topics(),
+                        "data": data.data,
+                        "blockNumber": "0xa",
+                        "blockHash": B256::ZERO,
+                        "transactionHash": B256::ZERO,
+                        "transactionIndex": "0x0",
+                        "logIndex": "0x0",
+                        "removed": false,
+                    }])
+                }
+            },
             "eth_getLogs" => dispatch.clone(),
             "eth_blockNumber" => json!("0x64"),
             "eth_chainId" => json!("0x61"),
@@ -212,6 +242,10 @@ async fn chains_rpc(
                 let selector: [u8; 4] = data[..4].try_into().unwrap();
                 let out = match (to, selector) {
                     (VALIDATOR_SET_ADDRESS, _) => vec![V, W].abi_encode(),
+                    // The IGP is the required hook of the origin Mailbox.
+                    (MAILBOX, IMailbox::requiredHookCall::SELECTOR) => IGP.abi_encode(),
+                    (MAILBOX, IMailbox::defaultHookCall::SELECTOR) => IGP.abi_encode(),
+                    (IGP, IPostDispatchHook::hookTypeCall::SELECTOR) => 4u32.abi_encode(),
                     (MAILBOX_97, IMailbox::deliveredCall::SELECTOR) => seen.delivered.abi_encode(),
                     (MAILBOX_97, IMailbox::recipientIsmCall::SELECTOR) => ISM.abi_encode(),
                     (ISM, IIsm::moduleTypeCall::SELECTOR) => 5u32.abi_encode(),
@@ -283,9 +317,18 @@ async fn a_message_goes_from_the_leaf_to_a_final_delivery() {
         vec!["s3+http://127.0.0.1:1/b/5".to_owned()],
         vec![bucket(&keys[2], &want).await],
     ];
-    let seen = Arc::new(std::sync::Mutex::new(Seen::default()));
+    // The gas estimate of the mock is 100,000: one half is paid.
+    let seen = Arc::new(std::sync::Mutex::new(Seen {
+        paid: 50_000,
+        ..Seen::default()
+    }));
     let other_message = raw(5, 1);
-    let logs = json!([log(&message, 10), log(&other_message, 11)]);
+    let unpaid_message = raw(5, 2);
+    let logs = json!([
+        log(&message, 10),
+        log(&other_message, 11),
+        log(&unpaid_message, 12)
+    ]);
     let url = chains_rpc(logs, validators, locations, seen.clone()).await;
 
     let dir = tempfile::tempdir().unwrap();
@@ -346,6 +389,7 @@ async fn a_message_goes_from_the_leaf_to_a_final_delivery() {
     second.tick(&mut take_in, 1_039).await.unwrap();
     assert_eq!(seen.lock().unwrap().sent, 0);
 
+    let before_send = unix_now();
     first.tick(&mut take_in, 1_001).await.unwrap();
     {
         let seen = seen.lock().unwrap();
@@ -358,8 +402,13 @@ async fn a_message_goes_from_the_leaf_to_a_final_delivery() {
         assert_eq!(&call.metadata[32..64], &[0x44; 32]);
         assert_eq!(&call.metadata[64..68], &[0; 4]);
     }
-    // The row stays until the delivery is in a final block.
-    assert_eq!(store.relay_rows(5).unwrap().len(), 1);
+    // The row stays until the delivery is in a final block. The send is an
+    // attempt, and the next look comes after the turn.
+    let rows = store.relay_rows(5).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].1.attempts, 1);
+    let after_turn = rows[0].1.next_attempt;
+    assert!(after_turn >= before_send + RELAY_TURN_SECS);
     let status = health.status_json();
     assert_eq!(status["relayer"]["delivered"], 1);
     assert_eq!(status["relayer"]["last_delivery"]["destination"], 97);
@@ -369,9 +418,12 @@ async fn a_message_goes_from_the_leaf_to_a_final_delivery() {
         "no started domain in this test"
     );
 
-    // The next tick sees the final delivery: the row goes away. The
-    // second relayer does not send a transaction after its wait.
+    // Before the end of the turn no relayer looks at the row again.
     second.tick(&mut take_in, 1_050).await.unwrap();
+    assert_eq!(store.relay_rows(5).unwrap().len(), 1);
+    // The tick after the turn sees the final delivery: the row goes away.
+    // The second relayer does not send a transaction after its wait.
+    second.tick(&mut take_in, after_turn + 60).await.unwrap();
     assert!(store.relay_rows(5).unwrap().is_empty());
     assert_eq!(seen.lock().unwrap().sent, 1);
 
@@ -384,6 +436,19 @@ async fn a_message_goes_from_the_leaf_to_a_final_delivery() {
         block: 11,
     };
     store.commit_batch(5, &[(1, next)], &[], 11).unwrap();
+    // The destination chain does not run: the row waits, and this is no
+    // failed attempt.
+    let only_origin = Chains::default();
+    only_origin.insert(chains.get(5).unwrap());
+    let no_destination = Relayer {
+        chains: only_origin,
+        ..relayer(V)
+    };
+    no_destination.tick(&mut take_in, 2_000).await.unwrap();
+    let rows = store.relay_rows(5).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(!rows[0].1.dropped && rows[0].1.attempts == 0);
+
     let foreign = Chains::default();
     for (domain, mailbox) in [(5, MAILBOX), (97, MAILBOX_97)] {
         foreign.insert(Arc::new(Chain::new(
@@ -404,4 +469,21 @@ async fn a_message_goes_from_the_leaf_to_a_final_delivery() {
     assert_eq!(rows.len(), 1);
     assert!(rows[0].1.dropped && rows[0].1.attempts == 0);
     assert_eq!(seen.lock().unwrap().sent, 1);
+    assert_eq!(health.status_json()["relayer"]["underpaid"], 0);
+
+    // The sender of the next message did not pay the IGP: the relayer drops
+    // the message at once and sends nothing.
+    seen.lock().unwrap().paid = 0;
+    let unpaid = Leaf {
+        message_id: message_id(&unpaid_message),
+        block: 12,
+    };
+    store.commit_batch(5, &[(2, unpaid)], &[], 12).unwrap();
+    relayer(V).tick(&mut take_in, 3_000).await.unwrap();
+    relayer(V).tick(&mut take_in, 3_100).await.unwrap();
+    let rows = store.relay_rows(5).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows[1].1.dropped && rows[1].1.attempts == 0);
+    assert_eq!(seen.lock().unwrap().sent, 1);
+    assert_eq!(health.status_json()["relayer"]["underpaid"], 1);
 }

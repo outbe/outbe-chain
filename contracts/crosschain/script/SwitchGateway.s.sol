@@ -1,55 +1,55 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.30;
 
-import {Script} from "forge-std/Script.sol";
 import {console2} from "forge-std/console2.sol";
 
 import {Create3Factory} from "@shared/Create3Factory.sol";
-import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
 import {SALT_VERSION} from "@shared/SaltVersion.sol";
+import {VoteProposal} from "@shared/VoteProposal.sol";
 
-/// @dev Switches the bridge's active gateway, i.e. the cross-chain protocol
-///      (LayerZero <-> Hyperlane), via `bridge.setGateway`. The target adapter must already be
-///      deployed (1_DeployAdapters). The script derives its CREATE3 address from the salt.
-///      Applications are unaffected. They keep talking to the same bridge.
+/// @dev Prints the vote that switches the bridge's active gateway, i.e. the cross-chain protocol
+///      (LayerZero <-> Hyperlane), on every listed chain: `bridge.setGateway` as an upgrade to the
+///      bridge's current implementation. The
+///      target adapter must already be deployed. Applications keep talking to the same bridge.
+///      Messages in flight through the previous adapter are dropped on arrival and must be sent
+///      again through the new gateway.
 ///
-/// Run on EVERY chain consistently. Messages already in flight through the previous adapter are
-/// dropped on arrival (the bridge rejects them). They must be sent again from the source through
-/// the new gateway.
-///
-/// Governance owns the bridge, and a gateway switch is a governance proposal. This script works
-/// only while the deployer owns the bridge (a hub deployed with `KEEP_DEPLOYER_AS_OWNER`).
-///
-/// Required env (DEPLOYER_PK must be the bridge owner):
-///   DEPLOYER_PK, CONTRACT_SALT (default SALT_VERSION), CREATE3_FACTORY_ADDRESS, ACTIVE_GATEWAY ("lz" | "hyperlane").
-contract SwitchGateway is Script {
+/// Env: `DEPLOYER_ADDRESS` (fixes the CREATE3 addresses), `CONTRACT_SALT` (default SALT_VERSION),
+///   `CREATE3_FACTORY_ADDRESS`, `ACTIVE_GATEWAY` ("lz" | "hyperlane"), `EXECUTION_DELAY_BLOCKS`, and
+///   `RPC_URLS` (comma-separated; unset means the `--rpc-url` chain only).
+contract SwitchGateway is VoteProposal {
     function run() public {
-        uint256 deployerPk = vm.envUint("DEPLOYER_PK");
-        string memory salt = vm.envOr("CONTRACT_SALT", SALT_VERSION);
-        address factory = vm.envAddress("CREATE3_FACTORY_ADDRESS");
-        string memory active = vm.envString("ACTIVE_GATEWAY");
-        address deployer = vm.addr(deployerPk);
+        string[] memory rpcs = vm.envOr("RPC_URLS", ",", new string[](0));
+        if (rpcs.length == 0) {
+            switchGateway();
+        } else {
+            for (uint256 i = 0; i < rpcs.length; i++) {
+                vm.createSelectFork(rpcs[i]);
+                switchGateway();
+            }
+        }
+        console2.log(string.concat("upgradeContracts payload: ", proposal()));
+    }
 
-        address bridgeAddr = _compute(factory, salt, deployer, "ERC7786Bridge");
-        bytes32 gateway = keccak256(bytes(active));
+    /// @dev Records the switch of the current chain.
+    function switchGateway() public {
+        address deployer = vm.envAddress("DEPLOYER_ADDRESS");
+        bytes32 gateway = keccak256(bytes(vm.envString("ACTIVE_GATEWAY")));
         require(
             gateway == keccak256("lz") || gateway == keccak256("hyperlane"), "ACTIVE_GATEWAY must be lz or hyperlane"
         );
         string memory label = gateway == keccak256("hyperlane") ? "HyperlaneGatewayAdapter" : "LayerZeroGatewayAdapter";
-        address adapter = _compute(factory, salt, deployer, label);
-
-        vm.startBroadcast(deployerPk);
-        ERC7786Bridge(bridgeAddr).setGateway(adapter);
-        vm.stopBroadcast();
-
-        console2.log("active gateway switched to:", label, adapter);
+        address adapter = _compute(deployer, label);
+        require(adapter.code.length != 0, "the adapter is not deployed on this chain");
+        address bridge = _compute(deployer, "ERC7786Bridge");
+        require(bridge.code.length != 0, "the bridge is not deployed on this chain");
+        bytes memory call = abi.encodeWithSelector(bytes4(keccak256("setGateway(address)")), adapter);
+        _recordOwnerCall(deployer, bridge, call);
     }
 
-    function _compute(address factory, string memory salt, address deployer, string memory label)
-        internal
-        view
-        returns (address)
-    {
-        return Create3Factory(factory).predict(deployer, keccak256(abi.encodePacked(label, salt)));
+    function _compute(address deployer, string memory label) internal view returns (address) {
+        string memory salt = vm.envOr("CONTRACT_SALT", SALT_VERSION);
+        return Create3Factory(vm.envAddress("CREATE3_FACTORY_ADDRESS"))
+            .predict(deployer, keccak256(abi.encodePacked(label, salt)));
     }
 }

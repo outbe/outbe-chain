@@ -65,6 +65,12 @@ interface IMailbox {
 
     /// @dev Verifies `message` with the recipient ISM and delivers it to the recipient.
     function process(bytes calldata metadata, bytes calldata message) external payable;
+
+    /// @dev The hook that the Mailbox calls for every message.
+    function requiredHook() external view returns (address);
+
+    /// @dev The hook that the Mailbox calls when the sender gives no hook.
+    function defaultHook() external view returns (address);
 }
 
 interface IMessageRecipient {
@@ -94,6 +100,22 @@ interface IMerkleTreeHook {
     function mailbox() external view returns (address);
 
     function deployedBlock() external view returns (uint256);
+}
+
+/// @dev The hook views that a relayer reads to find the IGP of a Mailbox.
+interface IPostDispatchHook {
+    /// @dev `IPostDispatchHook.HookTypes`: 2 is an aggregation hook, 4 is an IGP.
+    function hookType() external view returns (uint8);
+}
+
+/// @dev An aggregation hook: the hooks that it calls for a message.
+interface IAggregationHook {
+    function hooks(bytes calldata message) external view returns (address[] memory);
+}
+
+/// @dev The payment event of the InterchainGasPaymaster.
+interface IInterchainGasPaymaster {
+    event GasPayment(bytes32 indexed messageId, uint32 indexed destinationDomain, uint256 gasAmount, uint256 payment);
 }
 
 /// @dev The ISM views that a relayer reads on the destination chain.

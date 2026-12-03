@@ -61,6 +61,8 @@ pub struct ValidatorHealth {
     pub miss_count: AtomicU64,
     /// `process` transactions of this relayer that a block included.
     delivered: AtomicU64,
+    /// Messages that the relayer dropped: the sender did not pay the IGP.
+    underpaid: AtomicU64,
     store: Arc<Store>,
     state: Mutex<State>,
 }
@@ -73,6 +75,7 @@ impl ValidatorHealth {
             last_submit_time: AtomicU64::new(0),
             miss_count: AtomicU64::new(0),
             delivered: AtomicU64::new(0),
+            underpaid: AtomicU64::new(0),
             store,
             state: Mutex::default(),
         }
@@ -93,7 +96,7 @@ impl ValidatorHealth {
         self.state().submit_error = Some(redact_urls(&error));
     }
 
-    /// Records a `process` transaction of this relayer that a block included.
+    /// Records a `process` transaction that this relayer sent.
     pub fn record_delivery(
         &self,
         origin: u32,
@@ -109,6 +112,11 @@ impl ValidatorHealth {
             "tx": tx,
             "time": unix_now(),
         }));
+    }
+
+    /// Counts a message that the relayer dropped for its IGP payment.
+    pub fn record_underpaid(&self) {
+        self.underpaid.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Records the native balance of `H` on the chain of `domain`.
@@ -304,6 +312,7 @@ impl ValidatorHealth {
             "last_submit_error": submit_error,
             "relayer": {
                 "delivered": self.delivered.load(Ordering::Relaxed),
+                "underpaid": self.underpaid.load(Ordering::Relaxed),
                 "last_delivery": last_delivery,
             },
             "domains": domains,

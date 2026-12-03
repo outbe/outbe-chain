@@ -33,8 +33,7 @@ interface IIntexAuctionTargetRouter {
         uint32 indexed emissionDay, uint32 nextPage, uint32 totalPages, bytes errorData
     );
 
-    /// @notice Emitted when a run sends no page: too little gas, a failed send, or a clearing start with too
-    ///         little gas. `errorData` is empty when no send failed.
+    /// @notice Emitted when a run sends no page and fails for a reason other than a lack of gas.
     event IntexAuctionBidsSendFailed(uint32 indexed emissionDay, uint32 nextPage, uint32 totalPages, bytes errorData);
 
     /// @notice Emitted when a whole message of Outbe arrives and the router does nothing with it.
@@ -81,6 +80,8 @@ interface IIntexAuctionTargetRouter {
     /// @notice `sendIntexAuctionBids` called for a day whose relay never started or has already finished.
     /// @param emissionDay Emission day (yyyymmdd).
     error NoIntexAuctionBidsToSend(uint32 emissionDay);
+    /// @notice A bids round has too little gas to send a single page.
+    error IntexAuctionBidsSendOutOfGas(uint32 emissionDay, uint16 nextPage, uint16 totalPages);
     /// @notice No parked proceeds route at `idx`.
     error NoSuchFailedIntexAuctionProceedsSend(uint256 idx);
     /// @notice `retryIntexSeriesCallNoticeApply` called for a series with nothing waiting in its slot.

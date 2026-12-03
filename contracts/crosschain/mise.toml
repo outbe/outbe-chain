@@ -40,10 +40,10 @@ forge script script/DeployAll.s.sol:DeployAll --rpc-url "$NETWORK" --broadcast -
 '''
 
 [tasks.switch-gateway]
-description = "Switch the bridge active gateway / protocol (ACTIVE_GATEWAY=lz|hyperlane)"
+description = "Print the vote that switches the bridge active gateway (ACTIVE_GATEWAY=lz|hyperlane)"
 run = '''
 set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
-forge script script/SwitchGateway.s.sol:SwitchGateway --rpc-url "$NETWORK" --broadcast --slow --legacy -vvv --skip-simulation
+forge script script/SwitchGateway.s.sol:SwitchGateway --rpc-url "$NETWORK" -vvv
 '''
 
 # LayerZero-only maintenance: skip a stuck inbound nonce on the adapter so it stops blocking later messages.

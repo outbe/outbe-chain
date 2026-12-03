@@ -14,24 +14,25 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use alloy_eips::BlockId;
 use alloy_network::EthereumWallet;
-use alloy_primitives::{Address, B256};
+use alloy_primitives::{Address, B256, U256};
 use alloy_provider::{DynProvider, Provider};
 use alloy_sol_types::SolCall;
 use eyre::Result;
+use futures::stream::{self, StreamExt};
 use tracing::{debug, error, info, warn};
 
-use crate::abi::IValidatorSet;
+use crate::abi::{IHyperlaneController, IValidatorSet};
 use crate::client::eth_call;
 use crate::errors::RelayError;
 use crate::http::health::ValidatorHealth;
 use crate::store::{RelayRow, Store};
 use crate::sync::{finalized_block, Origin};
-use crate::validator::liveness::VALIDATOR_SET_ADDRESS;
+use crate::validator::liveness::{HYPERLANE_CONTROLLER_ADDRESS, VALIDATOR_SET_ADDRESS};
 use crate::validator::signer::DomainSigner;
 
 use deliver::{
-    announced, delivered, is_contract, metadata, multisig_ism, process, turn_position, Chain,
-    Chains, RELAY_TURN_SECS,
+    announced, cancel_stuck, delivered, is_contract, metadata, multisig_ism, paid_gas, process,
+    turn_position, Chain, Chains, MAX_IN_POOL, RELAY_TURN_SECS,
 };
 use fetch::{Fetcher, Quorum, Want};
 use message::{message_id, Message};
@@ -50,10 +51,23 @@ enum Outcome {
     /// Nothing to do now: another relayer has the turn, or the delivery
     /// waits for a final block.
     Wait,
+    /// The relayer sent the `process` transaction. The send is an attempt:
+    /// the next look comes after the turn and reads `delivered`.
+    Sent,
     /// The attempt failed. `fast`: only the validator signatures are missing.
     Retry { fast: bool, reason: String },
     /// The message can never be delivered: no more attempts.
     Drop(String),
+}
+
+/// What all looks of one tick share.
+struct Round<'a> {
+    now: u64,
+    /// The active validators: they give the delivery order.
+    active: &'a [Address],
+    /// The sender whose messages need no payment: the ICA router of Outbe
+    /// sends the messages of the controller.
+    free_sender: Option<B256>,
 }
 
 fn unix_now() -> u64 {
@@ -131,6 +145,7 @@ impl Relayer {
             Ok(wei) => self.health.set_balance(domain, wei),
             Err(error) => debug!(domain, %error, "balance read failed"),
         }
+        self.cancel_stuck_all().await;
         // A take-in error must not stop the rows that are already in the queue.
         let endpoint = (chain.endpoint(), chain.providers.len());
         if let Err(error) = take_in
@@ -156,25 +171,40 @@ impl Relayer {
             )
             .await?;
             let active = IValidatorSet::getActiveValidatorsCall::abi_decode_returns(&out)?;
-            for (index, row) in rows {
-                if !due(&row) {
-                    continue;
+            let round = &Round {
+                now,
+                active: &active,
+                free_sender: self.free_sender(&chain).await?,
+            };
+            // The looks run at the same time: the reads of one message do
+            // not delay the next one. The sends to one chain go one at a
+            // time (`send_lock`), in the order in which the looks get there.
+            // The results come back in the queue order.
+            let looks =
+                rows.into_iter()
+                    .filter(|(_, row)| due(row))
+                    .map(|(index, row)| async move {
+                        let id = message_id(&row.message);
+                        if row.dropped {
+                            self.look_at_dropped(index, row, id, now).await;
+                            return None;
+                        }
+                        // As upstream, every error counts as a failed attempt,
+                        // also an RPC error: the relayer does not sort the errors.
+                        let outcome = match self.look(index, &row, id, round).await {
+                            Ok(outcome) => outcome,
+                            Err(error) => Outcome::Retry {
+                                fast: false,
+                                reason: format!("{error:#}"),
+                            },
+                        };
+                        Some((index, row, id, outcome))
+                    });
+            let mut looks = stream::iter(looks).buffered(MAX_IN_POOL as usize);
+            while let Some(look) = looks.next().await {
+                if let Some((index, row, id, outcome)) = look {
+                    self.record(index, row, id, outcome)?;
                 }
-                let id = message_id(&row.message);
-                if row.dropped {
-                    self.look_at_dropped(index, row, id, now).await;
-                    continue;
-                }
-                // As upstream, every error counts as a failed attempt, also
-                // an RPC error: the relayer does not sort the errors.
-                let outcome = match self.look(index, &row, id, now, &active).await {
-                    Ok(outcome) => outcome,
-                    Err(error) => Outcome::Retry {
-                        fast: false,
-                        reason: format!("{error:#}"),
-                    },
-                };
-                self.record(index, row, id, outcome)?;
             }
         }
         let now = unix_now();
@@ -225,6 +255,21 @@ impl Relayer {
                 self.store.delete_relay(domain, index)
             }
             Outcome::Wait => Ok(()),
+            Outcome::Sent => {
+                row.attempts += 1;
+                match backoff(row.attempts, false, id) {
+                    // Not before the end of the turn: the transaction may
+                    // still be in the pool.
+                    Some(pause) => {
+                        row.next_attempt = unix_now() + pause.as_secs().max(RELAY_TURN_SECS)
+                    }
+                    None => {
+                        row.dropped = true;
+                        error!(domain, index, %id, attempts = row.attempts, "message dropped after the last send; anyone can still deliver it by hand");
+                    }
+                }
+                self.store.put_relay(domain, index, &row)
+            }
             Outcome::Retry { fast, reason } => {
                 row.attempts += 1;
                 match backoff(row.attempts, fast, id) {
@@ -263,24 +308,37 @@ impl Relayer {
         index: u32,
         row: &RelayRow,
         id: B256,
-        now: u64,
-        active: &[Address],
+        round: &Round<'_>,
     ) -> Result<Outcome> {
         let message = Message::decode(&row.message)?;
+        // As upstream, a message to a chain that does not run is no failed
+        // attempt: the row waits for the chain.
+        // ponytail: such a row is in the queue count of the take-in; give it its
+        // own state if such messages delay the take-in of the history.
         let Some(dest) = self.chains.get(message.destination) else {
-            return Ok(Outcome::Retry {
-                fast: false,
-                reason: format!("destination domain {} does not run", message.destination),
-            });
+            debug!(domain = self.origin.domain, index, %id, destination = message.destination, "destination chain does not run");
+            return Ok(Outcome::Wait);
         };
         // After an error the next look reads from the next endpoint.
         let rotate = |error| {
             dest.rotate();
             error
         };
-        let my_turn = self.my_turn(&dest, row, id, now, active);
+        let my_turn = self.my_turn(&dest, row, id, round.now, round.active);
         if let ControlFlow::Break(outcome) = my_turn.await.map_err(rotate)? {
             return Ok(outcome);
+        }
+        // Before the other reads: a message with no payment costs one read.
+        let paid = match round.free_sender == Some(message.sender) {
+            true => None,
+            false => Some(self.paid(index, id, message.destination).await?),
+        };
+        if paid == Some(U256::ZERO) {
+            self.health.record_underpaid();
+            return Ok(Outcome::Drop(format!(
+                "no gas payment for domain {} at the IGP of domain {}",
+                message.destination, self.origin.domain
+            )));
         }
         let ism = self.controller_ism(&dest, &message, &row.message);
         let (validators, threshold) = match ism.await.map_err(rotate)? {
@@ -293,13 +351,90 @@ impl Relayer {
             ControlFlow::Break(outcome) => return Ok(outcome),
         };
         let metadata = metadata(self.origin.hook, root, index, &signatures);
-        let sent = process(&dest, &self.wallet, metadata, &row.message);
-        if let Some(hash) = sent.await.map_err(rotate)? {
-            self.health
-                .record_delivery(self.origin.domain, index, message.destination, hash);
-            info!(domain = self.origin.domain, index, %id, destination = message.destination, %hash, "message delivered; waiting for a final block");
+        self.send(&dest, index, row, metadata, paid).await
+    }
+
+    /// Sends the `process` transaction of the message of `row` to `dest`.
+    async fn send(
+        &self,
+        dest: &Chain,
+        index: u32,
+        row: &RelayRow,
+        metadata: Vec<u8>,
+        paid: Option<U256>,
+    ) -> Result<Outcome> {
+        let (domain, destination) = (self.origin.domain, dest.origin.domain);
+        let id = message_id(&row.message);
+        match process(dest, &self.wallet, metadata, &row.message, paid).await {
+            Ok(Some(hash)) => {
+                self.health
+                    .record_delivery(domain, index, destination, hash);
+                info!(domain, index, %id, destination, %hash, "delivery sent");
+                Ok(Outcome::Sent)
+            }
+            Ok(None) => Ok(Outcome::Wait),
+            Err(error) if matches!(error.downcast_ref(), Some(RelayError::Underpaid { .. })) => {
+                self.health.record_underpaid();
+                Ok(Outcome::Drop(format!("{error:#}")))
+            }
+            // After an error the next look reads from the next endpoint.
+            Err(error) => {
+                dest.rotate();
+                Err(error)
+            }
         }
-        Ok(Outcome::Wait)
+    }
+
+    /// Cancels on every chain a transaction of `H` that stays in the pool.
+    /// Such a transaction stops every later transaction of `H` on its chain,
+    /// so this runs also with no message to send.
+    async fn cancel_stuck_all(&self) {
+        for dest in self.chains.all() {
+            if let Err(error) = cancel_stuck(&dest, &self.wallet).await {
+                warn!(
+                    domain = self.origin.domain,
+                    chain = dest.origin.domain,
+                    error = format!("{error:#}"),
+                    "check of the transactions in the pool failed"
+                );
+                dest.rotate();
+            }
+        }
+    }
+
+    /// The sender whose messages from `origin` need no payment: the ICA
+    /// router of Outbe. It sends the messages of the controller.
+    async fn free_sender(&self, origin: &Chain) -> Result<Option<B256>> {
+        if !origin.outbe {
+            return Ok(None);
+        }
+        let call = IHyperlaneController::icaRouterCall {}.abi_encode();
+        let out = eth_call(
+            &self.outbe,
+            HYPERLANE_CONTROLLER_ADDRESS,
+            call,
+            BlockId::latest(),
+        );
+        let router = IHyperlaneController::icaRouterCall::abi_decode_returns(&out.await?)?;
+        Ok(Some(router.into_word()))
+    }
+
+    /// The destination gas that the sender of the message at `index` paid to
+    /// the IGP of the origin chain.
+    async fn paid(&self, index: u32, id: B256, destination: u32) -> Result<U256> {
+        let domain = self.origin.domain;
+        let origin = self.chains.get(domain).ok_or(RelayError::NoChain(domain))?;
+        let leaf = self
+            .store
+            .leaf(domain, index)?
+            .ok_or(RelayError::NoDispatch {
+                domain,
+                index,
+                block: 0,
+            })?;
+        paid_gas(&origin, id, destination, leaf.block)
+            .await
+            .inspect_err(|_| origin.rotate())
     }
 
     /// The checks before a send. `Break`: the message is delivered, or this

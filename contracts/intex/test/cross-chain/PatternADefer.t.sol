@@ -86,6 +86,17 @@ contract StubAuctionWithBids {
     }
 }
 
+/// @notice Bridge whose send burns every unit of gas it gets, so a page send runs out of gas.
+contract GasBurningBridge {
+    function quote(bytes calldata, bytes calldata, bytes[] calldata) external pure returns (uint256) {
+        return 0;
+    }
+
+    function sendMessage(bytes calldata, bytes calldata, bytes[] calldata) external payable returns (bytes32) {
+        while (true) {}
+    }
+}
+
 /// @title PatternADeferTest
 /// @notice Behavioural coverage of Pattern A on `IntexAuctionTargetRouter`. The inbound clearing/call notice
 ///         handlers fire an outbound relay (bids batch / owners bridge). The relay parks on
@@ -237,6 +248,56 @@ contract PatternADeferTest is CrossChainTest {
         _assertStopEvents(vm.getRecordedLogs(), 0, 0, 1);
 
         assertEq(bridge.lastPayload().length, 0, "nothing was sent, so nothing was reported");
+    }
+
+    function test_a_delivery_without_gas_for_a_page_reverts() public {
+        stubAuction.setBidCount(130);
+        vm.deal(address(bnbRouter), 10 ether);
+
+        bytes memory returned = _deliverClearingStartWithGas(1_000_000);
+
+        assertEq(bytes4(returned), IIntexAuctionTargetRouter.IntexAuctionBidsSendOutOfGas.selector);
+        _assertNothingLeft();
+        assertEq(bridge.lastPayload().length, 0, "nothing was sent");
+    }
+
+    function test_a_delivery_whose_page_send_runs_out_of_gas_reverts() public {
+        vm.deal(address(bnbRouter), 10 ether);
+        vm.etch(address(bridge), address(new GasBurningBridge()).code);
+
+        bytes memory returned = _deliverClearingStartWithGas(4_500_000);
+
+        assertEq(bytes4(returned), IIntexAuctionTargetRouter.IntexAuctionBidsSendOutOfGas.selector);
+        _assertNothingLeft();
+    }
+
+    function test_a_push_without_gas_for_a_page_reverts() public {
+        vm.deal(address(bnbRouter), 10 ether);
+
+        (bool pushed, bytes memory returned) = address(bnbRouter).call{gas: 600_000}(
+            abi.encodeCall(IntexAuctionTargetRouter.sendIntexAuctionBids, (SERIES_ID_DAY))
+        );
+
+        assertFalse(pushed);
+        assertEq(bytes4(returned), IIntexAuctionTargetRouter.IntexAuctionBidsSendOutOfGas.selector);
+        _assertNothingLeft();
+        assertEq(bridge.lastPayload().length, 0, "nothing was sent");
+    }
+
+    function _deliverClearingStartWithGas(uint256 gas) internal returns (bytes memory returned) {
+        bytes memory packet = BridgeMsgCodec.encodeIntexAuctionClearingStart(SERIES_ID_DAY);
+        vm.prank(outbeIca);
+        bool delivered;
+        (delivered, returned) =
+            address(bnbRouter).call{gas: gas}(abi.encodeCall(IntexAuctionTargetRouter.receiveFromOutbe, (packet)));
+        assertFalse(delivered, "the delivery reverts");
+    }
+
+    function _assertNothingLeft() internal view {
+        (uint16 nextPage, uint16 totalPages, bool done) = bnbRouter.getIntexAuctionBidsSendState(SERIES_ID_DAY);
+        assertEq(nextPage, 0, "no page left");
+        assertEq(totalPages, 0, "the span rolled back");
+        assertFalse(done, "the day stays open");
     }
 
     /// @dev A run that sent some pages but whose pause cannot leave gives only the pause failure.
