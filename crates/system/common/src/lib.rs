@@ -8,6 +8,7 @@ pub mod admin_transfer;
 pub mod asset_type;
 pub mod call_bins;
 pub mod call_breach;
+pub mod crosschain_bridge;
 pub mod day_pass;
 pub mod emission;
 pub mod errors;
