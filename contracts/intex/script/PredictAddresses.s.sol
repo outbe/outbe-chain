@@ -8,6 +8,6 @@ import {DeployAll} from "./DeployAll.s.sol";
 ///      Env: `DEPLOYER_ADDRESS` (the deployer namespaces the salt), `CREATE3_FACTORY_ADDRESS`, `CONTRACT_SALT`.
 contract PredictAddresses is DeployAll {
     function run() public view override {
-        logStack(stack(vm.envAddress("DEPLOYER_ADDRESS")));
+        logAddresses(addresses(create3Factory(), saltVersion(), vm.envAddress("DEPLOYER_ADDRESS")));
     }
 }

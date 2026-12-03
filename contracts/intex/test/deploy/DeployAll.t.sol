@@ -68,9 +68,9 @@ contract DeployAllTest is Test {
     function test_DeployAll_PutsEachProxyAtItsPredictedAddressOwnedByGovernance() public {
         script.deployWith(PK, _config(false));
 
-        IntexCreate3.Stack memory s = script.stack(deployer);
+        IntexScript.Stack memory s = script.addresses(address(factory), SALT, deployer);
         assertEq(s.intexNFT1155, factory.predict(deployer, Create3Label.salt(IntexCreate3.INTEX_NFT1155, SALT)));
-        address[5] memory proxies = IntexCreate3.proxies(s);
+        address[5] memory proxies = script.proxies(s);
         for (uint256 i = 0; i < proxies.length; i++) {
             assertGt(proxies[i].code.length, 0, "deployed");
             assertEq(Ownable(proxies[i]).owner(), OUTBE_ICA, "governance owns it from initialize");
@@ -79,7 +79,7 @@ contract DeployAllTest is Test {
 
     function test_DeployAll_LinksEveryContractToThePredictedOthers() public {
         script.deployWith(PK, _config(false));
-        IntexCreate3.Stack memory s = script.stack(deployer);
+        IntexScript.Stack memory s = script.addresses(address(factory), SALT, deployer);
 
         IntexNFT1155 nft = IntexNFT1155(s.intexNFT1155);
         assertEq(nft.intexAuctionTargetRouter(), s.intexAuctionTargetRouter);
@@ -94,13 +94,13 @@ contract DeployAllTest is Test {
 
     function test_DeployAll_OnOutbeTheFactoriesBurnTheUnits() public {
         script.deployWith(PK, _config(true));
-        IntexNFT1155 nft = IntexNFT1155(script.stack(deployer).intexNFT1155);
+        IntexNFT1155 nft = IntexNFT1155(script.addresses(address(factory), SALT, deployer).intexNFT1155);
         assertEq(nft.intexFactory(), INTEX_FACTORY);
         assertEq(nft.gemFactory(), GEM_FACTORY);
     }
 
     function test_DeployAll_SetsTheRemoteRouterOfEveryOtherChainInInitialize() public {
-        address nftRouter = script.stack(deployer).intexNFT1155Router;
+        address nftRouter = script.addresses(address(factory), SALT, deployer).intexNFT1155Router;
         bytes memory remote = InteroperableAddress.formatEvmV1(REMOTE_CHAIN_ID, nftRouter);
         vm.recordLogs();
 
@@ -122,7 +122,7 @@ contract DeployAllTest is Test {
     }
 
     function test_DeployAll_SetsTheEscrowAssetInInitialize() public {
-        address escrow = script.stack(deployer).escrowAdapter;
+        address escrow = script.addresses(address(factory), SALT, deployer).escrowAdapter;
         vm.expectEmit(true, true, true, true, escrow);
         emit IEscrowAdapter.IntexAuctionAssetSet(address(compact), address(wcoen), 18);
 
@@ -154,7 +154,7 @@ contract DeployAllTest is Test {
         DeployAll.Config memory c = _config(false);
         c.transport.outbeIca = address(0xBAD);
 
-        IntexCreate3.Stack memory s = script.stack(deployer);
+        IntexScript.Stack memory s = script.addresses(address(factory), SALT, deployer);
         vm.expectRevert(
             abi.encodeWithSelector(DeployScript.LinkMismatch.selector, s.intexAuctionTargetRouter, "outbeIca")
         );

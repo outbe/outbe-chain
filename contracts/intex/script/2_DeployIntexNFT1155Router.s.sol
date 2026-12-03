@@ -12,12 +12,9 @@ import {IntexScript} from "./IntexScript.sol";
 ///      kept. DeployAll runs it.
 contract DeployIntexNFT1155Router is IntexScript {
     /// @dev Requires an active broadcast from the deployer of `s`; `owner` owns the proxy.
-    function deployIntexNFT1155Router(
-        address owner,
-        IntexCreate3.Stack memory s,
-        address bridge,
-        uint256[] memory remoteChainIds
-    ) public {
+    function deployIntexNFT1155Router(address owner, Stack memory s, address bridge, uint256[] memory remoteChainIds)
+        public
+    {
         if (s.intexNFT1155Router.code.length != 0) return;
         _deployProxy(
             IntexCreate3.INTEX_NFT1155_ROUTER,
@@ -28,7 +25,7 @@ contract DeployIntexNFT1155Router is IntexScript {
     }
 
     /// @dev The router at the same address on each other chain.
-    function remoteRouters(IntexCreate3.Stack memory s, uint256[] memory remoteChainIds)
+    function remoteRouters(Stack memory s, uint256[] memory remoteChainIds)
         public
         view
         returns (RemoteRouter[] memory routers)

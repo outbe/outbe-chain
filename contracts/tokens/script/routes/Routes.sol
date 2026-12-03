@@ -8,6 +8,7 @@ import {USDT} from "../../src/canonical/USDT.sol";
 import {WCOEN} from "../../src/canonical/WCOEN.sol";
 import {BridgeableERC20Stable} from "../../src/synthetic/BridgeableERC20Stable.sol";
 import {SyntheticWCOEN} from "../../src/synthetic/SyntheticWCOEN.sol";
+import {TokensCreate3} from "../TokensCreate3.sol";
 
 /// @dev One route, ready to deploy on the connected chain. `_tokenInitCode` supplies its token.
 struct Route {
@@ -32,7 +33,7 @@ abstract contract Routes is BaseRoute {
         // `CANONICAL_USDT_TOKEN` at the issuer's USDT on a real network. Leave it unset on a
         // testnet, where the script deploys the mock below instead.
         RouteSpec memory usdt = RouteSpec({
-            tokenLabel: "USDT",
+            tokenLabel: TokensCreate3.USDT,
             canonicalOnOutbe: false,
             canonicalTokenEnv: "CANONICAL_USDT_TOKEN",
             syntheticTokenEnv: "",
@@ -42,7 +43,7 @@ abstract contract Routes is BaseRoute {
 
         // The same shape as USDT: canonical USDC on the external chain, ERC-7802 synthetic on Outbe.
         RouteSpec memory usdc = RouteSpec({
-            tokenLabel: "USDC",
+            tokenLabel: TokensCreate3.USDC,
             canonicalOnOutbe: false,
             canonicalTokenEnv: "CANONICAL_USDC_TOKEN",
             syntheticTokenEnv: "",
@@ -53,7 +54,7 @@ abstract contract Routes is BaseRoute {
         // The mirror image of USDT: canonical WCOEN on Outbe, ERC-7802 synthetic on the external chain. Its canonical
         // side is the real wrapper over COEN, not a mock, so nothing is minted.
         RouteSpec memory wcoen = RouteSpec({
-            tokenLabel: "WCOEN",
+            tokenLabel: TokensCreate3.WCOEN,
             canonicalOnOutbe: true,
             canonicalTokenEnv: "CANONICAL_WCOEN_TOKEN",
             syntheticTokenEnv: "",
@@ -63,7 +64,7 @@ abstract contract Routes is BaseRoute {
 
         // The same shape as USDC, in euros: canonical EURC on the external chain, ERC-7802 synthetic on Outbe.
         RouteSpec memory eurc = RouteSpec({
-            tokenLabel: "EURC",
+            tokenLabel: TokensCreate3.EURC,
             canonicalOnOutbe: false,
             canonicalTokenEnv: "CANONICAL_EURC_TOKEN",
             syntheticTokenEnv: "",
@@ -80,63 +81,6 @@ abstract contract Routes is BaseRoute {
         revert UnknownRoute(label);
     }
 
-    /// @dev The owner is the deployer with `KEEP_DEPLOYER_AS_OWNER`, otherwise governance (see
-    ///      DeployScript). Each route adopts the token its env names on the side where it is canonical.
-    function config(address deployer) public returns (Config memory c) {
-        c.remoteChainIds = vm.envUint("REMOTE_CHAIN_IDS", ",");
-        _requireDeclaredChain(c.remoteChainIds);
-        c.owner = vm.envOr("KEEP_DEPLOYER_AS_OWNER", false) ? deployer : governanceOwner();
-        c.hub = vm.envAddress("BRIDGE_ADDRESS");
-        c.tokens = adoptedTokens();
-        c.mintRecipient = vm.envOr("INITIAL_MINT_RECIPIENT", address(0));
-        if (c.mintRecipient == address(0)) c.mintRecipient = deployer;
-        c.mintAmount = vm.envOr("INITIAL_MINT_AMOUNT", uint256(1_000_000_000e6));
-    }
-
-    /// @dev Per route, the token its env names on the side where it is canonical (or synthetic), or 0.
-    function adoptedTokens() public view returns (address[] memory tokens) {
-        Route[] memory list = routes();
-        tokens = new address[](list.length);
-        for (uint256 i = 0; i < list.length; i++) {
-            RouteSpec memory spec = list[i].spec;
-            tokens[i] = vm.envOr(_isCanonicalHere(spec) ? spec.canonicalTokenEnv : spec.syntheticTokenEnv, address(0));
-        }
-    }
-
-    /// @dev Prints the token and the bridge of every route; `tokens` as in `adoptedTokens`.
-    function logRoutes(address factory, string memory salt, address deployer, address[] memory tokens) public view {
-        Route[] memory list = routes();
-        for (uint256 i = 0; i < list.length; i++) {
-            (address token, address tokenBridge) = routeAddresses(factory, salt, deployer, list[i].spec, tokens[i]);
-            _logRoute(list[i].spec.tokenLabel, token, tokenBridge);
-        }
-    }
-
-    /// @dev Requires an active broadcast from `deployer`.
-    function deployAll(address factory, string memory salt, address deployer, Config memory c) public {
-        Route[] memory list = routes();
-        for (uint256 i = 0; i < list.length; i++) {
-            deployRoute(factory, salt, deployer, list[i], c.tokens[i], c);
-        }
-    }
-
-    function deployRoute(
-        address factory,
-        string memory salt,
-        address deployer,
-        Route memory route,
-        address configured,
-        Config memory c
-    ) public returns (address token, address tokenBridge) {
-        (token, tokenBridge) = _deployRoute(factory, salt, deployer, route.spec, configured, c);
-
-        // Bootstrap the mock on first deploy. Keyed on `totalSupply` rather than on "was just deployed", so a re-run
-        // does not mint twice. USDT, USDC and EURC share the mock surface, so one cast covers all three.
-        if (route.mintsCanonicalMock && _isCanonicalHere(route.spec) && USDT(token).totalSupply() == 0) {
-            USDT(token).mint(c.mintRecipient, c.mintAmount);
-        }
-    }
-
     // ================================================== Init code ==================================================
 
     function _tokenInitCode(RouteSpec memory spec, bool canonical, address tokenBridge)
@@ -145,16 +89,16 @@ abstract contract Routes is BaseRoute {
         returns (bytes memory)
     {
         bytes32 label = keccak256(bytes(spec.tokenLabel));
-        if (label == keccak256("USDT")) {
+        if (label == keccak256(bytes(TokensCreate3.USDT))) {
             return canonical ? type(USDT).creationCode : _stableInitCode("USDT", 840, tokenBridge);
         }
-        if (label == keccak256("USDC")) {
+        if (label == keccak256(bytes(TokensCreate3.USDC))) {
             return canonical ? type(USDC).creationCode : _stableInitCode("USDC", 840, tokenBridge);
         }
-        if (label == keccak256("EURC")) {
+        if (label == keccak256(bytes(TokensCreate3.EURC))) {
             return canonical ? type(EURC).creationCode : _stableInitCode("EURC", 978, tokenBridge);
         }
-        if (label == keccak256("WCOEN")) {
+        if (label == keccak256(bytes(TokensCreate3.WCOEN))) {
             return canonical
                 ? type(WCOEN).creationCode
                 : abi.encodePacked(type(SyntheticWCOEN).creationCode, abi.encode(tokenBridge, outbeChainId()));

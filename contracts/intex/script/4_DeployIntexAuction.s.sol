@@ -9,7 +9,7 @@ import {IntexScript} from "./IntexScript.sol";
 ///      the collection. A proxy that already exists is kept. DeployAll runs it.
 contract DeployIntexAuction is IntexScript {
     /// @dev Requires an active broadcast from the deployer of `s`; `owner` owns the proxy.
-    function deployIntexAuction(address owner, IntexCreate3.Stack memory s) public {
+    function deployIntexAuction(address owner, Stack memory s) public {
         if (s.intexAuction.code.length != 0) return;
         _deployProxy(
             IntexCreate3.INTEX_AUCTION,

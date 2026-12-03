@@ -201,21 +201,4 @@ abstract contract BaseRoute is DeployScript {
         if (spec.syntheticSource == SyntheticSource.Erc7802) return ERC20Router.TokenBridgeMode.BurnMint;
         return ERC20Router.TokenBridgeMode.IssuerBurnMint;
     }
-
-    /// @dev The token and the bridge of `spec`; `configured` is a token to adopt, or 0.
-    function routeAddresses(
-        address factory,
-        string memory salt,
-        address deployer,
-        RouteSpec memory spec,
-        address configured
-    ) public view returns (address token, address tokenBridge) {
-        token = configured != address(0) ? configured : Create3Label.predict(factory, deployer, spec.tokenLabel, salt);
-        tokenBridge = Create3Label.predict(factory, deployer, TokensCreate3.bridgeLabel(spec.tokenLabel), salt);
-    }
-
-    function _logRoute(string memory label, address token, address tokenBridge) internal pure {
-        _logAddress(string.concat(label, "_ADDRESS"), token);
-        _logAddress(string.concat(label, "_BRIDGE_ADDRESS"), tokenBridge);
-    }
 }

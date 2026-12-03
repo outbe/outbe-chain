@@ -8,6 +8,6 @@ import {DeployAll} from "./DeployAll.s.sol";
 ///      `CONTRACT_SALT`.
 contract PredictAddresses is DeployAll {
     function run() public view override {
-        logHub(predictHub(create3Factory(), saltVersion(), vm.envAddress("DEPLOYER_ADDRESS")));
+        logAddresses(addresses(create3Factory(), saltVersion(), vm.envAddress("DEPLOYER_ADDRESS")));
     }
 }

@@ -67,7 +67,7 @@ contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
         vm.stopBroadcast();
 
         checkHub(hub, c);
-        logHub(hub);
+        logAddresses(hub);
         console2.log("=== DeployAll complete ===");
     }
 
@@ -101,14 +101,14 @@ contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
     }
 
     /// @dev Every proxy of the hub at its CREATE3 address, deployed or not; the gateway is unknown.
-    function predictHub(address factory, string memory salt, address deployer) public view returns (Hub memory hub) {
+    function addresses(address factory, string memory salt, address deployer) public view returns (Hub memory hub) {
         hub.bridge = Create3Label.predict(factory, deployer, CrosschainCreate3.BRIDGE, salt);
         hub.hl = Create3Label.predict(factory, deployer, CrosschainCreate3.HYPERLANE_ADAPTER, salt);
         hub.lz = Create3Label.predict(factory, deployer, CrosschainCreate3.LAYER_ZERO_ADAPTER, salt);
     }
 
     /// @dev Prints the bridge and each adapter that `hub` holds.
-    function logHub(Hub memory hub) public pure {
+    function logAddresses(Hub memory hub) public pure {
         _logAddress("BRIDGE_ADDRESS", hub.bridge);
         if (hub.hl != address(0)) _logAddress("HYPERLANE_GATEWAY_ADAPTER_ADDRESS", hub.hl);
         if (hub.lz != address(0)) _logAddress("LAYER_ZERO_GATEWAY_ADAPTER_ADDRESS", hub.lz);

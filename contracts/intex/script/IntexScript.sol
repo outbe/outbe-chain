@@ -13,9 +13,30 @@ abstract contract IntexScript is DeployScript {
     error AddressMismatch(string label, address predicted, address deployed);
     error NoOutbeAccount(uint32 domain);
 
-    /// @dev The five Intex proxies of `deployer` on this chain, deployed or not.
-    function stack(address deployer) public view returns (IntexCreate3.Stack memory) {
-        return IntexCreate3.stack(create3Factory(), deployer, saltVersion());
+    /// @dev The five proxies of one deployer and salt.
+    struct Stack {
+        address intexNFT1155;
+        address intexNFT1155Router;
+        address escrowAdapter;
+        address intexAuction;
+        address intexAuctionTargetRouter;
+    }
+
+    /// @dev The five Intex proxies of `deployer` at their CREATE3 addresses, deployed or not.
+    function addresses(address factory, string memory salt, address deployer) public view returns (Stack memory) {
+        return Stack({
+            intexNFT1155: Create3Label.predict(factory, deployer, IntexCreate3.INTEX_NFT1155, salt),
+            intexNFT1155Router: Create3Label.predict(factory, deployer, IntexCreate3.INTEX_NFT1155_ROUTER, salt),
+            escrowAdapter: Create3Label.predict(factory, deployer, IntexCreate3.ESCROW_ADAPTER, salt),
+            intexAuction: Create3Label.predict(factory, deployer, IntexCreate3.INTEX_AUCTION, salt),
+            intexAuctionTargetRouter: Create3Label.predict(
+                factory, deployer, IntexCreate3.INTEX_AUCTION_TARGET_ROUTER, salt
+            )
+        });
+    }
+
+    function proxies(Stack memory s) public pure returns (address[5] memory) {
+        return [s.intexNFT1155, s.intexNFT1155Router, s.escrowAdapter, s.intexAuction, s.intexAuctionTargetRouter];
     }
 
     /// @dev The Interchain Account of Outbe on this chain, Outbe included. HyperlaneController must

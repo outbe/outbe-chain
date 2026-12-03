@@ -30,7 +30,7 @@ contract DeployIntexAuctionTargetRouter is IntexScript {
     }
 
     /// @dev Requires an active broadcast from the deployer of `s`; `owner` owns the proxy.
-    function deployIntexAuctionTargetRouter(address owner, IntexCreate3.Stack memory s, Transport memory t) public {
+    function deployIntexAuctionTargetRouter(address owner, Stack memory s, Transport memory t) public {
         if (s.intexAuctionTargetRouter.code.length != 0) return;
         _deployProxy(
             IntexCreate3.INTEX_AUCTION_TARGET_ROUTER,

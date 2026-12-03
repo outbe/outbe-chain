@@ -57,7 +57,7 @@ contract DeployAllTest is Test {
     /// @dev PredictAddresses prints what the deploy prints.
     function test_Predict_MatchesTheDeploy() public {
         DeployAll.Hub memory hub = script.deployHub(factory, SALT, address(script), c);
-        DeployAll.Hub memory predicted = script.predictHub(factory, SALT, address(script));
+        DeployAll.Hub memory predicted = script.addresses(factory, SALT, address(script));
 
         assertEq(predicted.bridge, hub.bridge, "bridge");
         assertEq(predicted.hl, hub.hl, "Hyperlane adapter");

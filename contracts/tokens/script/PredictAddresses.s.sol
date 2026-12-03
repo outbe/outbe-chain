@@ -9,6 +9,8 @@ import {DeployAll} from "./DeployAll.s.sol";
 ///      each route's `canonicalTokenEnv`.
 contract PredictAddresses is DeployAll {
     function run() public view override {
-        logRoutes(create3Factory(), saltVersion(), vm.envAddress("DEPLOYER_ADDRESS"), adoptedTokens());
+        (address[] memory tokens, address[] memory bridges) =
+            addresses(create3Factory(), saltVersion(), vm.envAddress("DEPLOYER_ADDRESS"), adoptedTokens());
+        logAddresses(tokens, bridges);
     }
 }

@@ -55,9 +55,9 @@ contract DeployAll is DeployScript, DeployRouter, DeploySolverEscrow, DeployAuct
         deployAll(factory, salt, deployer, c);
         vm.stopBroadcast();
 
-        address[5] memory s = stack(factory, salt, deployer);
+        address[5] memory s = addresses(factory, salt, deployer);
         checkStack(s, c);
-        logStack(s);
+        logAddresses(s);
         console2.log("=== DeployAll complete ===");
     }
 
@@ -91,7 +91,7 @@ contract DeployAll is DeployScript, DeployRouter, DeploySolverEscrow, DeployAuct
     }
 
     /// @dev The five intent proxies of `deployer`, the Router last.
-    function stack(address factory, string memory salt, address deployer) public view returns (address[5] memory) {
+    function addresses(address factory, string memory salt, address deployer) public view returns (address[5] memory) {
         return [
             Create3Label.predict(factory, deployer, IntentCreate3.AUCTION, salt),
             Create3Label.predict(factory, deployer, IntentCreate3.SOLVER_ESCROW, salt),
@@ -101,8 +101,8 @@ contract DeployAll is DeployScript, DeployRouter, DeploySolverEscrow, DeployAuct
         ];
     }
 
-    /// @dev Prints every proxy of `s` (see stack).
-    function logStack(address[5] memory s) public pure {
+    /// @dev Prints every proxy of `s` (see addresses).
+    function logAddresses(address[5] memory s) public pure {
         _logAddress("INTENT_AUCTION_ADDRESS", s[0]);
         _logAddress("SOLVER_ESCROW_ADDRESS", s[1]);
         _logAddress("ROUTER_ALLOCATOR_ADDRESS", s[2]);
@@ -110,7 +110,7 @@ contract DeployAll is DeployScript, DeployRouter, DeploySolverEscrow, DeployAuct
         _logAddress("INTENT_ROUTER_ADDRESS", s[4]);
     }
 
-    /// @dev Reverts unless every proxy of `s` (see stack) holds the links, settings and
+    /// @dev Reverts unless every proxy of `s` (see addresses) holds the links, settings and
     ///      owner that `c` asks for.
     function checkStack(address[5] memory s, Config memory c) public view {
         (address auction, address escrow, address routerAllocator, address solverAllocator, address router) =
