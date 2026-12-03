@@ -65,12 +65,13 @@ contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
     }
 
     function config(address deployer) public returns (Config memory c) {
+        c.remoteChainIds = vm.envOr("REMOTE_CHAIN_IDS", ",", new uint256[](0));
+        _requireDeclaredChain(c.remoteChainIds);
         c.owner = vm.envOr("KEEP_DEPLOYER_AS_OWNER", false) ? deployer : governanceOwner();
         c.lzEndpoint = vm.envOr("LZ_ENDPOINT", address(0));
         c.mailbox = vm.envOr("HYPERLANE_MAILBOX", address(0));
         require(c.lzEndpoint != address(0) || c.mailbox != address(0), "set LZ_ENDPOINT and/or HYPERLANE_MAILBOX");
         c.active = vm.envOr("ACTIVE_GATEWAY", string(""));
-        c.remoteChainIds = vm.envOr("REMOTE_CHAIN_IDS", ",", new uint256[](0));
         if (c.lzEndpoint != address(0)) c.remoteEids = vm.envOr("REMOTE_EIDS", ",", new uint256[](0));
     }
 

@@ -44,13 +44,12 @@ struct RouteSpec {
 ///      also puts each bridge at the same address on every chain, so the script knows every peer
 ///      before the remote chain is deployed.
 ///
-/// Required env: `DEPLOYER_PK`, `CONTRACT_SALT` (default `SALT_VERSION`), `BRIDGE_ADDRESS`, `OUTBE_CHAIN_ID`, `EXTERNAL_CHAIN_ID`,
-///   `REMOTE_CHAIN_IDS`, and `OUTBE_RPC_URL` on a chain other than Outbe unless `KEEP_DEPLOYER_AS_OWNER` is true.
+/// Required env: `DEPLOYER_PK`, `CONTRACT_SALT` (default `SALT_VERSION`), `BRIDGE_ADDRESS`, `OUTBE_CHAIN_ID`,
+///   `REMOTE_CHAIN_IDS` (this chain must be Outbe or one of them), and `OUTBE_RPC_URL` on a chain other than Outbe unless `KEEP_DEPLOYER_AS_OWNER` is true.
 /// Optional env: `CREATE3_FACTORY_ADDRESS`, `KEEP_DEPLOYER_AS_OWNER`, the route's `canonicalTokenEnv`, `INITIAL_MINT_AMOUNT`,
 ///   `INITIAL_MINT_RECIPIENT`.
 abstract contract BaseRoute is DeployScript {
     error MissingCode(address target);
-    error UndeclaredChain(uint256 chainId);
     error SyntheticTokenNotSet(string env);
 
     // ================================================ Env accessors ================================================
@@ -124,22 +123,6 @@ abstract contract BaseRoute is DeployScript {
         if (target.code.length == 0) revert MissingCode(target);
     }
 
-    /// @dev Nothing may be deployed onto a chain the operator did not declare as one end of a route. A wrong
-    ///      `--rpc-url` is a mistake, not a deployment. Without this check, the connected chain
-    ///      would silently count as "not Outbe", i.e. as the external end. Then a full set of
-    ///      contracts would land on it.
-    function _requireDeclaredChain() internal view {
-        if (!_isGuardedChain()) revert UndeclaredChain(block.chainid);
-    }
-
-    function _isGuardedChain() internal view returns (bool) {
-        uint256 externalChainId = vm.envOr("EXTERNAL_CHAIN_ID", uint256(0));
-        if (externalChainId != 0 && block.chainid == externalChainId) return true;
-
-        uint256 outbeChainId = vm.envOr("OUTBE_CHAIN_ID", uint256(0));
-        return outbeChainId != 0 && block.chainid == outbeChainId;
-    }
-
     // =================================================== Deploy ====================================================
 
     /// @dev Creation code plus constructor arguments of the token that this chain holds for `spec`.
@@ -159,7 +142,7 @@ abstract contract BaseRoute is DeployScript {
         internal
         returns (address token, address tokenBridge)
     {
-        _requireDeclaredChain();
+        _requireDeclaredChain(vm.envUint("REMOTE_CHAIN_IDS", ","));
 
         bool canonical = _isCanonicalHere(spec);
         address hub = vm.envAddress("BRIDGE_ADDRESS");

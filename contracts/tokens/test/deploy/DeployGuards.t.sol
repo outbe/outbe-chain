@@ -7,7 +7,7 @@ import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-Interope
 import {Create3Factory} from "@shared/Create3Factory.sol";
 import {DeployScript} from "@shared/DeployScript.sol";
 import {CROSSCHAIN_BRIDGE} from "@precompiles/ICrosschainBridge.sol";
-import {RouteSpec, BaseRoute} from "../../script/routes/BaseRoute.sol";
+import {RouteSpec} from "../../script/routes/BaseRoute.sol";
 import {Route} from "../../script/routes/Routes.sol";
 import {DeployAll} from "../../script/DeployAll.s.sol";
 import {BridgeableERC20} from "../../src/synthetic/BridgeableERC20.sol";
@@ -17,7 +17,7 @@ import {MockERC7786Bridge} from "../mocks/MockERC7786Bridge.sol";
 
 contract DeployHarness is DeployAll {
     function exposedRequireDeclaredChain() external view {
-        _requireDeclaredChain();
+        _requireDeclaredChain(vm.envUint("REMOTE_CHAIN_IDS", ","));
     }
 
     function exposedDeployRoute(address factory, string memory salt, RouteSpec memory spec)
@@ -108,14 +108,14 @@ contract DeployGuardsTest is Test {
     function test_DeclaredChainGuard_RevertsOnUndeclaredChain() public {
         vm.chainId(UNDECLARED_CHAIN);
 
-        vm.expectRevert(abi.encodeWithSelector(BaseRoute.UndeclaredChain.selector, UNDECLARED_CHAIN));
+        vm.expectRevert(abi.encodeWithSelector(DeployScript.UndeclaredChain.selector, UNDECLARED_CHAIN));
         deploy.exposedRequireDeclaredChain();
     }
 
     function test_DeclaredChainGuard_RevertsOnMainnet() public {
         vm.chainId(1);
 
-        vm.expectRevert(abi.encodeWithSelector(BaseRoute.UndeclaredChain.selector, uint256(1)));
+        vm.expectRevert(abi.encodeWithSelector(DeployScript.UndeclaredChain.selector, uint256(1)));
         deploy.exposedRequireDeclaredChain();
     }
 
@@ -127,10 +127,10 @@ contract DeployGuardsTest is Test {
         Route memory usdt = deploy.routeByLabel("USDT");
         Route memory wcoen = deploy.routeByLabel("WCOEN");
 
-        vm.expectRevert(abi.encodeWithSelector(BaseRoute.UndeclaredChain.selector, UNDECLARED_CHAIN));
+        vm.expectRevert(abi.encodeWithSelector(DeployScript.UndeclaredChain.selector, UNDECLARED_CHAIN));
         deploy.deployRoute(address(factory), SALT, usdt);
 
-        vm.expectRevert(abi.encodeWithSelector(BaseRoute.UndeclaredChain.selector, UNDECLARED_CHAIN));
+        vm.expectRevert(abi.encodeWithSelector(DeployScript.UndeclaredChain.selector, UNDECLARED_CHAIN));
         deploy.deployRoute(address(factory), SALT, wcoen);
     }
 

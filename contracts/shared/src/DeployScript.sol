@@ -14,6 +14,7 @@ abstract contract DeployScript is Script {
     error NoGovernanceAccount(uint32 domain);
     error LinkMismatch(address proxy, string link);
     error NoCreate3Factory(address factory);
+    error UndeclaredChain(uint256 chainId);
 
     /// @dev The factory on the current chain: a script that visits several chains reads it on each.
     function create3Factory() public view virtual returns (address factory) {
@@ -57,6 +58,15 @@ abstract contract DeployScript is Script {
             '"},"latest"]'
         );
         return abi.decode(vm.rpc(rpcUrl, "eth_call", params), (address));
+    }
+
+    /// @dev Refuses a chain that is neither Outbe nor one of `remoteChainIds`, so a wrong RPC deploys nothing.
+    function _requireDeclaredChain(uint256[] memory remoteChainIds) internal view {
+        if (onOutbe()) return;
+        for (uint256 i = 0; i < remoteChainIds.length; i++) {
+            if (remoteChainIds[i] == block.chainid) return;
+        }
+        revert UndeclaredChain(block.chainid);
     }
 
     /// @dev The read-back after a deploy: each link, setting and owner of a proxy must hold.

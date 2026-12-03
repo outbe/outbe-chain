@@ -17,8 +17,8 @@ import {DeployRoutes} from "./1_DeployRoutes.s.sol";
 /// on every chain produces the same addresses. Each bridge gets its peers in the constructor, so no
 /// wiring step follows.
 ///
-/// Required env: `DEPLOYER_PK`, `CONTRACT_SALT` (default `SALT_VERSION`), `BRIDGE_ADDRESS`, `OUTBE_CHAIN_ID`, `EXTERNAL_CHAIN_ID`,
-///   `REMOTE_CHAIN_IDS`. A chain other than Outbe also reads the bridge owner from Outbe (`OUTBE_RPC_URL`).
+/// Required env: `DEPLOYER_PK`, `CONTRACT_SALT` (default `SALT_VERSION`), `BRIDGE_ADDRESS`, `OUTBE_CHAIN_ID`,
+///   `REMOTE_CHAIN_IDS` (this chain must be Outbe or one of them). A chain other than Outbe also reads the bridge owner from Outbe (`OUTBE_RPC_URL`).
 /// Optional env: `KEEP_DEPLOYER_AS_OWNER`, `INITIAL_MINT_AMOUNT`, `INITIAL_MINT_RECIPIENT`.
 contract DeployAll is DeployRoutes {
     function run() public override {

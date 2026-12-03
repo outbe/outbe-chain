@@ -59,12 +59,14 @@ contract DeployAll is DeployScript, DeployRouter, DeploySolverEscrow, DeployAuct
     }
 
     function config(address deployer) public returns (Config memory) {
+        uint256[] memory remoteChainIds = vm.envUint("REMOTE_CHAIN_IDS", ",");
+        _requireDeclaredChain(remoteChainIds);
         return Config({
             owner: vm.envOr("KEEP_DEPLOYER_AS_OWNER", false) ? deployer : governanceOwner(),
             compact: vm.envAddress("COMPACT_ADDRESS"),
             bridge: vm.envAddress("BRIDGE_ADDRESS"),
             collateralBps: vm.envOr("COLLATERAL_BPS", uint256(1000)),
-            remoteChainIds: vm.envUint("REMOTE_CHAIN_IDS", ","),
+            remoteChainIds: remoteChainIds,
             auction: auctionSettings()
         });
     }
