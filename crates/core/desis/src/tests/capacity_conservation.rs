@@ -113,7 +113,7 @@ fn world_selling(units: u16) -> HashMapStorageProvider {
     p
 }
 
-fn gate(p: &mut HashMapStorageProvider) -> Result<()> {
+fn gate(p: &mut HashMapStorageProvider) -> Result<bool> {
     p.set_timestamp(U256::from(CLEAR_AT));
     StorageHandle::enter(p, |s| {
         runtime::force_clear_desis(&BlockRuntimeContext::new(

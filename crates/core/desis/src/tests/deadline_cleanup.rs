@@ -240,6 +240,37 @@ fn a_clearing_that_reverts_at_the_force_clear_tick_fails_the_day() {
 }
 
 #[test]
+fn the_force_clear_tick_clears_one_day_per_run() {
+    with_storage(|s| {
+        open_clearing(&s, 2);
+        let next_day = EmissionDate::new(
+            outbe_system_common::time::next_date_key(EMISSION_DAY.value()).unwrap(),
+        );
+        brief_at(&s, next_day, 2 * LOAD_MINOR, true);
+        let mut contract = s.contract::<DesisContract>();
+        contract.push_sched_active(next_day).unwrap();
+        contract
+            .write_stage(next_day, AuctionStage::CollectingBids)
+            .unwrap();
+        // Without their clearing data both clearings revert.
+        contract.clearing_initiated.write(&EMISSION_DAY, 0).unwrap();
+        let failed = |s: &StorageHandle| {
+            [EMISSION_DAY, next_day]
+                .into_iter()
+                .filter(|&day| {
+                    s.contract::<DesisContract>().read_stage(day).unwrap() == AuctionStage::Failed
+                })
+                .count()
+        };
+
+        assert!(!force_clear_tick(&s, fanin_end()).unwrap());
+        assert_eq!(failed(&s), 1);
+        assert!(force_clear_tick(&s, fanin_end() + 2).unwrap());
+        assert_eq!(failed(&s), 2);
+    });
+}
+
+#[test]
 fn a_clearing_armed_after_the_halt_of_the_chain_waits_for_the_chains() {
     with_storage(|s| {
         brief_at(&s, EMISSION_DAY, 2 * LOAD_MINOR, true);

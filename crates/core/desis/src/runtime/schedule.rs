@@ -10,18 +10,19 @@ use sweep::Sweep;
 
 mod sweep;
 
-/// Cycle `advance_desis` trigger: takes the emission days whose auction is due, then
+/// Cycle `advance_desis` trigger, at 00:00: takes the emission days whose auction is due, then
 /// advances every scheduled day that has a due step.
 /// Each day runs in its own checkpoint. A day that reverts is retried on a later pass.
-/// The sweep stops before a day whose due steps the rest of the trigger budget cannot pay for.
-pub fn advance_desis(ctx: &BlockRuntimeContext) -> Result<()> {
+/// The sweep stops before a day whose due steps the rest of the trigger budget cannot pay for
+/// and returns `false`, so the Cycle runs it again in the next block.
+pub fn advance_desis(ctx: &BlockRuntimeContext) -> Result<bool> {
     let genesis_day = timestamp_to_date_key(ctx.block.genesis_timestamp);
     ctx.storage
         .with_checkpoint(|| take_due_days(&ctx.storage, genesis_day, ctx.block.timestamp))?;
     advance_desis_at(&ctx.storage, ctx.block.timestamp)
 }
 
-pub(crate) fn advance_desis_at(storage: &StorageHandle<'_>, now: u64) -> Result<()> {
+pub(crate) fn advance_desis_at(storage: &StorageHandle<'_>, now: u64) -> Result<bool> {
     storage.with_checkpoint(|| poll_schedule(storage, now))
 }
 
@@ -58,20 +59,22 @@ pub(crate) fn take_due_days(storage: &StorageHandle<'_>, genesis_day: u32, now: 
     Ok(())
 }
 
-fn poll_schedule(storage: &StorageHandle<'_>, now: u64) -> Result<()> {
+fn poll_schedule(storage: &StorageHandle<'_>, now: u64) -> Result<bool> {
     let contract = storage.contract::<DesisContract>();
     let count = contract.sched_active_count.read()?;
     if count == 0 {
-        return Ok(());
+        return Ok(true);
     }
     let cursor = contract.sched_poll_cursor.read()?;
     let mut sweep = Sweep::new(cursor % count, count);
     let mut next = 0;
+    let mut reached_all = true;
     while let Some(index) = sweep.next() {
         let day = contract.sched_active_at.read(&index)?.into();
         if !budget_pays_for(storage, due_work_gas(&contract, day, now)?)? {
             // The next run starts with the days that this run did not reach.
             next = index;
+            reached_all = false;
             break;
         }
         match storage.with_checkpoint(|| advance_day(storage, day, now)) {
@@ -90,7 +93,7 @@ fn poll_schedule(storage: &StorageHandle<'_>, now: u64) -> Result<()> {
     if next != cursor {
         contract.sched_poll_cursor.write(next)?;
     }
-    Ok(())
+    Ok(reached_all)
 }
 
 /// Whether the rest of the trigger budget pays for `gas`. A run outside a trigger scope has no budget.
@@ -472,7 +475,8 @@ fn return_unused_desis_limit(
 /// Arm the clearing from the Desis Limit: convert raw PROMIS to whole Intex
 /// units, start the fan-in gate and broadcast the collecting-bids stage. The fan-in ends
 /// [`BIDS_FANIN_TIMEOUT_SECS`] after the start of the hour that arms it: 08:00 for a day armed in
-/// the hour of its reveal end, and at least 7 hours for a day armed later.
+/// the hour of its reveal end. A day armed later gets at least 7 hours, so the 08:00 tick
+/// passes it and it clears only when all its chains report.
 fn arm_clearing(storage: &StorageHandle<'_>, emission_day: EmissionDate, now: u64) -> Result<()> {
     let contract = storage.contract::<DesisContract>();
     let config = contract.read_auction_config(emission_day)?;

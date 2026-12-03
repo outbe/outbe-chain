@@ -3,19 +3,30 @@
 use super::clearing::{fetch_targets, force_clear, partition_chains};
 use super::*;
 
-/// Cycle `force_clear_desis` trigger, at 08:00: the day that collects bids (X−3) clears with the
-/// chains that sent them. A clearing that reverts fails the day, since it would revert again.
-pub fn force_clear_desis(ctx: &BlockRuntimeContext) -> Result<()> {
+/// Cycle `force_clear_desis` trigger, at 08:00: a day that collects bids clears with the chains
+/// that sent them, one day per run. A clearing that reverts fails the day, since it would revert
+/// again. Returns `false` while another collecting day is left, so the Cycle runs it again in the
+/// next block.
+pub fn force_clear_desis(ctx: &BlockRuntimeContext) -> Result<bool> {
     let storage = ctx.storage.clone();
+    let mut done = false;
     for day in storage.contract::<DesisContract>().sched_active_days()? {
         if storage.contract::<DesisContract>().read_stage(day)? != AuctionStage::CollectingBids {
             continue;
         }
-        if !try_clear(&storage, day, ctx.block.timestamp)? {
-            storage.with_checkpoint(|| schedule::fail_day(&storage, day))?;
+        if done {
+            return Ok(false);
         }
+        done = match try_clear(&storage, day, ctx.block.timestamp)? {
+            Clearing::Cleared => true,
+            Clearing::NotDue => false,
+            Clearing::Reverted => {
+                storage.with_checkpoint(|| schedule::fail_day(&storage, day))?;
+                true
+            }
+        };
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Clears a collecting day in the delivery that completes its last chain. A clearing that
@@ -59,16 +70,29 @@ fn event_clearing_fits(storage: &StorageHandle<'_>, emission_day: EmissionDate) 
     Ok(pairs.len() <= EVENT_CLEARING_MAX_PAIRS)
 }
 
-/// Runs `force_clear` in a checkpoint. `false` when it reverted, which rolls the clearing back.
-fn try_clear(storage: &StorageHandle<'_>, emission_day: EmissionDate, now: u64) -> Result<bool> {
+/// What a clearing attempt did.
+enum Clearing {
+    Cleared,
+    NotDue,
+    /// The clearing reverted and rolled back.
+    Reverted,
+}
+
+/// Runs `force_clear` in a checkpoint.
+fn try_clear(
+    storage: &StorageHandle<'_>,
+    emission_day: EmissionDate,
+    now: u64,
+) -> Result<Clearing> {
     match storage.with_checkpoint(|| force_clear(storage.clone(), emission_day, now)) {
-        Ok(_) => Ok(true),
+        Ok(Some(_)) => Ok(Clearing::Cleared),
+        Ok(None) => Ok(Clearing::NotDue),
         Err(
             error @ (outbe_primitives::error::PrecompileError::Revert(_)
             | outbe_primitives::error::PrecompileError::RevertBytes(_)),
         ) => {
             tracing::warn!(target: "outbe::desis", day = %emission_day, error = ?error, "clearing reverted");
-            Ok(false)
+            Ok(Clearing::Reverted)
         }
         Err(error) => Err(error),
     }

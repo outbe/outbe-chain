@@ -389,7 +389,7 @@ fn relay_bids(s: &StorageHandle, chain: u32, n: u8, rate: u32) {
 }
 
 /// Runs the Cycle tick of 08:00 at `timestamp`.
-fn force_clear_tick(s: &StorageHandle, timestamp: u64) -> outbe_primitives::error::Result<()> {
+fn force_clear_tick(s: &StorageHandle, timestamp: u64) -> outbe_primitives::error::Result<bool> {
     use outbe_primitives::block::{BlockContext, BlockRuntimeContext};
     let ctx = BlockRuntimeContext::new(
         BlockContext {
@@ -1209,7 +1209,9 @@ fn start_at(
             Err(outbe_primitives::error::PrecompileError::SubCall(
                 outbe_primitives::storage::SubCallError::NotAvailable,
             )) if !router => {}
-            result => result.unwrap(),
+            result => {
+                result.unwrap();
+            }
         }
         (
             s.contract::<DesisContract>()

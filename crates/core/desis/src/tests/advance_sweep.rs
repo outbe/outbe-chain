@@ -189,8 +189,9 @@ fn a_small_budget_stops_before_overrun_and_the_next_run_moves_the_rest() {
     StorageHandle::enter(&mut provider, |s| {
         // Below the bound of the first day: the run moves no day and spends no write.
         let before = s.gas_used().unwrap();
-        s.with_trigger_budget(commit_end - 1, || runtime::advance_desis_at(&s, NOW))
-            .unwrap();
+        assert!(!s
+            .with_trigger_budget(commit_end - 1, || runtime::advance_desis_at(&s, NOW))
+            .unwrap());
         assert!(s.gas_used().unwrap() - before < commit_end);
         assert_eq!(stage(&s, COMMITTING), AuctionStage::CommittingBids);
         assert_eq!(
@@ -204,8 +205,9 @@ fn a_small_budget_stops_before_overrun_and_the_next_run_moves_the_rest() {
         // Pays for the commit end, not for the reveal end of the second day.
         let small = commit_end + 1_000;
         let before = s.gas_used().unwrap();
-        s.with_trigger_budget(small, || runtime::advance_desis_at(&s, NOW))
-            .unwrap();
+        assert!(!s
+            .with_trigger_budget(small, || runtime::advance_desis_at(&s, NOW))
+            .unwrap());
         assert!(s.gas_used().unwrap() - before <= small);
         assert_eq!(stage(&s, COMMITTING), AuctionStage::RevealingBids);
         assert_eq!(stage(&s, REVEALING), AuctionStage::RevealingBids);
@@ -219,10 +221,9 @@ fn a_small_budget_stops_before_overrun_and_the_next_run_moves_the_rest() {
             1
         );
 
-        s.with_trigger_budget(ADVANCE_BUDGET, || {
-            runtime::advance_desis_at(&s, NOW + 3_600)
-        })
-        .unwrap();
+        assert!(s
+            .with_trigger_budget(ADVANCE_BUDGET, || runtime::advance_desis_at(&s, NOW + 2))
+            .unwrap());
         assert_eq!(stage(&s, REVEALING), AuctionStage::CollectingBids);
         assert_eq!(stage(&s, EMISSION_DAY), AuctionStage::CommittingBids);
         assert_eq!(stage(&s, COMMITTING), AuctionStage::RevealingBids);
