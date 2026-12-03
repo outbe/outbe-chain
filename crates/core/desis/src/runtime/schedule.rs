@@ -473,10 +473,9 @@ fn return_unused_desis_limit(
 }
 
 /// Arm the clearing from the Desis Limit: convert raw PROMIS to whole Intex
-/// units, start the fan-in gate and broadcast the collecting-bids stage. The fan-in ends
-/// [`BIDS_FANIN_TIMEOUT_SECS`] after the start of the hour that arms it: 08:00 for a day armed in
-/// the hour of its reveal end. A day armed later gets at least 7 hours, so the 08:00 tick
-/// passes it and it clears only when all its chains report.
+/// units, start the fan-in gate and broadcast the collecting-bids stage. The fan-in ends at the
+/// 08:00 tick, [`BIDS_FANIN_TIMEOUT_SECS`] after the reveal end. A day armed after that, once the
+/// chain stood still over 08:00, has no fan-in end and clears only when all its chains report.
 fn arm_clearing(storage: &StorageHandle<'_>, emission_day: EmissionDate, now: u64) -> Result<()> {
     let contract = storage.contract::<DesisContract>();
     let config = contract.read_auction_config(emission_day)?;
@@ -492,10 +491,13 @@ fn arm_clearing(storage: &StorageHandle<'_>, emission_day: EmissionDate, now: u6
     contract
         .pending_desis_limit_units
         .write(&emission_day, desis_limit_units)?;
+    let fanin_end = day_windows(emission_day)?
+        .1
+        .reveal_end
+        .saturating_add(BIDS_FANIN_TIMEOUT_SECS);
     contract.clearing_deadline.write(
         &emission_day,
-        (now - now % outbe_primitives::time::SECONDS_PER_HOUR)
-            .saturating_add(BIDS_FANIN_TIMEOUT_SECS),
+        if now < fanin_end { fanin_end } else { u64::MAX },
     )?;
     contract.write_stage(emission_day, AuctionStage::CollectingBids)?;
 

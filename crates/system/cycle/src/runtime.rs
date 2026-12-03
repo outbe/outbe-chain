@@ -56,7 +56,7 @@ pub fn take_task_gas_samples() -> Vec<(u32, u64)> {
 }
 
 /// Drains successful Cycle body samples `(gross_body_gas, gross_handler_gas)`.
-/// Body gas includes bootstrap, dispatch, reward slicing and auction cleanup, but excludes work
+/// Body gas includes bootstrap, dispatch and reward slicing, but excludes work
 /// performed by the caller before entering Cycle. Subtraction gives overhead.
 #[cfg(feature = "test-utils")]
 pub fn take_cycle_gas_samples() -> Vec<(u64, u64)> {

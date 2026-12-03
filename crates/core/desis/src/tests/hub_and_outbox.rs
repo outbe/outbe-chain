@@ -346,6 +346,24 @@ fn the_last_bids_clear_the_day_in_their_delivery() {
 }
 
 #[test]
+fn a_day_armed_after_the_fanin_end_clears_only_on_its_last_bids() {
+    with_targets(&[SRC_CHAIN], |s| {
+        brief_at(&s, EMISSION_DAY, 3 * LOAD_MINOR, true);
+        runtime::advance_desis_at(&s, NOW).unwrap();
+        schedule_after(&s, crate::constants::COMMIT_WINDOW_SECONDS);
+        // The chain stood still over 08:00: the reveal-end tick and the 08:00 tick land at 09:30.
+        let late = fanin_end() + 5_400;
+        runtime::advance_desis_at(&s, late).unwrap();
+        assert!(force_clear_tick(&s, late).unwrap());
+        assert_eq!(stage_of(&s), AuctionStage::CollectingBids);
+
+        from_intex_auction_target_router(&s, bids_page(SRC_CHAIN, 3));
+        from_intex_auction_target_router(&s, bids_totals(3));
+        assert_eq!(stage_of(&s), AuctionStage::Completed);
+    });
+}
+
+#[test]
 fn a_day_above_the_event_cap_clears_at_the_tick() {
     with_targets(&[SRC_CHAIN], |s| {
         open_clearing(&s, 3);

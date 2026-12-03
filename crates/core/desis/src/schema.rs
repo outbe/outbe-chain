@@ -251,7 +251,7 @@ pub struct DesisContract {
     /// emission_day -> reason of a cancel that the next schedule step carries out (0 = none).
     #[attribute(order = 53)]
     pub cancel_reason: outbe_primitives::storage::dsl::Map<EmissionDate, u8>,
-    /// Days with a scheduled auction (dense active set for the begin-block tick).
+    /// Days with a scheduled auction (dense active set for the Cycle ticks).
     #[attribute(order = 32)]
     pub sched_active_count: outbe_primitives::storage::dsl::Value<u32>,
     /// dense index -> emission_day. Raw `u32` on the value side: the contract

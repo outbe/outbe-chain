@@ -205,10 +205,12 @@ fn the_force_clear_tick_clears_at_the_fanin_end_after_a_late_reveal_tick() {
         brief_at(&s, EMISSION_DAY, 2 * LOAD_MINOR, true);
         runtime::advance_desis_at(&s, NOW).unwrap();
         schedule_after(&s, crate::constants::COMMIT_WINDOW_SECONDS);
-        // The reveal-end tick lands 30 seconds after the reveal end.
+        // The reveal-end tick lands two and a half hours after the reveal end.
         schedule_after(
             &s,
-            crate::constants::COMMIT_WINDOW_SECONDS + crate::constants::REVEAL_WINDOW_SECONDS + 30,
+            crate::constants::COMMIT_WINDOW_SECONDS
+                + crate::constants::REVEAL_WINDOW_SECONDS
+                + 9_000,
         );
         submit_one_batch(&s, chain_a, one_bid(bidder(1), 300));
         mark_done(&s, chain_a, 1, 1);
@@ -267,22 +269,5 @@ fn the_force_clear_tick_clears_one_day_per_run() {
         assert_eq!(failed(&s), 1);
         assert!(force_clear_tick(&s, fanin_end() + 2).unwrap());
         assert_eq!(failed(&s), 2);
-    });
-}
-
-#[test]
-fn a_clearing_armed_after_the_halt_of_the_chain_waits_for_the_chains() {
-    with_storage(|s| {
-        brief_at(&s, EMISSION_DAY, 2 * LOAD_MINOR, true);
-        runtime::advance_desis_at(&s, NOW).unwrap();
-        schedule_after(&s, crate::constants::COMMIT_WINDOW_SECONDS);
-        // The chain stood still over 08:00: the reveal-end tick lands at 09:30.
-        let late = fanin_end() + 3_600 + 1_800;
-        runtime::advance_desis_at(&s, late).unwrap();
-        force_clear_tick(&s, late).unwrap();
-        assert_eq!(stage_of(&s), AuctionStage::CollectingBids);
-        relay_bids(&s, SRC_CHAIN, 1, 200);
-        force_clear_tick(&s, late + 1_800).unwrap();
-        assert_eq!(stage_of(&s), AuctionStage::Completed);
     });
 }

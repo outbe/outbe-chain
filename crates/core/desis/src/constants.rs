@@ -9,7 +9,7 @@ pub const BIDS_FANIN_TIMEOUT_SECS: u64 = 8 * outbe_primitives::time::SECONDS_PER
 
 /// Most bids of a day that clear in the delivery of its last bids. With every bid winning, 1,024
 /// bids on 16 chains in one currency pair clear for about 9,000,000 gas. A larger day waits for
-/// the tick at 08:00.
+/// the tick at 08:00, which clears it only within the budget of the tick.
 pub const EVENT_CLEARING_MAX_BIDS: u32 = 1_024;
 
 /// Most currency pairs of a day that clear in the delivery of its last bids. Each winning pair
@@ -28,7 +28,8 @@ pub const ADVANCE_FAIL_GAS: u64 = 110_000;
 /// Any small step of a day: a stage flip, a removal from the schedule, or nothing due.
 pub const ADVANCE_DAY_BASE_GAS: u64 = 20_000;
 
-/// The steps due at one midnight: a start, a commit end, a reveal end and a day that waits.
+/// The steps due at one midnight: a start, a commit end and a reveal end. A day that failed to
+/// clear the day before fails in the next block.
 pub const ADVANCE_AUCTIONS_BUDGET_GAS: u64 =
     ADVANCE_START_GAS + ADVANCE_REVEAL_END_GAS + 5 * ADVANCE_DAY_BASE_GAS;
 
