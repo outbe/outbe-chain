@@ -6,14 +6,14 @@ import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-Interope
 import {Create3Factory} from "@shared/Create3Factory.sol";
 import {Create3Label} from "@shared/Create3Label.sol";
 import {DeployScript} from "@shared/DeployScript.sol";
-import {DeployAll} from "../script/DeployAll.s.sol";
-import {DeployAuction} from "../script/2_DeployAuction.s.sol";
-import {IntentCreate3} from "../script/IntentCreate3.sol";
-import {IntentAuction} from "../src/IntentAuction.sol";
-import {SolverAllocator} from "../src/allocators/SolverAllocator.sol";
-import {IntentRouter} from "../src/router/IntentRouter.sol";
-import {MockERC7786Bridge} from "./mocks/MockERC7786Bridge.sol";
-import {MockTheCompact} from "./mocks/MockTheCompact.sol";
+import {DeployAll} from "../../script/DeployAll.s.sol";
+import {DeployAuction} from "../../script/2_DeployAuction.s.sol";
+import {IntentCreate3} from "../../script/IntentCreate3.sol";
+import {IntentAuction} from "../../src/IntentAuction.sol";
+import {SolverAllocator} from "../../src/allocators/SolverAllocator.sol";
+import {IntentRouter} from "../../src/router/IntentRouter.sol";
+import {MockERC7786Bridge} from "../mocks/MockERC7786Bridge.sol";
+import {MockTheCompact} from "../mocks/MockTheCompact.sol";
 
 /// @dev The deploy places every intent proxy at its CREATE3 address with its owner, links, remote
 ///      routers and settings from initialize, a second run keeps it, and the read-back holds.

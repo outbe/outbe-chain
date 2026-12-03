@@ -159,6 +159,26 @@ contract DeployGuardsTest is Test {
         assertTrue(keccak256(extUsdtCode) != keccak256(outUsdt.code), "same bytecode: the test proves nothing");
     }
 
+    /// @dev PredictAddresses prints what the deploy prints, an adopted token included.
+    function test_Predict_MatchesTheDeploy() public {
+        vm.chainId(EXTERNAL_CHAIN);
+        Route memory usdt = deploy.routeByLabel("USDT");
+        Route memory wcoen = deploy.routeByLabel("WCOEN");
+        (address predictedUsdt, address predictedUsdtBridge) =
+            deploy.routeAddresses(address(factory), SALT, address(deploy), usdt.spec, ADOPTED_USDT);
+        (address predictedWcoen, address predictedWcoenBridge) =
+            deploy.routeAddresses(address(factory), SALT, address(deploy), wcoen.spec, address(0));
+
+        (address usdtToken, address usdtBridge) =
+            deploy.deployRoute(address(factory), SALT, address(deploy), usdt, ADOPTED_USDT, _config());
+        (address wcoenToken, address wcoenBridge) = _deploy(SALT, "WCOEN");
+
+        assertEq(predictedUsdt, usdtToken, "USDT");
+        assertEq(predictedUsdtBridge, usdtBridge, "USDT bridge");
+        assertEq(predictedWcoen, wcoenToken, "WCOEN");
+        assertEq(predictedWcoenBridge, wcoenBridge, "WCOEN bridge");
+    }
+
     function test_Routes_AreDistinct() public {
         vm.chainId(EXTERNAL_CHAIN);
         (address usdt, address usdtBridge) = _deploy(SALT, "USDT");

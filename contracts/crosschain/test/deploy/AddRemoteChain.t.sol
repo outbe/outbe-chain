@@ -10,8 +10,8 @@ import {VoteProposal} from "@shared/VoteProposal.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
 import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
 import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
-import {AddRemoteChain} from "../script/AddRemoteChain.s.sol";
-import {MockHyperlaneMailbox} from "./mocks/MockHyperlaneMailbox.sol";
+import {AddRemoteChain} from "../../script/AddRemoteChain.s.sol";
+import {MockHyperlaneMailbox} from "../mocks/MockHyperlaneMailbox.sol";
 
 contract AddRemoteChainHarness is AddRemoteChain {
     address internal factory;

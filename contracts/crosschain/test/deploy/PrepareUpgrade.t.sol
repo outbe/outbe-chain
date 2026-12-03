@@ -9,12 +9,28 @@ import {Create3Proxy} from "@shared/Create3Proxy.sol";
 import {UpgradeProposal} from "@shared/UpgradeProposal.sol";
 import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
 import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
-import {PrepareUpgrade} from "../script/PrepareUpgrade.s.sol";
-import {MockHyperlaneMailbox} from "./mocks/MockHyperlaneMailbox.sol";
+import {PrepareUpgrade} from "../../script/PrepareUpgrade.s.sol";
+import {MockHyperlaneMailbox} from "../mocks/MockHyperlaneMailbox.sol";
 
-/// @dev The test sets the source commit and the deployer itself, so parallel tests share no env
-///      value that differs.
+/// @dev The test sets the factory, the salt, the source commit and the deployer itself, so parallel
+///      tests share no env value.
 contract PrepareUpgradeHarness is PrepareUpgrade {
+    address internal create3;
+    string internal salt;
+
+    function setCreate3(address create3_, string memory salt_) external {
+        create3 = create3_;
+        salt = salt_;
+    }
+
+    function create3Factory() public view override returns (address) {
+        return create3;
+    }
+
+    function saltVersion() public view override returns (string memory) {
+        return salt;
+    }
+
     string internal commit;
     address internal deployer;
 
@@ -57,8 +73,7 @@ contract PrepareUpgradeTest is Test {
         factory = new Create3Factory();
         deployer = vm.addr(PK);
         mailbox = address(new MockHyperlaneMailbox(1));
-        vm.setEnv("CREATE3_FACTORY_ADDRESS", vm.toString(address(factory)));
-        vm.setEnv("CONTRACT_SALT", SALT);
+        script.setCreate3(address(factory), SALT);
 
         // A Hyperlane-only stack: no LayerZero adapter here.
         vm.startPrank(deployer);

@@ -7,16 +7,32 @@ import {Create3Factory} from "@shared/Create3Factory.sol";
 import {Create3Label} from "@shared/Create3Label.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
 import {UpgradeProposal} from "@shared/UpgradeProposal.sol";
-import {IntentCreate3} from "../script/IntentCreate3.sol";
-import {PrepareUpgrade} from "../script/PrepareUpgrade.s.sol";
-import {IntentAuction} from "../src/IntentAuction.sol";
-import {SolverEscrow} from "../src/SolverEscrow.sol";
-import {IntentRouter} from "../src/router/IntentRouter.sol";
-import {MockERC7786Bridge} from "./mocks/MockERC7786Bridge.sol";
-import {MockTheCompact} from "./mocks/MockTheCompact.sol";
+import {IntentCreate3} from "../../script/IntentCreate3.sol";
+import {PrepareUpgrade} from "../../script/PrepareUpgrade.s.sol";
+import {IntentAuction} from "../../src/IntentAuction.sol";
+import {SolverEscrow} from "../../src/SolverEscrow.sol";
+import {IntentRouter} from "../../src/router/IntentRouter.sol";
+import {MockERC7786Bridge} from "../mocks/MockERC7786Bridge.sol";
+import {MockTheCompact} from "../mocks/MockTheCompact.sol";
 
-/// @dev The test sets the source commit itself, so parallel tests share no env value that differs.
+/// @dev The test sets the factory, the salt and the source commit itself, so parallel tests share no env value.
 contract PrepareUpgradeHarness is PrepareUpgrade {
+    address internal create3;
+    string internal salt;
+
+    function setCreate3(address create3_, string memory salt_) external {
+        create3 = create3_;
+        salt = salt_;
+    }
+
+    function create3Factory() public view override returns (address) {
+        return create3;
+    }
+
+    function saltVersion() public view override returns (string memory) {
+        return salt;
+    }
+
     string internal commit;
 
     function setSourceCommit(string memory commit_) external {
@@ -53,8 +69,7 @@ contract PrepareUpgradeTest is Test {
         deployer = vm.addr(PK);
         compact = address(new MockTheCompact());
         bridge = address(new MockERC7786Bridge(block.chainid));
-        vm.setEnv("CREATE3_FACTORY_ADDRESS", vm.toString(factory));
-        vm.setEnv("CONTRACT_SALT", SALT);
+        script.setCreate3(factory, SALT);
 
         // No allocators here: the script skips a proxy that is not deployed.
         address routerAddress = Create3Label.predict(factory, deployer, IntentCreate3.ROUTER, SALT);
