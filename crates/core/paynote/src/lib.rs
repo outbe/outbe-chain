@@ -61,6 +61,10 @@
 //!
 //! A wallet that hides both addresses follows these rules:
 //! - The recipient publishes a [`client::ReceiverBundle`], never an address.
+//!   They may register it under a handle (see [`registry`]). The entry names
+//!   no account and the pool ignores the caller of `setReceiver`, but that
+//!   transaction still has a sender. So the recipient hands the signed call to
+//!   another address, or sends it from one that nothing links to them.
 //! - The sender deposits for themselves, then pays with `IPayNote.transfer`.
 //! - The holder never sends `transfer`, `resolveTransfer`, `mergePayNotes` or
 //!   `withdraw` from their own account. They hand the proof to any funded
@@ -85,7 +89,9 @@
 //! [`runtime`] (transition core), [`api`] (cross-module surface),
 //! [`precompile`] (ABI dispatch, value policy, selector-sensitive gas),
 //! [`errors`], [`context`] (statement bound into a proof), [`client`] (off-chain
-//! membership witnesses and transfer announcements).
+//! membership witnesses and transfer announcements), [`registry`] (handle
+//! format and signed message of the `IPayNoteRegistry` interface, which the
+//! pool address also serves).
 
 pub mod api;
 pub mod client;
@@ -93,6 +99,7 @@ pub mod context;
 pub mod errors;
 pub use outbe_zk::paynote::{hash, Field};
 pub mod precompile;
+pub mod registry;
 pub mod runtime;
 pub mod schema;
 mod sol_ext;

@@ -8627,6 +8627,7 @@ dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
  "ark-ff 0.6.0",
+ "k256 0.13.4",
  "outbe-core-common",
  "outbe-macros",
  "outbe-paynote",

@@ -53,6 +53,42 @@ sol! {
     "../../../contracts/precompiles/src/IPayNote.sol"
 }
 
+sol! {
+    #![sol(alloy_sol_types = alloy_sol_types, extra_derives(Debug, PartialEq))]
+    "../../../contracts/precompiles/src/IPayNoteRegistry.sol"
+}
+
+/// Base gas for `setReceiver`: one secp256k1 recovery, the EIP-712 hashes and
+/// one curve check. Calldata and storage are charged separately.
+pub const PAYNOTE_SET_RECEIVER_BASE_GAS: u64 = 50_000;
+
+/// Dispatches a call to the handle registry, which shares the pool address.
+/// The caller is unused on purpose: an entry must not point to an account.
+fn dispatch_registry(storage: StorageHandle, data: &[u8], caller: Address) -> Result<Bytes> {
+    use IPayNoteRegistry::IPayNoteRegistryCalls;
+    dispatch_call(data, IPayNoteRegistryCalls::abi_decode, |call| match call {
+        IPayNoteRegistryCalls::setReceiver(c) => mutate_void(&storage, c, caller, |_, c| {
+            runtime::set_receiver(
+                &storage,
+                &c.handle,
+                [c.recipientPk, c.viewX, c.viewY],
+                c.newOwner,
+                &c.signature,
+            )
+        }),
+        IPayNoteRegistryCalls::receiverOf(c) => view(c, |c| {
+            let entry = runtime::receiver_of(&storage, &c.handle)?;
+            Ok(IPayNoteRegistry::receiverOfReturn {
+                recipientPk: entry.keys[0],
+                viewX: entry.keys[1],
+                viewY: entry.keys[2],
+                owner: entry.owner,
+                nonce: entry.nonce,
+            })
+        }),
+    })
+}
+
 /// Dispatches an ABI-encoded call to the PayNote precompile.
 pub fn dispatch(
     storage: StorageHandle,
@@ -61,6 +97,12 @@ pub fn dispatch(
     value: U256,
 ) -> Result<Bytes> {
     reject_value_unless_payable(data, PAYABLE_SELECTORS, &value)?;
+    if data
+        .first_chunk::<4>()
+        .is_some_and(|selector| IPayNoteRegistry::IPayNoteRegistryCalls::valid_selector(*selector))
+    {
+        return dispatch_registry(storage, data, caller);
+    }
     dispatch_call(data, IPayNote::IPayNoteCalls::abi_decode, |call| {
         use IPayNote::IPayNoteCalls::*;
         match call {
@@ -145,7 +187,9 @@ pub fn base_gas(input: &[u8]) -> u64 {
         | Some(&IPayNote::leafCountCall::SELECTOR)
         | Some(&IPayNote::isKnownRootCall::SELECTOR)
         | Some(&IPayNote::isSpentCall::SELECTOR)
-        | Some(&IPayNote::hasCommitmentCall::SELECTOR) => PAYNOTE_VIEW_BASE_GAS,
+        | Some(&IPayNote::hasCommitmentCall::SELECTOR)
+        | Some(&IPayNoteRegistry::receiverOfCall::SELECTOR) => PAYNOTE_VIEW_BASE_GAS,
+        Some(&IPayNoteRegistry::setReceiverCall::SELECTOR) => PAYNOTE_SET_RECEIVER_BASE_GAS,
         _ => u64::MAX, // unknown selector: fail the call with out-of-gas
     }
 }

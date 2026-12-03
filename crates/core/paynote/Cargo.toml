@@ -16,6 +16,7 @@ outbe-zk-backend.workspace = true
 alloy-primitives.workspace = true
 alloy-sol-types.workspace = true
 ark-ff.workspace = true
+k256.workspace = true
 thiserror.workspace = true
 
 

@@ -5,21 +5,23 @@
 //! gas: the pool ignores the sender of every call except `deposit`.
 //!
 //! NB: there is no relayer yet, so the signer's address is visible on chain
-//! beside each call it sends.
+//! beside each call it sends. That includes `register`: a handle names no
+//! account, but the transaction that registers it has a sender.
 
 mod store;
 mod sync;
 
 use std::path::PathBuf;
 
-use alloy_primitives::{Address, U256};
+use alloy_primitives::{Address, B256, U256};
 use alloy_sol_types::SolCall;
 use clap::{Args, Subcommand};
 use eyre::{bail, ensure, Result};
 use outbe_paynote::client::{self, open_announcement, LockedNote, Note, ReceiverBundle};
 use outbe_paynote::context::withdraw_context;
 use outbe_paynote::errors::PayNoteError;
-use outbe_paynote::precompile::IPayNote;
+use outbe_paynote::precompile::{IPayNote, IPayNoteRegistry};
+use outbe_paynote::registry;
 use outbe_paynote::runtime::PAYNOTE_TRANSFER_TIMELOCK_SECS;
 use outbe_system_common::addresses::PAYNOTE_ADDRESS;
 use serde::{Deserialize, Serialize};
@@ -31,6 +33,8 @@ use crate::rpc::Rpc;
 const WATCH_FILE: &str = "watch.json";
 /// Slack between the latest block and the block that includes the transfer.
 const DEADLINE_MARGIN_SECS: u64 = 60 * 60;
+/// How long `register` waits for its transaction, in one-second polls.
+const REGISTER_POLLS: u32 = 60;
 
 #[derive(Args)]
 pub struct PaynoteArgs {
@@ -46,6 +50,16 @@ pub struct PaynoteArgs {
 pub enum PaynoteCmd {
     /// Print the receiver bundle to give to senders. Creates the wallet on first use.
     Address,
+    /// Publish the receiver bundle under a handle, so senders can pay the handle.
+    /// Run it again to publish the wallet's current keys.
+    Register {
+        /// 3 to 32 characters from `a-z`, `0-9`, `.`, `-` and `_`.
+        #[arg(long)]
+        handle: String,
+        /// Withdraw the keys. The handle stays yours and nobody can pay it.
+        #[arg(long)]
+        revoke: bool,
+    },
     /// List the local notes that are on chain and unspent.
     Notes {
         /// Also list spent notes and notes that are not on chain.
@@ -72,7 +86,7 @@ pub enum PaynoteCmd {
         /// Commitment of the note to pay from.
         #[arg(long)]
         note: String,
-        /// The recipient's receiver bundle, `st:outbe:0x…`.
+        /// The recipient's receiver bundle, `st:outbe:0x…`, or their registered handle.
         #[arg(long)]
         to: String,
         /// Amount in base units.
@@ -121,6 +135,9 @@ impl PaynoteArgs {
             PaynoteCmd::Address => {
                 println!("{}", session.wallet.bundle()?);
                 Ok(())
+            }
+            PaynoteCmd::Register { handle, revoke } => {
+                session.register(private_key, &handle, revoke).await
             }
             PaynoteCmd::Notes { all } => session.notes(all).await,
             PaynoteCmd::Deposit { amount, asset } => {
@@ -231,6 +248,78 @@ impl<'a, R: Rpc + Sync> Session<'a, R> {
         })
     }
 
+    async fn register(&self, key: Option<&str>, handle: &str, revoke: bool) -> Result<()> {
+        require_signer(key)?;
+        registry::handle_key(handle)?;
+        let owner_key = self.wallet.owner_key()?;
+        let owner = registry::owner_address(&owner_key)?;
+        let lookup = IPayNoteRegistry::receiverOfCall {
+            handle: handle.into(),
+        };
+        let entry = self.view(lookup.clone()).await?;
+        ensure!(
+            entry.owner.is_zero() || entry.owner == owner,
+            "handle {handle} belongs to another wallet"
+        );
+        let keys = if revoke {
+            [B256::ZERO; 3]
+        } else {
+            self.wallet.bundle()?.keys()?
+        };
+        let digest = registry::set_receiver_digest(self.chain_id, handle, keys, owner, entry.nonce);
+        let call = IPayNoteRegistry::setReceiverCall {
+            handle: handle.into(),
+            recipientPk: keys[0],
+            viewX: keys[1],
+            viewY: keys[2],
+            newOwner: owner,
+            signature: registry::sign(&digest, &owner_key)?.into(),
+        };
+        self.send(key, call, U256::ZERO).await?;
+
+        // Another registration may land first. Do not report a handle that
+        // points to someone else's keys.
+        for _ in 0..REGISTER_POLLS {
+            let now = self.view(lookup.clone()).await?;
+            if now.nonce > entry.nonce {
+                ensure!(
+                    now.owner == owner && [now.recipientPk, now.viewX, now.viewY] == keys,
+                    "handle {handle} was taken by another wallet first"
+                );
+                println!(
+                    "{handle}: {}",
+                    if revoke { "revoked" } else { "registered" }
+                );
+                return Ok(());
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+        bail!("the registration of {handle} is not on chain yet, check it again later");
+    }
+
+    /// The bundle that `to` names: a bundle itself, or a registered handle.
+    async fn receiver(&self, to: &str) -> Result<ReceiverBundle> {
+        if to.starts_with("st:outbe:") {
+            return Ok(ReceiverBundle::parse(to, self.chain_id)?);
+        }
+        registry::handle_key(to)?;
+        let entry = self
+            .view(IPayNoteRegistry::receiverOfCall { handle: to.into() })
+            .await?;
+        ensure!(!entry.owner.is_zero(), "handle {to} is not registered");
+        let keys = [entry.recipientPk, entry.viewX, entry.viewY];
+        ensure!(keys != [B256::ZERO; 3], "handle {to} is revoked");
+        let (recipient_pk, view_key) = registry::receiver_keys(&keys[0], &keys[1], &keys[2])?;
+        let bundle = ReceiverBundle {
+            chain_id: self.chain_id,
+            recipient_pk,
+            view_key,
+        };
+        // The entry can change. Show what the payment is locked to.
+        println!("{to} is {bundle} (version {})", entry.nonce);
+        Ok(bundle)
+    }
+
     async fn notes(&self, all: bool) -> Result<()> {
         for note in self.store.notes(self.chain_id)? {
             let status = self.status(&note).await?;
@@ -307,7 +396,7 @@ impl<'a, R: Rpc + Sync> Session<'a, R> {
         require_signer(key)?;
         let held = self.store.notes(self.chain_id)?;
         let note = find_ordinary(&held, note)?.clone();
-        let bundle = ReceiverBundle::parse(to, self.chain_id)?;
+        let bundle = self.receiver(to).await?;
         let amount = parse_amount(amount)?;
         ensure!(amount <= note.amount, "the note holds only {}", note.amount);
 

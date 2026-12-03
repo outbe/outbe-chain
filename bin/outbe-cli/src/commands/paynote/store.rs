@@ -88,6 +88,13 @@ impl Wallet {
         base_to_scalar(&derive(&self.seed, "view", 0))
     }
 
+    /// secp256k1 secret that signs changes of this wallet's handles. It never
+    /// sends a transaction. A BN254 field word is below the secp256k1 group
+    /// order, so it is a valid secret there too.
+    pub fn owner_key(&self) -> Result<B256> {
+        word(&derive(&self.seed, "owner", 0))
+    }
+
     pub fn recipient_pk(&self) -> Result<Field> {
         Ok(outbe_paynote::hash::note_sn(self.receive_key())?)
     }

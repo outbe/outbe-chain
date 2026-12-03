@@ -15,6 +15,7 @@
 //! calls that a spend makes.
 
 mod merge;
+mod registry;
 mod transfer;
 
 use alloy_primitives::{Address, B256, U256};

@@ -32,6 +32,8 @@ pub enum PayNoteError {
     CommitmentExists,
     #[error("PayNote caller may not spend notes")]
     UnauthorizedSpender,
+    #[error("PayNote handle belongs to another owner")]
+    NotHandleOwner,
     #[error("PayNote context {actual} does not match the expected {expected}")]
     ContextMismatch {
         expected: alloy_primitives::B256,
