@@ -1,5 +1,5 @@
 //! Delivery of one message: the reads on the destination chain, the metadata
-//! for the multisig ISM and the `process` transaction.
+//! for the multisig ISM and the `deliver` transaction to the HyperlaneRelay.
 //!
 //! The flow follows hyperlane-monorepo `agents-v3.0.0`,
 //! `rust/main/agents/relayer/src/msg/pending_message.rs` and
@@ -8,9 +8,12 @@
 //! `rust/main/chains/hyperlane-ethereum/src/tx.rs`. Changes:
 //! - Only the message-id multisig ISM, also behind routing ISMs.
 //! - No cache of the contract reads.
-//! - No batch: one `process` call in each transaction. The relayer sends
-//!   and does not wait for the receipt, so more than one transaction of the
-//!   key can be in the pool. The next look reads `delivered`. The nonce
+//! - The relayer does not call `Mailbox.process`. It sends every message to
+//!   the HyperlaneRelay of the destination chain, and that contract calls
+//!   the Mailbox. The contract emits an event for each message, and the
+//!   delivery check of the liveness reads the events.
+//! - The relayer sends and does not wait for the receipt, so more than one
+//!   transaction of the key can be in the pool. The next look reads `delivered`. The nonce
 //!   comes from the node: there is no local nonce state. The relayer reads
 //!   for more than one message at the same time, so the order of the sends
 //!   is not always the order of the messages.
@@ -40,7 +43,7 @@ use eyre::Result;
 use tracing::{debug, warn};
 
 use crate::abi::{
-    IAggregationHook, IInterchainGasPaymaster, IIsm, IMailbox, IPostDispatchHook,
+    IAggregationHook, IHyperlaneRelay, IInterchainGasPaymaster, IIsm, IMailbox, IPostDispatchHook,
     IValidatorAnnounce,
 };
 use crate::client::{eth_call, send_lock};
@@ -68,11 +71,10 @@ const CANCEL_AFTER: Duration = Duration::from_secs(RELAY_TURN_SECS);
 /// 16 transactions of one account that a block can take, by default. It is
 /// also the number of messages that the relayer looks at at the same time.
 pub const MAX_IN_POOL: u64 = 16;
-/// The gas limit of a `process` transaction that the relayer sends after a
-/// failed dry run. See [`Delivery::prove`]. The transaction fails, so the
-/// limit must only be above the base cost of the transaction (21,000 gas and
-/// the call data), or the node does not accept it.
-const ATTEMPT_GAS: u64 = 100_000;
+/// The most messages in one `deliver` transaction.
+// ponytail: a fixed number; a delivery uses about 160,000 gas, so 10 use
+// 5% of an Outbe block. Set it from the block gas limit if that matters.
+pub const MAX_BATCH: usize = 10;
 /// The fee limit of a cancel, in estimates of the node. As upstream Lander,
 /// `GAS_PRICE_CAP_MULTIPLIER`.
 const CANCEL_FEE_CAP: u128 = 3;
@@ -234,6 +236,10 @@ pub struct Chain {
     /// `HyperlaneController.ismByDomain` of this domain: the only ISM whose
     /// messages the relayer delivers to this chain.
     pub ism: Address,
+    /// `HyperlaneController.relayByDomain` of this domain: the HyperlaneRelay
+    /// that takes the deliveries to this chain. `None`: no delivery to this
+    /// chain.
+    pub relay: Option<Address>,
     /// This chain is Outbe: the liveness sends `submitReport` here with
     /// the same key and the same nonce sequence.
     pub outbe: bool,
@@ -258,6 +264,7 @@ impl Chain {
             providers,
             period,
             ism,
+            relay: None,
             outbe,
             current: AtomicUsize::new(0),
             pool: Mutex::default(),
@@ -538,29 +545,16 @@ fn paid_enough(paid: U256, gas: u64) -> bool {
     paid.saturating_mul(U256::from(2)) >= U256::from(gas)
 }
 
-/// One `process` call that the relayer sends.
+/// One message for the HyperlaneRelay.
 pub struct Delivery<'a> {
-    pub metadata: Vec<u8>,
+    pub metadata: &'a [u8],
     pub message: &'a [u8],
-    /// The gas that the sender paid to the IGP. `None`: the message needs no
-    /// payment.
-    pub paid: Option<U256>,
-    /// Send also when the dry run fails, with [`ATTEMPT_GAS`]. The relayer
-    /// with the first turn sets it: a recipient can refuse one relayer, and
-    /// the transaction in a block shows the other validators that this
-    /// relayer did its turn.
-    pub prove: bool,
 }
 
-/// The gas limit of a `process` transaction from the result of its dry run.
-/// A failed dry run is an error, but not with `prove`: then the relayer
-/// sends the transaction with [`ATTEMPT_GAS`].
-fn gas_limit(estimate: Result<u64>, paid: Option<U256>, prove: bool) -> Result<u64> {
-    let gas = match estimate {
-        Ok(gas) => gas,
-        Err(_) if prove => return Ok(ATTEMPT_GAS),
-        Err(error) => return Err(error),
-    };
+/// The checks of the gas of one message. `paid` is the gas that the sender
+/// paid to the IGP. `None`: the message needs no payment.
+/// [`RelayError::Underpaid`] when the payment is less than one half of `gas`.
+fn check_gas(gas: u64, paid: Option<U256>) -> Result<()> {
     if gas > MAX_DELIVERY_GAS {
         return Err(RelayError::GasAboveLimit {
             gas,
@@ -571,43 +565,71 @@ fn gas_limit(estimate: Result<u64>, paid: Option<U256>, prove: bool) -> Result<u
     if let Some(paid) = paid.filter(|paid| !paid_enough(*paid, gas)) {
         return Err(RelayError::Underpaid { paid, gas }.into());
     }
-    Ok(gas.saturating_add(GAS_LIMIT_BUFFER))
+    Ok(())
 }
 
-/// Sends `process(metadata, message)` to the destination Mailbox and returns
-/// the transaction hash. It does not wait for the receipt: the caller reads
-/// `delivered` on a later look. Returns `None` when the pool of the chain
-/// has [`MAX_IN_POOL`] transactions of the key. An error means that the
-/// destination rejects the message now.
+/// The dry run of one message: `Mailbox.process` as `relay` calls it.
+/// Returns true when the Mailbox accepts the message. The gas of the call is
+/// the gas of the message: see [`check_gas`].
 ///
-/// `paid` is the gas that the sender paid to the IGP. `None`: the message
-/// needs no payment. [`RelayError::Underpaid`] when the payment is less than
-/// one half of the gas estimate.
-pub async fn process(
+/// A message that another relayer delivered, or that the ISM or the recipient
+/// rejects, is an error and costs no gas. With `prove` it is not an error:
+/// the result is false, and the relayer sends the message all the same. The
+/// HyperlaneRelay then emits `Failed`, and the delivery check sees that this
+/// relayer did its turn. A recipient can refuse one relayer.
+pub async fn dry_run(
     dest: &Chain,
-    wallet: &EthereumWallet,
-    delivery: Delivery<'_>,
-) -> Result<Option<B256>> {
-    let Delivery {
-        metadata,
-        message,
-        paid,
-        prove,
-    } = delivery;
-    let provider = dest.provider();
-    let from = wallet.default_signer().address();
+    relay: Address,
+    delivery: &Delivery<'_>,
+    (paid, prove): (Option<U256>, bool),
+) -> Result<bool> {
     let call = IMailbox::processCall {
-        metadata: metadata.into(),
-        message: Bytes::copy_from_slice(message),
+        metadata: Bytes::copy_from_slice(delivery.metadata),
+        message: Bytes::copy_from_slice(delivery.message),
     };
     let tx = TransactionRequest::default()
-        .from(from)
+        .from(relay)
         .to(dest.origin.mailbox)
         .input(Bytes::from(call.abi_encode()).into());
-    // The dry run immediately before the send: a message that another
-    // relayer delivered, or that the ISM rejects, reverts here and costs no gas.
-    let estimate = provider.estimate_gas(tx.clone()).await;
-    let gas_limit = gas_limit(estimate.map_err(Into::into), paid, prove)?;
+    match dest.provider().estimate_gas(tx).await {
+        Ok(gas) => check_gas(gas, paid).map(|()| true),
+        Err(_) if prove => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Sends `deliver(metadata, messages)` to `relay`, the HyperlaneRelay of the
+/// destination chain, and returns the transaction hash. It does not wait for
+/// the receipt: the caller reads `delivered` on a later look. Returns `None`
+/// when the pool of the chain has [`MAX_IN_POOL`] transactions of the key.
+///
+/// The contract does not revert when the Mailbox rejects a message: it emits
+/// a `Failed` event. The caller does the dry run of each message before:
+/// see [`dry_run`]. A transaction has [`MAX_BATCH`] messages at most.
+pub async fn deliver(
+    dest: &Chain,
+    wallet: &EthereumWallet,
+    relay: Address,
+    deliveries: &[Delivery<'_>],
+) -> Result<Option<B256>> {
+    let provider = dest.provider();
+    let from = wallet.default_signer().address();
+    let bytes = |d: &Delivery<'_>| {
+        (
+            Bytes::copy_from_slice(d.metadata),
+            Bytes::copy_from_slice(d.message),
+        )
+    };
+    let (metadata, messages) = deliveries.iter().map(bytes).unzip();
+    let call = IHyperlaneRelay::deliverCall { metadata, messages };
+    let tx = TransactionRequest::default()
+        .from(from)
+        .to(relay)
+        .input(Bytes::from(call.abi_encode()).into());
+    // The contract reverts when a Mailbox call has too little gas, so this
+    // estimate is the gas at which each message has sufficient gas.
+    let gas_limit = provider.estimate_gas(tx.clone()).await?;
+    let gas_limit = gas_limit.saturating_add(GAS_LIMIT_BUFFER);
     // An RPC error here is an error of the attempt: a legacy transaction
     // has no fee cap.
     let fees = Fees::estimate(dest).await?;
@@ -860,17 +882,13 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_dry_run_gets_a_fixed_gas_limit_only_with_prove() {
+    fn the_gas_of_a_message_has_a_limit_and_needs_one_half_paid() {
         let paid = Some(U256::from(90_000));
-        assert_eq!(gas_limit(Ok(180_000), paid, false).unwrap(), 255_000);
-        assert_eq!(gas_limit(Ok(180_000), None, true).unwrap(), 255_000);
-        // The payment check and the gas limit stay for a good dry run.
-        assert!(gas_limit(Ok(180_001), paid, true).is_err());
-        assert!(gas_limit(Ok(MAX_DELIVERY_GAS + 1), None, true).is_err());
-        // The relayer with the first turn sends also after a failed dry run.
-        let failed = || Err(eyre::eyre!("execution reverted"));
-        assert_eq!(gas_limit(failed(), paid, true).unwrap(), ATTEMPT_GAS);
-        assert!(gas_limit(failed(), paid, false).is_err());
+        assert!(check_gas(180_000, paid).is_ok());
+        assert!(check_gas(180_001, paid).is_err());
+        // A message that needs no payment.
+        assert!(check_gas(MAX_DELIVERY_GAS, None).is_ok());
+        assert!(check_gas(MAX_DELIVERY_GAS + 1, None).is_err());
     }
 
     #[test]

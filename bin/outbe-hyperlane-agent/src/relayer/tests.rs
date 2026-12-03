@@ -3,7 +3,7 @@ use alloy_sol_types::SolEvent;
 use serde_json::{json, Value};
 
 use super::*;
-use crate::abi::{IInterchainGasPaymaster, IMailbox, IPostDispatchHook};
+use crate::abi::{IHyperlaneRelay, IInterchainGasPaymaster, IMailbox, IPostDispatchHook};
 use crate::store::Leaf;
 use crate::sync::connect;
 use crate::sync::tests::{receipt_json, serve_json_rpc};
@@ -149,13 +149,14 @@ const VA: Address = Address::repeat_byte(0xa1);
 const MAILBOX_97: Address = Address::repeat_byte(0xb9);
 const ISM: Address = Address::repeat_byte(0x15);
 const IGP: Address = Address::repeat_byte(0x19);
+const RELAY: Address = Address::repeat_byte(0x1e);
 const V: Address = Address::repeat_byte(0x77);
 const W: Address = Address::repeat_byte(0x78);
 
 /// What the test reads back from the mock chain.
 #[derive(Default)]
 struct Seen {
-    /// The calldata of the last `eth_estimateGas`.
+    /// The calldata of the last `eth_estimateGas` of a HyperlaneRelay call.
     estimate: Option<Bytes>,
     sent: u32,
     delivered: bool,
@@ -220,8 +221,12 @@ async fn chains_rpc(
                 "gasUsedRatio": [0.5],
                 "reward": [["0x3b9aca00"]],
             }),
+            // The dry run of `Mailbox.process`, then the `deliver` call.
             "eth_estimateGas" => {
-                seen.estimate = serde_json::from_value(req["params"][0]["input"].clone()).unwrap();
+                let call = &req["params"][0];
+                if call["to"] == json!(RELAY) {
+                    seen.estimate = serde_json::from_value(call["input"].clone()).unwrap();
+                }
                 json!("0x186a0")
             }
             "eth_sendRawTransaction" => {
@@ -345,16 +350,23 @@ async fn a_message_goes_from_the_leaf_to_a_final_delivery() {
         mailbox,
         start_block: 1,
     };
-    let chains = Chains::default();
-    for (domain, mailbox) in [(5, MAILBOX), (97, MAILBOX_97)] {
-        chains.insert(Arc::new(Chain::new(
-            origin(domain, mailbox),
-            vec![connect(&url).unwrap()],
-            ReorgPeriod::Blocks(0),
-            ISM,
-            false,
-        )));
-    }
+    // The chains with the controller ISM `ism` and the HyperlaneRelay `relay`.
+    let chains_with = |ism, relay| {
+        let chains = Chains::default();
+        for (domain, mailbox) in [(5, MAILBOX), (97, MAILBOX_97)] {
+            let mut chain = Chain::new(
+                origin(domain, mailbox),
+                vec![connect(&url).unwrap()],
+                ReorgPeriod::Blocks(0),
+                ism,
+                false,
+            );
+            chain.relay = relay;
+            chains.insert(Arc::new(chain));
+        }
+        chains
+    };
+    let chains = chains_with(ISM, Some(RELAY));
     let health = Arc::new(ValidatorHealth::new(store.clone()));
     let signer =
         Arc::new(DomainSigner::new(origin(5, MAILBOX), store.clone(), keys[0].clone()).unwrap());
@@ -372,6 +384,17 @@ async fn a_message_goes_from_the_leaf_to_a_final_delivery() {
         signer: signer.clone(),
     };
     let mut take_in = TakeIn::new(origin(5, MAILBOX), store.clone());
+
+    // The destination chain has no HyperlaneRelay: the row waits, and this
+    // is no failed attempt.
+    let no_relay = Relayer {
+        chains: chains_with(ISM, None),
+        ..relayer(V)
+    };
+    no_relay.tick(&mut take_in, 1_000).await.unwrap();
+    no_relay.tick(&mut take_in, 9_000).await.unwrap();
+    assert_eq!(seen.lock().unwrap().sent, 0);
+    assert_eq!(store.relay_rows(5).unwrap()[0].1.attempts, 0);
 
     // A relayer that is not an active validator never sends.
     let outsider = relayer(Address::repeat_byte(0x99));
@@ -394,21 +417,22 @@ async fn a_message_goes_from_the_leaf_to_a_final_delivery() {
     {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.sent, 1);
-        let call = IMailbox::processCall::abi_decode(seen.estimate.as_ref().unwrap()).unwrap();
-        assert_eq!(call.message.as_ref(), message.as_slice());
+        // The relayer sends to the HyperlaneRelay, not to the Mailbox.
+        let call = IHyperlaneRelay::deliverCall::abi_decode(seen.estimate.as_ref().unwrap());
+        let call = call.unwrap();
+        assert_eq!(call.messages, [Bytes::copy_from_slice(&message)]);
         // hook, root, index, then the signatures of validators 0 and 2.
-        assert_eq!(call.metadata.len(), 68 + 2 * 65);
-        assert_eq!(&call.metadata[12..32], hook.as_slice());
-        assert_eq!(&call.metadata[32..64], &[0x44; 32]);
-        assert_eq!(&call.metadata[64..68], &[0; 4]);
+        let metadata = &call.metadata[0];
+        assert_eq!(metadata.len(), 68 + 2 * 65);
+        assert_eq!(&metadata[12..32], hook.as_slice());
+        assert_eq!(&metadata[32..64], &[0x44; 32]);
+        assert_eq!(&metadata[64..68], &[0; 4]);
     }
     // The row stays until the delivery is in a final block. The send is an
     // attempt, and the next look comes after the turn.
     let rows = store.relay_rows(5).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].1.attempts, 1);
-    // The other validators read the hash of the transaction from the store.
-    assert_eq!(store.attempt(5, 0).unwrap(), Some(B256::repeat_byte(0xab)));
     let after_turn = rows[0].1.next_attempt;
     assert!(after_turn >= before_send + RELAY_TURN_SECS);
     let status = health.status_json();
@@ -451,18 +475,8 @@ async fn a_message_goes_from_the_leaf_to_a_final_delivery() {
     assert_eq!(rows.len(), 1);
     assert!(!rows[0].1.dropped && rows[0].1.attempts == 0);
 
-    let foreign = Chains::default();
-    for (domain, mailbox) in [(5, MAILBOX), (97, MAILBOX_97)] {
-        foreign.insert(Arc::new(Chain::new(
-            origin(domain, mailbox),
-            vec![connect(&url).unwrap()],
-            ReorgPeriod::Blocks(0),
-            Address::repeat_byte(0x16),
-            false,
-        )));
-    }
     let strict = Relayer {
-        chains: foreign,
+        chains: chains_with(Address::repeat_byte(0x16), Some(RELAY)),
         ..relayer(V)
     };
     strict.tick(&mut take_in, 2_000).await.unwrap();
