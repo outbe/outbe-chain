@@ -7,6 +7,7 @@ import {ResetPeriod} from "the-compact/src/types/ResetPeriod.sol";
 import {Scope} from "the-compact/src/types/Scope.sol";
 
 import {Create3Factory} from "@shared/Create3Factory.sol";
+import {Create3Label} from "@shared/Create3Label.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
 import {SolverAllocator} from "../src/allocators/SolverAllocator.sol";
 import {SolverEscrow} from "../src/SolverEscrow.sol";
@@ -26,12 +27,12 @@ contract DeploySolverEscrow is Script {
         address deployer,
         address owner
     ) public returns (address escrow) {
-        address allocator = IntentCreate3.predict(factory, deployer, IntentCreate3.SOLVER_ALLOCATOR, salt);
-        escrow = IntentCreate3.predict(factory, deployer, IntentCreate3.SOLVER_ESCROW, salt);
+        address allocator = Create3Label.predict(factory, deployer, IntentCreate3.SOLVER_ALLOCATOR, salt);
+        escrow = Create3Label.predict(factory, deployer, IntentCreate3.SOLVER_ESCROW, salt);
         if (allocator.code.length == 0) {
             Create3Proxy.deploy(
                 Create3Factory(factory),
-                IntentCreate3.salt(IntentCreate3.SOLVER_ALLOCATOR, salt),
+                Create3Label.salt(IntentCreate3.SOLVER_ALLOCATOR, salt),
                 address(new SolverAllocator(compact, escrow)),
                 abi.encodeCall(SolverAllocator.initialize, (owner))
             );
@@ -41,14 +42,14 @@ contract DeploySolverEscrow is Script {
         if (escrow.code.length == 0) {
             Create3Proxy.deploy(
                 Create3Factory(factory),
-                IntentCreate3.salt(IntentCreate3.SOLVER_ESCROW, salt),
+                Create3Label.salt(IntentCreate3.SOLVER_ESCROW, salt),
                 // The IntentRouter comes later at its CREATE3 address. The escrow takes it now.
                 address(
                     new SolverEscrow(
                         compact,
                         lockTag,
                         vm.envOr("WCOEN_ADDRESS", address(0)),
-                        IntentCreate3.predict(factory, deployer, IntentCreate3.ROUTER, salt)
+                        Create3Label.predict(factory, deployer, IntentCreate3.ROUTER, salt)
                     )
                 ),
                 abi.encodeCall(SolverEscrow.initialize, (owner, collateralBps))

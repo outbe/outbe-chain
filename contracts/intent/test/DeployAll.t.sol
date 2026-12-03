@@ -4,6 +4,7 @@ pragma solidity 0.8.30;
 import {Test} from "forge-std/Test.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 import {Create3Factory} from "@shared/Create3Factory.sol";
+import {Create3Label} from "@shared/Create3Label.sol";
 import {DeployScript} from "@shared/DeployScript.sol";
 import {DeployAll} from "../script/DeployAll.s.sol";
 import {DeployAuction} from "../script/2_DeployAuction.s.sol";
@@ -89,6 +90,6 @@ contract DeployAllTest is Test {
     }
 
     function _predict(string memory label) internal view returns (address) {
-        return IntentCreate3.predict(factory, address(script), label, SALT);
+        return Create3Label.predict(factory, address(script), label, SALT);
     }
 }

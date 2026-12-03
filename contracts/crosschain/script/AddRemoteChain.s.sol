@@ -4,11 +4,12 @@ pragma solidity ^0.8.30;
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 
 import {AddRemoteChainProposal} from "@shared/AddRemoteChainProposal.sol";
-import {Create3Factory} from "@shared/Create3Factory.sol";
+import {Create3Label} from "@shared/Create3Label.sol";
 import {SALT_VERSION} from "@shared/SaltVersion.sol";
 import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
 import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
 import {LayerZeroGatewayAdapter} from "src/adapters/LayerZeroGatewayAdapter.sol";
+import {CrosschainCreate3} from "./CrosschainCreate3.sol";
 
 /// @dev Adds a new remote chain to the hub and its adapters on the chains already deployed (see
 ///      AddRemoteChainProposal). The Hyperlane domain of a chain is its chain id.
@@ -22,9 +23,9 @@ contract AddRemoteChain is AddRemoteChainProposal {
         override
         returns (address[] memory proxies, bytes[] memory calls)
     {
-        address bridge = _predict(deployer, "ERC7786Bridge");
-        address hyperlane = _predict(deployer, "HyperlaneGatewayAdapter");
-        address layerZero = _predict(deployer, "LayerZeroGatewayAdapter");
+        address bridge = _predict(deployer, CrosschainCreate3.BRIDGE);
+        address hyperlane = _predict(deployer, CrosschainCreate3.HYPERLANE_ADAPTER);
+        address layerZero = _predict(deployer, CrosschainCreate3.LAYER_ZERO_ADAPTER);
         proxies = new address[](3);
         calls = new bytes[](3);
         proxies[0] = bridge;
@@ -58,6 +59,6 @@ contract AddRemoteChain is AddRemoteChainProposal {
     }
 
     function _predict(address deployer, string memory label) internal view returns (address) {
-        return Create3Factory(_factory()).predict(deployer, keccak256(abi.encodePacked(label, _saltVersion())));
+        return Create3Label.predict(_factory(), deployer, label, _saltVersion());
     }
 }

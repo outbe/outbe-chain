@@ -5,6 +5,7 @@ import {console2} from "forge-std/console2.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 
+import {Create3Label} from "@shared/Create3Label.sol";
 import {DeployScript} from "@shared/DeployScript.sol";
 import {SALT_VERSION} from "@shared/SaltVersion.sol";
 import {IntentAuction} from "../src/IntentAuction.sol";
@@ -90,11 +91,11 @@ contract DeployAll is DeployScript, DeployRouter, DeploySolverEscrow, DeployAuct
     /// @dev The five intent proxies of `deployer`, the Router last.
     function stack(address factory, string memory salt, address deployer) public view returns (address[5] memory) {
         return [
-            IntentCreate3.predict(factory, deployer, IntentCreate3.AUCTION, salt),
-            IntentCreate3.predict(factory, deployer, IntentCreate3.SOLVER_ESCROW, salt),
-            IntentCreate3.predict(factory, deployer, IntentCreate3.ROUTER_ALLOCATOR, salt),
-            IntentCreate3.predict(factory, deployer, IntentCreate3.SOLVER_ALLOCATOR, salt),
-            IntentCreate3.predict(factory, deployer, IntentCreate3.ROUTER, salt)
+            Create3Label.predict(factory, deployer, IntentCreate3.AUCTION, salt),
+            Create3Label.predict(factory, deployer, IntentCreate3.SOLVER_ESCROW, salt),
+            Create3Label.predict(factory, deployer, IntentCreate3.ROUTER_ALLOCATOR, salt),
+            Create3Label.predict(factory, deployer, IntentCreate3.SOLVER_ALLOCATOR, salt),
+            Create3Label.predict(factory, deployer, IntentCreate3.ROUTER, salt)
         ];
     }
 

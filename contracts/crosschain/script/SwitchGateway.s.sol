@@ -3,9 +3,10 @@ pragma solidity ^0.8.30;
 
 import {console2} from "forge-std/console2.sol";
 
-import {Create3Factory} from "@shared/Create3Factory.sol";
+import {Create3Label} from "@shared/Create3Label.sol";
 import {SALT_VERSION} from "@shared/SaltVersion.sol";
 import {VoteProposal} from "@shared/VoteProposal.sol";
+import {CrosschainCreate3} from "./CrosschainCreate3.sol";
 
 /// @dev Prints the vote that switches the bridge's active gateway, i.e. the cross-chain protocol
 ///      (LayerZero <-> Hyperlane), on every listed chain: `bridge.setGateway` as an upgrade to the
@@ -38,10 +39,12 @@ contract SwitchGateway is VoteProposal {
         require(
             gateway == keccak256("lz") || gateway == keccak256("hyperlane"), "ACTIVE_GATEWAY must be lz or hyperlane"
         );
-        string memory label = gateway == keccak256("hyperlane") ? "HyperlaneGatewayAdapter" : "LayerZeroGatewayAdapter";
+        string memory label = gateway == keccak256("hyperlane")
+            ? CrosschainCreate3.HYPERLANE_ADAPTER
+            : CrosschainCreate3.LAYER_ZERO_ADAPTER;
         address adapter = _compute(deployer, label);
         require(adapter.code.length != 0, "the adapter is not deployed on this chain");
-        address bridge = _compute(deployer, "ERC7786Bridge");
+        address bridge = _compute(deployer, CrosschainCreate3.BRIDGE);
         require(bridge.code.length != 0, "the bridge is not deployed on this chain");
         bytes memory call = abi.encodeWithSelector(bytes4(keccak256("setGateway(address)")), adapter);
         _recordOwnerCall(deployer, bridge, call);
@@ -49,7 +52,6 @@ contract SwitchGateway is VoteProposal {
 
     function _compute(address deployer, string memory label) internal view returns (address) {
         string memory salt = vm.envOr("CONTRACT_SALT", SALT_VERSION);
-        return Create3Factory(vm.envAddress("CREATE3_FACTORY_ADDRESS"))
-            .predict(deployer, keccak256(abi.encodePacked(label, salt)));
+        return Create3Label.predict(vm.envAddress("CREATE3_FACTORY_ADDRESS"), deployer, label, salt);
     }
 }

@@ -4,6 +4,7 @@ pragma solidity 0.8.30;
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 
 import {AddRemoteChainProposal} from "@shared/AddRemoteChainProposal.sol";
+import {Create3Label} from "@shared/Create3Label.sol";
 import {SALT_VERSION} from "@shared/SaltVersion.sol";
 import {IntentRouter} from "../src/router/IntentRouter.sol";
 import {IntentCreate3} from "./IntentCreate3.sol";
@@ -18,7 +19,7 @@ contract AddRemoteChain is AddRemoteChainProposal {
         override
         returns (address[] memory proxies, bytes[] memory calls)
     {
-        address router = IntentCreate3.predict(
+        address router = Create3Label.predict(
             vm.envAddress("CREATE3_FACTORY_ADDRESS"),
             deployer,
             IntentCreate3.ROUTER,

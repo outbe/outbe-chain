@@ -3,6 +3,7 @@ pragma solidity 0.8.30;
 
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 
+import {Create3Label} from "@shared/Create3Label.sol";
 import {SALT_VERSION} from "@shared/SaltVersion.sol";
 import {UpgradeProposal} from "@shared/UpgradeProposal.sol";
 import {IntentAuction} from "../src/IntentAuction.sol";
@@ -30,7 +31,7 @@ contract PrepareUpgrade is UpgradeProposal {
         string memory salt = vm.envOr("CONTRACT_SALT", SALT_VERSION);
         proxies = new address[](labels.length);
         for (uint256 i = 0; i < labels.length; i++) {
-            proxies[i] = IntentCreate3.predict(factory, deployer, labels[i], salt);
+            proxies[i] = Create3Label.predict(factory, deployer, labels[i], salt);
         }
     }
 

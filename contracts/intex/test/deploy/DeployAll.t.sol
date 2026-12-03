@@ -6,6 +6,7 @@ import {VmSafe} from "forge-std/Vm.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Create3Factory} from "@shared/Create3Factory.sol";
+import {Create3Label} from "@shared/Create3Label.sol";
 import {DeployScript} from "@shared/DeployScript.sol";
 import {INTEX_FACTORY} from "@precompiles/IIntexFactory.sol";
 import {GEM_FACTORY} from "@precompiles/IGemFactory.sol";
@@ -68,7 +69,7 @@ contract DeployAllTest is Test {
         script.deployWith(PK, _config(false));
 
         IntexCreate3.Stack memory s = script.stack(deployer);
-        assertEq(s.intexNFT1155, factory.predict(deployer, IntexCreate3.salt(IntexCreate3.INTEX_NFT1155, SALT)));
+        assertEq(s.intexNFT1155, factory.predict(deployer, Create3Label.salt(IntexCreate3.INTEX_NFT1155, SALT)));
         address[5] memory proxies = IntexCreate3.proxies(s);
         for (uint256 i = 0; i < proxies.length; i++) {
             assertGt(proxies[i].code.length, 0, "deployed");

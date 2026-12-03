@@ -4,10 +4,12 @@ pragma solidity ^0.8.30;
 import {console2} from "forge-std/console2.sol";
 
 import {Create3Factory} from "@shared/Create3Factory.sol";
+import {Create3Label} from "@shared/Create3Label.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
 import {DeployScript} from "@shared/DeployScript.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 import {ERC20Router} from "../../src/ERC20Router.sol";
+import {TokensCreate3} from "../TokensCreate3.sol";
 
 enum SyntheticSource {
     Erc7802,
@@ -98,17 +100,13 @@ abstract contract BaseRoute is DeployScript {
         return onOutbe() == spec.canonicalOnOutbe;
     }
 
-    // ==================================================== Salt =====================================================
+    // =================================================== Address ===================================================
 
-    /// @dev The factory namespaces this with its caller, so a third party cannot squat the address with
+    /// @dev The factory namespaces the salt with its caller, so a third party cannot squat the address with
     ///      their own bytecode. Consequence: the operator must deploy every chain from the same
     ///      key, or the addresses diverge.
-    function _salt(string memory label, string memory salt) internal pure returns (bytes32) {
-        return keccak256(abi.encodePacked(label, salt));
-    }
-
     function _tokenAddress(address factory, string memory salt, RouteSpec memory spec) internal view returns (address) {
-        return Create3Factory(factory).predict(_deployer(), _salt(spec.tokenLabel, salt));
+        return Create3Label.predict(factory, _deployer(), spec.tokenLabel, salt);
     }
 
     /// @dev Lets the configure and send scripts drop every address env var.
@@ -117,7 +115,7 @@ abstract contract BaseRoute is DeployScript {
         view
         returns (address)
     {
-        return Create3Factory(factory).predict(_deployer(), _salt(string.concat(spec.tokenLabel, "Bridge"), salt));
+        return Create3Label.predict(factory, _deployer(), TokensCreate3.bridgeLabel(spec.tokenLabel), salt);
     }
 
     // =================================================== Guards ====================================================
@@ -167,8 +165,8 @@ abstract contract BaseRoute is DeployScript {
         address hub = vm.envAddress("BRIDGE_ADDRESS");
         _requireCode(hub);
 
-        bytes32 tokenSalt = _salt(spec.tokenLabel, salt);
-        bytes32 bridgeSalt = _salt(string.concat(spec.tokenLabel, "Bridge"), salt);
+        bytes32 tokenSalt = Create3Label.salt(spec.tokenLabel, salt);
+        bytes32 bridgeSalt = Create3Label.salt(TokensCreate3.bridgeLabel(spec.tokenLabel), salt);
 
         // The two candidates for the token address, resolved independently:
         //   - `configured`: it already exists and is not ours to place. It is the issuer's USDT on

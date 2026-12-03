@@ -4,6 +4,7 @@ pragma solidity 0.8.30;
 import {Test} from "forge-std/Test.sol";
 import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
 import {Create3Factory} from "@shared/Create3Factory.sol";
+import {Create3Label} from "@shared/Create3Label.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
 import {UpgradeProposal} from "@shared/UpgradeProposal.sol";
 import {IntentCreate3} from "../script/IntentCreate3.sol";
@@ -56,7 +57,7 @@ contract PrepareUpgradeTest is Test {
         vm.setEnv("CONTRACT_SALT", SALT);
 
         // No allocators here: the script skips a proxy that is not deployed.
-        address routerAddress = IntentCreate3.predict(factory, deployer, IntentCreate3.ROUTER, SALT);
+        address routerAddress = Create3Label.predict(factory, deployer, IntentCreate3.ROUTER, SALT);
         vm.startPrank(deployer);
         auction = IntentAuction(
             _deploy(
@@ -129,7 +130,7 @@ contract PrepareUpgradeTest is Test {
     }
 
     function _deploy(string memory label, address impl, bytes memory initData) internal returns (address) {
-        return Create3Proxy.deploy(Create3Factory(factory), IntentCreate3.salt(label, SALT), impl, initData);
+        return Create3Proxy.deploy(Create3Factory(factory), Create3Label.salt(label, SALT), impl, initData);
     }
 
     function _handOver() internal {

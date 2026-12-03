@@ -2,6 +2,7 @@
 pragma solidity 0.8.30;
 
 import {Create3Factory} from "@shared/Create3Factory.sol";
+import {Create3Label} from "@shared/Create3Label.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
 import {SALT_VERSION} from "@shared/SaltVersion.sol";
 import {DeployScript} from "@shared/DeployScript.sol";
@@ -44,7 +45,7 @@ abstract contract IntexScript is DeployScript {
         internal
     {
         address proxy = Create3Proxy.deploy(
-            Create3Factory(create3Factory()), IntexCreate3.salt(label, saltVersion()), implementation, initData
+            Create3Factory(create3Factory()), Create3Label.salt(label, saltVersion()), implementation, initData
         );
         if (proxy != predicted) revert AddressMismatch(label, predicted, proxy);
     }
