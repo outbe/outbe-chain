@@ -5,7 +5,7 @@ pub const BID_QUANTITY_FLOOR_BPS: u32 = 400;
 /// BIDS_TOTALS within this window after the start of the hour the collection stage starts in. A repair window
 /// for parked legs. It must stay under 24h so the deadline clear lands on the
 /// same UTC day as the dispatch.
-pub const BIDS_FANIN_TIMEOUT_SECS: u64 = 8 * 3600;
+pub const BIDS_FANIN_TIMEOUT_SECS: u64 = 8 * outbe_primitives::time::SECONDS_PER_HOUR;
 
 /// Most bids of a day that clear in the delivery of its last bids. With every bid winning, 1,024
 /// bids on 16 chains in one currency pair clear for about 9,000,000 gas. A larger day waits for
@@ -39,11 +39,12 @@ pub const INTEX_ISSUANCE_WINDOW_SECONDS: u64 = outbe_primitives::time::SECONDS_P
 
 /// Desis clears no later than this before the end of the Intex issuance window, so a result
 /// sent at the last moment still reaches every chain before the day ends there.
-pub const RESULT_DELIVERY_MARGIN_SECONDS: u64 = 8 * 3600;
+pub const RESULT_DELIVERY_MARGIN_SECONDS: u64 = 8 * outbe_primitives::time::SECONDS_PER_HOUR;
 
 /// Mirrors `EscrowTimes.UNFINALIZED_RETURN_DELAY`: the other chains read a day without a result
 /// as failed once this much has passed since its commit end.
-pub const TARGET_UNFINALIZED_RETURN_DELAY_SECONDS: u64 = 48 * 3600;
+pub const TARGET_UNFINALIZED_RETURN_DELAY_SECONDS: u64 =
+    48 * outbe_primitives::time::SECONDS_PER_HOUR;
 
 // A result sent at the last clearing time must still find the day awaiting it on the other chains.
 const _: () = assert!(
@@ -52,7 +53,7 @@ const _: () = assert!(
 );
 
 /// An auction that would start with less commit window than this is canceled.
-pub const MIN_COMMIT_WINDOW_SECONDS: u64 = 16 * 3600;
+pub const MIN_COMMIT_WINDOW_SECONDS: u64 = 16 * outbe_primitives::time::SECONDS_PER_HOUR;
 
 /// `IDesis.DesisCanceled` reason codes. At the start, a missing limit comes first, then a
 /// day with no price, a sub-unit limit and a late start. A cancel after the start whose Desis

@@ -6,8 +6,6 @@ use outbe_system_common::emission::MAX_CATCH_UP_DAYS;
 use outbe_system_common::time::{
     date_key_to_utc_timestamp, next_date_key, timestamp_to_date_key, SECONDS_PER_DAY,
 };
-
-const SECONDS_PER_HOUR: u64 = 3_600;
 use sweep::Sweep;
 
 mod sweep;
@@ -492,7 +490,8 @@ fn arm_clearing(storage: &StorageHandle<'_>, emission_day: EmissionDate, now: u6
         .write(&emission_day, desis_limit_units)?;
     contract.clearing_deadline.write(
         &emission_day,
-        (now - now % SECONDS_PER_HOUR).saturating_add(BIDS_FANIN_TIMEOUT_SECS),
+        (now - now % outbe_primitives::time::SECONDS_PER_HOUR)
+            .saturating_add(BIDS_FANIN_TIMEOUT_SECS),
     )?;
     contract.write_stage(emission_day, AuctionStage::CollectingBids)?;
 
