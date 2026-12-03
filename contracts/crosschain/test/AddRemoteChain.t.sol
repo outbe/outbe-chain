@@ -20,11 +20,11 @@ contract AddRemoteChainHarness is AddRemoteChain {
         factory = factory_;
     }
 
-    function _factory() internal view override returns (address) {
+    function create3Factory() public view override returns (address) {
         return factory;
     }
 
-    function _saltVersion() internal pure override returns (string memory) {
+    function saltVersion() public pure override returns (string memory) {
         return "v-add-remote-chain";
     }
 

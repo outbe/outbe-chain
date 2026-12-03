@@ -4,7 +4,6 @@ pragma solidity 0.8.30;
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 
 import {Create3Label} from "@shared/Create3Label.sol";
-import {SALT_VERSION} from "@shared/SaltVersion.sol";
 import {UpgradeProposal} from "@shared/UpgradeProposal.sol";
 import {IntentAuction} from "../src/IntentAuction.sol";
 import {SolverEscrow} from "../src/SolverEscrow.sol";
@@ -17,7 +16,7 @@ import {IntentCreate3} from "./IntentCreate3.sol";
 ///      UpgradeProposal). Each implementation gets the immutables of the live proxy: The Compact,
 ///      the lock tag, the hub, the escrow, the auction and the IntentRouter.
 ///
-/// Env: the UpgradeProposal ones, `CREATE3_FACTORY_ADDRESS` and `CONTRACT_SALT` (default `SALT_VERSION`).
+/// Env: the UpgradeProposal and DeployScript ones.
 contract PrepareUpgrade is UpgradeProposal {
     function _proxies(address deployer) internal view override returns (address[] memory proxies) {
         string[5] memory labels = [
@@ -27,8 +26,8 @@ contract PrepareUpgrade is UpgradeProposal {
             IntentCreate3.ROUTER_ALLOCATOR,
             IntentCreate3.ROUTER
         ];
-        address factory = vm.envAddress("CREATE3_FACTORY_ADDRESS");
-        string memory salt = vm.envOr("CONTRACT_SALT", SALT_VERSION);
+        address factory = create3Factory();
+        string memory salt = saltVersion();
         proxies = new address[](labels.length);
         for (uint256 i = 0; i < labels.length; i++) {
             proxies[i] = Create3Label.predict(factory, deployer, labels[i], salt);

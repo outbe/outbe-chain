@@ -5,7 +5,6 @@ import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-Interope
 
 import {AddRemoteChainProposal} from "@shared/AddRemoteChainProposal.sol";
 import {Create3Label} from "@shared/Create3Label.sol";
-import {SALT_VERSION} from "@shared/SaltVersion.sol";
 import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
 import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
 import {LayerZeroGatewayAdapter} from "src/adapters/LayerZeroGatewayAdapter.sol";
@@ -14,8 +13,8 @@ import {CrosschainCreate3} from "./CrosschainCreate3.sol";
 /// @dev Adds a new remote chain to the hub and its adapters on the chains already deployed (see
 ///      AddRemoteChainProposal). The Hyperlane domain of a chain is its chain id.
 ///
-/// Env: the AddRemoteChainProposal ones, `CREATE3_FACTORY_ADDRESS`, `CONTRACT_SALT` (default
-///   `SALT_VERSION`), and `NEW_CHAIN_EID` where the LayerZero adapter is deployed.
+/// Env: the AddRemoteChainProposal and DeployScript ones, and `NEW_CHAIN_EID` where the LayerZero
+///   adapter is deployed.
 contract AddRemoteChain is AddRemoteChainProposal {
     function _addRemoteChainCalls(address deployer, uint256 newChainId)
         internal
@@ -46,19 +45,11 @@ contract AddRemoteChain is AddRemoteChainProposal {
         }
     }
 
-    function _factory() internal view virtual returns (address) {
-        return vm.envAddress("CREATE3_FACTORY_ADDRESS");
-    }
-
-    function _saltVersion() internal view virtual returns (string memory) {
-        return vm.envOr("CONTRACT_SALT", SALT_VERSION);
-    }
-
     function _newChainEid() internal view virtual returns (uint256) {
         return vm.envUint("NEW_CHAIN_EID");
     }
 
     function _predict(address deployer, string memory label) internal view returns (address) {
-        return Create3Label.predict(_factory(), deployer, label, _saltVersion());
+        return Create3Label.predict(create3Factory(), deployer, label, saltVersion());
     }
 }

@@ -5,13 +5,12 @@ import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-Interope
 
 import {AddRemoteChainProposal} from "@shared/AddRemoteChainProposal.sol";
 import {Create3Label} from "@shared/Create3Label.sol";
-import {SALT_VERSION} from "@shared/SaltVersion.sol";
 import {IntentRouter} from "../src/router/IntentRouter.sol";
 import {IntentCreate3} from "./IntentCreate3.sol";
 
 /// @dev Adds a new remote chain to the IntentRouter on the chains already deployed (see AddRemoteChainProposal).
 ///
-/// Env: the AddRemoteChainProposal ones, `CREATE3_FACTORY_ADDRESS` and `CONTRACT_SALT` (default `SALT_VERSION`).
+/// Env: the AddRemoteChainProposal and DeployScript ones.
 contract AddRemoteChain is AddRemoteChainProposal {
     function _addRemoteChainCalls(address deployer, uint256 newChainId)
         internal
@@ -19,12 +18,7 @@ contract AddRemoteChain is AddRemoteChainProposal {
         override
         returns (address[] memory proxies, bytes[] memory calls)
     {
-        address router = Create3Label.predict(
-            vm.envAddress("CREATE3_FACTORY_ADDRESS"),
-            deployer,
-            IntentCreate3.ROUTER,
-            vm.envOr("CONTRACT_SALT", SALT_VERSION)
-        );
+        address router = Create3Label.predict(create3Factory(), deployer, IntentCreate3.ROUTER, saltVersion());
         proxies = new address[](1);
         calls = new bytes[](1);
         proxies[0] = router;

@@ -4,7 +4,6 @@ pragma solidity ^0.8.30;
 import {console2} from "forge-std/console2.sol";
 
 import {Create3Label} from "@shared/Create3Label.sol";
-import {SALT_VERSION} from "@shared/SaltVersion.sol";
 import {VoteProposal} from "@shared/VoteProposal.sol";
 import {CrosschainCreate3} from "./CrosschainCreate3.sol";
 
@@ -15,8 +14,8 @@ import {CrosschainCreate3} from "./CrosschainCreate3.sol";
 ///      Messages in flight through the previous adapter are dropped on arrival and must be sent
 ///      again through the new gateway.
 ///
-/// Env: `DEPLOYER_ADDRESS` (fixes the CREATE3 addresses), `CONTRACT_SALT` (default SALT_VERSION),
-///   `CREATE3_FACTORY_ADDRESS`, `ACTIVE_GATEWAY` ("lz" | "hyperlane"), `EXECUTION_DELAY_BLOCKS`, and
+/// Env: the DeployScript ones, `DEPLOYER_ADDRESS` (fixes the CREATE3 addresses), `ACTIVE_GATEWAY`
+///   ("lz" | "hyperlane"), `EXECUTION_DELAY_BLOCKS`, and
 ///   `RPC_URLS` (comma-separated; unset means the `--rpc-url` chain only).
 contract SwitchGateway is VoteProposal {
     function run() public {
@@ -51,7 +50,6 @@ contract SwitchGateway is VoteProposal {
     }
 
     function _compute(address deployer, string memory label) internal view returns (address) {
-        string memory salt = vm.envOr("CONTRACT_SALT", SALT_VERSION);
-        return Create3Label.predict(vm.envAddress("CREATE3_FACTORY_ADDRESS"), deployer, label, salt);
+        return Create3Label.predict(create3Factory(), deployer, label, saltVersion());
     }
 }

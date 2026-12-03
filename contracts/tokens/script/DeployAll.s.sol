@@ -4,7 +4,6 @@ pragma solidity ^0.8.30;
 import {console2} from "forge-std/console2.sol";
 
 import {DeployRoutes} from "./1_DeployRoutes.s.sol";
-import {SALT_VERSION} from "@shared/SaltVersion.sol";
 
 /// @dev Full token-route deploy on one chain, in one command: every route in `script/routes/Routes.sol`.
 /// The CREATE3 factory is not deployed here: it is built and deployed once from contracts/shared,
@@ -23,14 +22,14 @@ import {SALT_VERSION} from "@shared/SaltVersion.sol";
 /// Optional env: `KEEP_DEPLOYER_AS_OWNER`, `INITIAL_MINT_AMOUNT`, `INITIAL_MINT_RECIPIENT`.
 contract DeployAll is DeployRoutes {
     function run() public override {
-        string memory salt = vm.envOr("CONTRACT_SALT", SALT_VERSION);
+        string memory salt = saltVersion();
 
         console2.log("Salt:", salt);
         console2.log(onOutbe() ? "Role: Outbe" : "Role: external chain");
 
         vm.startBroadcast(_pk());
 
-        address factory = vm.envAddress("CREATE3_FACTORY_ADDRESS");
+        address factory = create3Factory();
         console2.log("Create3Factory:", factory);
 
         console2.log("Routes...");

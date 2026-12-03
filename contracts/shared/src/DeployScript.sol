@@ -3,14 +3,28 @@ pragma solidity ^0.8.30;
 
 import {Script} from "forge-std/Script.sol";
 import {CROSSCHAIN_BRIDGE, ICrosschainBridge} from "@precompiles/ICrosschainBridge.sol";
+import {SALT_VERSION} from "@shared/SaltVersion.sol";
 
-/// @dev The base of the deploy scripts: the governance owner and the read-back. Env: `OUTBE_CHAIN_ID`, and
-///      `OUTBE_RPC_URL` where the Interchain Account of governance is read.
+/// @dev The base of the deploy scripts: the CREATE3 factory and salt, the governance owner and the
+///      read-back. Env: `CREATE3_FACTORY_ADDRESS`, `CONTRACT_SALT` (blank or unset: `SALT_VERSION`),
+///      `OUTBE_CHAIN_ID`, and `OUTBE_RPC_URL` where the Interchain Account of governance is read.
 abstract contract DeployScript is Script {
     error DomainTooLarge(uint256 chainId);
     error OutbeRpcChainMismatch(uint256 outbeChainId, uint256 rpcChainId);
     error NoGovernanceAccount(uint32 domain);
     error LinkMismatch(address proxy, string link);
+    error NoCreate3Factory(address factory);
+
+    /// @dev The factory on the current chain: a script that visits several chains reads it on each.
+    function create3Factory() public view virtual returns (address factory) {
+        factory = vm.envAddress("CREATE3_FACTORY_ADDRESS");
+        if (factory.code.length == 0) revert NoCreate3Factory(factory);
+    }
+
+    function saltVersion() public view virtual returns (string memory version) {
+        version = vm.envOr("CONTRACT_SALT", string(""));
+        if (bytes(version).length == 0) version = SALT_VERSION;
+    }
 
     function outbeChainId() public view virtual returns (uint32) {
         return _domain(vm.envUint("OUTBE_CHAIN_ID"));

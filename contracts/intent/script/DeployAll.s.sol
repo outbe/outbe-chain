@@ -7,7 +7,6 @@ import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-Interope
 
 import {Create3Label} from "@shared/Create3Label.sol";
 import {DeployScript} from "@shared/DeployScript.sol";
-import {SALT_VERSION} from "@shared/SaltVersion.sol";
 import {IntentAuction} from "../src/IntentAuction.sol";
 import {SolverEscrow} from "../src/SolverEscrow.sol";
 import {RouterAllocator} from "../src/allocators/RouterAllocator.sol";
@@ -45,8 +44,8 @@ contract DeployAll is DeployScript, DeployRouter, DeploySolverEscrow, DeployAuct
     function run() public {
         uint256 deployerPk = vm.envUint("DEPLOYER_PK");
         address deployer = vm.addr(deployerPk);
-        string memory salt = vm.envOr("CONTRACT_SALT", SALT_VERSION);
-        address factory = vm.envAddress("CREATE3_FACTORY_ADDRESS");
+        string memory salt = saltVersion();
+        address factory = create3Factory();
         // Read before the broadcast: off Outbe the governance account comes from the Outbe node.
         Config memory c = config(deployer);
         console2.log("Salt:", salt);

@@ -6,7 +6,6 @@ import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 
 import {DeployScript} from "@shared/DeployScript.sol";
-import {SALT_VERSION} from "@shared/SaltVersion.sol";
 import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
 import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
 import {LayerZeroGatewayAdapter} from "src/adapters/LayerZeroGatewayAdapter.sol";
@@ -26,11 +25,11 @@ interface IEndpointDelegates {
 /// so they are known before the other chains are deployed. A proxy that already exists is kept,
 /// and a re-run only checks. This script does not deploy the CREATE3 factory.
 ///
-/// Required env: `DEPLOYER_PK`, `CONTRACT_SALT` (default `SALT_VERSION`), `CREATE3_FACTORY_ADDRESS`, `OUTBE_CHAIN_ID`, at
+/// Required env: `DEPLOYER_PK`, `CREATE3_FACTORY_ADDRESS`, `OUTBE_CHAIN_ID`, at
 ///   least one of `LZ_ENDPOINT` / `HYPERLANE_MAILBOX`, and `OUTBE_RPC_URL` on a chain other than
 ///   Outbe unless `KEEP_DEPLOYER_AS_OWNER` is true.
 /// Optional: `ACTIVE_GATEWAY` ("lz" | "hyperlane"), `REMOTE_CHAIN_IDS` (csv), `REMOTE_EIDS` (csv,
-///   parallel) for LayerZero, `KEEP_DEPLOYER_AS_OWNER`.
+///   parallel) for LayerZero, `KEEP_DEPLOYER_AS_OWNER`, `CONTRACT_SALT` (blank or unset: `SALT_VERSION`).
 contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
     struct Config {
         address owner;
@@ -50,8 +49,8 @@ contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
 
     function run() public {
         uint256 deployerPk = vm.envUint("DEPLOYER_PK");
-        string memory salt = vm.envOr("CONTRACT_SALT", SALT_VERSION);
-        address factory = vm.envAddress("CREATE3_FACTORY_ADDRESS");
+        string memory salt = saltVersion();
+        address factory = create3Factory();
         address deployer = vm.addr(deployerPk);
         // Read before the broadcast: off Outbe the governance account comes from the Outbe node.
         Config memory c = config(deployer);
