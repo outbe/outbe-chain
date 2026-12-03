@@ -268,7 +268,7 @@ pub(crate) use outbe_system_common::crosschain_bridge::call;
 
 /// The owner calls `call.to` on Outbe.
 pub(crate) fn call_local(storage: &StorageHandle, call: Call) -> Result<()> {
-    crosschain_bridge::call_local(storage, call).map(|_| ())
+    crosschain_bridge::call_local(storage, call)
 }
 
 /// The owner runs `calls` on `domain` through its Interchain Account.

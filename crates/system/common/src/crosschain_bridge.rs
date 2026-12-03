@@ -57,10 +57,9 @@ pub fn call(to: Address, data: impl Into<Bytes>) -> Call {
     }
 }
 
-/// The owner calls `call.to` on Outbe and returns its return data.
-pub fn call_local(storage: &StorageHandle<'_>, call: Call) -> Result<Bytes> {
-    let returned = enter(storage, callLocalCall { call }.abi_encode())?;
-    callLocalCall::abi_decode_returns(&returned).map_err(|_| PrecompileError::RevertBytes(returned))
+/// The owner calls `call.to` on Outbe.
+pub fn call_local(storage: &StorageHandle<'_>, call: Call) -> Result<()> {
+    enter(storage, callLocalCall { call }.abi_encode()).map(|_| ())
 }
 
 /// The owner runs `calls` on `domain` through its Interchain Account, paying for
