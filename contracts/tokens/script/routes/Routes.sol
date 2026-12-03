@@ -88,7 +88,8 @@ abstract contract Routes is BaseRoute {
         c.owner = vm.envOr("KEEP_DEPLOYER_AS_OWNER", false) ? deployer : governanceOwner();
         c.hub = vm.envAddress("BRIDGE_ADDRESS");
         c.tokens = adoptedTokens();
-        c.mintRecipient = vm.envOr("INITIAL_MINT_RECIPIENT", deployer);
+        c.mintRecipient = vm.envOr("INITIAL_MINT_RECIPIENT", address(0));
+        if (c.mintRecipient == address(0)) c.mintRecipient = deployer;
         c.mintAmount = vm.envOr("INITIAL_MINT_AMOUNT", uint256(1_000_000_000e6));
     }
 

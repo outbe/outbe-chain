@@ -4,8 +4,8 @@ pragma solidity 0.8.30;
 import {Create3Factory} from "@shared/Create3Factory.sol";
 
 /// @title Create3Label
-/// @notice The CREATE3 salt of every contract project: a contract label and the salt version. Each
-///         label is unique across the projects, so one deployer and factory hold them all.
+/// @notice The CREATE3 salt of the crosschain, intent, tokens and intex deploys: a contract label and
+///         the salt version. Each label is unique across them, so one deployer and factory hold them all.
 library Create3Label {
     /// @dev The factory namespaces this with the caller, so the salt omits the deployer.
     function salt(string memory label, string memory version) internal pure returns (bytes32) {

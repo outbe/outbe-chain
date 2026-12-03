@@ -27,10 +27,10 @@ import {IntentCreate3} from "./IntentCreate3.sol";
 ///
 /// The owner is governance (see DeployScript), or the deployer with `KEEP_DEPLOYER_AS_OWNER`.
 ///
-/// Env: `DEPLOYER_PK`, `CONTRACT_SALT` (default SALT_VERSION), `CREATE3_FACTORY_ADDRESS`, `BRIDGE_ADDRESS`,
-///   `COMPACT_ADDRESS`, `REMOTE_CHAIN_IDS`, `OUTBE_CHAIN_ID`, `OUTBE_RPC_URL` on a chain other than
-///   Outbe; optional `COLLATERAL_BPS` (default 1000), `WCOEN_ADDRESS`, the auction settings of
-///   DeployAuction and `KEEP_DEPLOYER_AS_OWNER`.
+/// Env: `DEPLOYER_PK`, `CREATE3_FACTORY_ADDRESS`, `BRIDGE_ADDRESS`, `COMPACT_ADDRESS`, `REMOTE_CHAIN_IDS`,
+///   `OUTBE_CHAIN_ID`, `OUTBE_RPC_URL` on a chain other than Outbe; optional `CONTRACT_SALT` (blank or
+///   unset: `SALT_VERSION`), `COLLATERAL_BPS` (default 1000), `WCOEN_ADDRESS` (Outbe only), the
+///   auction settings of DeployAuction and `KEEP_DEPLOYER_AS_OWNER`.
 contract DeployAll is DeployScript, DeployRouter, DeploySolverEscrow, DeployAuction {
     struct Config {
         address owner;
@@ -45,10 +45,10 @@ contract DeployAll is DeployScript, DeployRouter, DeploySolverEscrow, DeployAuct
     function run() public virtual {
         uint256 deployerPk = vm.envUint("DEPLOYER_PK");
         address deployer = vm.addr(deployerPk);
-        string memory salt = saltVersion();
-        address factory = create3Factory();
         // Read before the broadcast: off Outbe the governance account comes from the Outbe node.
         Config memory c = config(deployer);
+        string memory salt = saltVersion();
+        address factory = create3Factory();
         console2.log("Salt:", salt);
 
         vm.startBroadcast(deployerPk);
@@ -61,6 +61,7 @@ contract DeployAll is DeployScript, DeployRouter, DeploySolverEscrow, DeployAuct
         console2.log("=== DeployAll complete ===");
     }
 
+    /// @dev `WCOEN_ADDRESS` is read on Outbe only: elsewhere the escrow would burn slashed collateral.
     function config(address deployer) public returns (Config memory) {
         uint256[] memory remoteChainIds = vm.envUint("REMOTE_CHAIN_IDS", ",");
         _requireDeclaredChain(remoteChainIds);
@@ -69,7 +70,7 @@ contract DeployAll is DeployScript, DeployRouter, DeploySolverEscrow, DeployAuct
             compact: vm.envAddress("COMPACT_ADDRESS"),
             bridge: vm.envAddress("BRIDGE_ADDRESS"),
             collateralBps: vm.envOr("COLLATERAL_BPS", uint256(1000)),
-            wcoen: vm.envOr("WCOEN_ADDRESS", address(0)),
+            wcoen: onOutbe() ? vm.envOr("WCOEN_ADDRESS", address(0)) : address(0),
             remoteChainIds: remoteChainIds,
             auction: auctionSettings()
         });

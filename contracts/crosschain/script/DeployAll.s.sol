@@ -27,11 +27,11 @@ interface IEndpointDelegates {
 /// so they are known before the other chains are deployed. A proxy that already exists is kept,
 /// and a re-run only checks. This script does not deploy the CREATE3 factory.
 ///
-/// Required env: `DEPLOYER_PK`, `CREATE3_FACTORY_ADDRESS`, `OUTBE_CHAIN_ID`, at
-///   least one of `LZ_ENDPOINT` / `HYPERLANE_MAILBOX`, and `OUTBE_RPC_URL` on a chain other than
-///   Outbe unless `KEEP_DEPLOYER_AS_OWNER` is true.
-/// Optional: `ACTIVE_GATEWAY` ("lz" | "hyperlane"), `REMOTE_CHAIN_IDS` (csv), `REMOTE_EIDS` (csv,
-///   parallel) for LayerZero, `KEEP_DEPLOYER_AS_OWNER`, `CONTRACT_SALT` (blank or unset: `SALT_VERSION`).
+/// Required env: `DEPLOYER_PK`, `CREATE3_FACTORY_ADDRESS`, `OUTBE_CHAIN_ID`, at least one of
+///   `LZ_ENDPOINT` / `HYPERLANE_MAILBOX`, `REMOTE_CHAIN_IDS` (csv) on a chain other than Outbe, and
+///   `OUTBE_RPC_URL` there unless `KEEP_DEPLOYER_AS_OWNER` is true.
+/// Optional: `ACTIVE_GATEWAY` ("lz" | "hyperlane"), `REMOTE_EIDS` (csv, parallel) for LayerZero,
+///   `KEEP_DEPLOYER_AS_OWNER`, `CONTRACT_SALT` (blank or unset: `SALT_VERSION`).
 contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
     struct Config {
         address owner;
@@ -55,11 +55,11 @@ contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
 
     function run() public virtual {
         uint256 deployerPk = vm.envUint("DEPLOYER_PK");
-        string memory salt = saltVersion();
-        address factory = create3Factory();
         address deployer = vm.addr(deployerPk);
         // Read before the broadcast: off Outbe the governance account comes from the Outbe node.
         Config memory c = config(deployer);
+        string memory salt = saltVersion();
+        address factory = create3Factory();
         console2.log("Salt:", salt);
 
         vm.startBroadcast(deployerPk);

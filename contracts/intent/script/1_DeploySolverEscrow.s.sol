@@ -14,7 +14,7 @@ import {IntentCreate3} from "./IntentCreate3.sol";
 
 /// @dev Deploys the solver collateral system. The allocator and the escrow are UUPS proxies at
 ///      CREATE3 addresses. The allocator takes the escrow as its arbiter from the escrow's CREATE3
-///      address, and the escrow takes `wcoen` (Outbe only: elsewhere slashed COEN and WCOEN go to
+///      address, and the escrow takes `wcoen` (Outbe only: there slashed COEN and WCOEN go to
 ///      address 0). A proxy that already exists is kept. DeployAll runs it.
 contract DeploySolverEscrow is Script {
     /// @dev `deployer` sends the factory calls; `owner` owns both proxies.

@@ -53,9 +53,9 @@ contract DeployAll is
     function run() public virtual {
         uint256 pk = vm.envUint("DEPLOYER_PK");
         address deployer = vm.addr(pk);
-        IntexCreate3.Stack memory s = stack(deployer);
         // Read before the broadcast: off Outbe the Interchain Account comes from the Outbe node.
         Config memory c = config(deployer);
+        IntexCreate3.Stack memory s = stack(deployer);
         console2.log("Salt:", saltVersion());
 
         vm.startBroadcast(pk);

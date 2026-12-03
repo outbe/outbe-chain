@@ -25,10 +25,10 @@ import {Routes} from "./routes/Routes.sol";
 contract DeployAll is Routes {
     function run() public virtual {
         address deployer = _deployer();
-        string memory salt = saltVersion();
-        address factory = create3Factory();
         // Read before the broadcast: off Outbe the governance account comes from the Outbe node.
         Config memory c = config(deployer);
+        string memory salt = saltVersion();
+        address factory = create3Factory();
         console2.log("Salt:", salt);
         console2.log(onOutbe() ? "Role: Outbe" : "Role: external chain");
 
