@@ -280,8 +280,7 @@ pub const fn active_tasks() -> core::result::Result<[TaskSpec; 7], CycleError> {
             spec.isolates_panic = true;
             spec
         },
-        // Polls the fan-in gate that `advance_auctions` arms, on the same cadence.
-        // Each firing completes one waiting day.
+        // Clears the day whose fan-in `advance_auctions` armed once its fan-in ended.
         // Clears from bids already ingested and the router's frozen target
         // list. It has no dependency on the parent block's settlement accounting.
         // A poll has nothing to replay: a gap collapses to one clearing sweep.

@@ -233,6 +233,10 @@ pub struct DesisContract {
     /// emission_day -> bids accepted across all chains (intexAuctionBidsCount view).
     #[attribute(order = 25)]
     pub day_bid_count: outbe_primitives::storage::dsl::Map<EmissionDate, u32>,
+    /// emission_day -> end of the bids fan-in, after which the clearing goes on without the
+    /// missing chains.
+    #[attribute(order = 26)]
+    pub clearing_deadline: outbe_primitives::storage::dsl::Map<EmissionDate, u64>,
 
     // --- Desis Limit ---
     /// emission_day -> Desis Limit awaiting the auction, in raw PROMIS minor units.
@@ -307,7 +311,7 @@ pub struct DesisContract {
     #[attribute(order = 49)]
     pub cleanup_pending: outbe_primitives::storage::dsl::Map<EmissionDate, u8>,
     /// Days in the cleanup queue.
-    #[attribute(order = 51)]
+    #[attribute(order = 64)]
     pub cleanup_count: outbe_primitives::storage::dsl::Value<u32>,
     /// Round-robin position in the dense schedule set.
     #[attribute(order = 50)]

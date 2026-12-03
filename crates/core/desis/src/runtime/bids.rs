@@ -307,7 +307,7 @@ pub fn receive_bids_message(
             ignore(&mut contract, day, src_chain_id, IGNORED_CONFLICT)
         }
         Err(error) => Err(error),
-        Ok(()) => super::clearing::clear_on_last_bids(&storage, emission_day),
+        Ok(()) => super::clearing_triggers::clear_on_last_bids(&storage, emission_day),
     }
 }
 

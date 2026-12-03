@@ -6,6 +6,8 @@ use outbe_system_common::emission::MAX_CATCH_UP_DAYS;
 use outbe_system_common::time::{
     date_key_to_utc_timestamp, next_date_key, timestamp_to_date_key, SECONDS_PER_DAY,
 };
+
+const SECONDS_PER_HOUR: u64 = 3_600;
 use sweep::Sweep;
 
 mod sweep;
@@ -172,7 +174,7 @@ fn advance_step(storage: &StorageHandle<'_>, emission_day: EmissionDate, now: u6
             .write_stage(emission_day, AuctionStage::RevealingBids)
             .map(|()| true),
         AuctionStage::RevealingBids if now >= windows.reveal_end => {
-            end_reveal(storage, &mut contract, emission_day).map(|()| false)
+            end_reveal(storage, &mut contract, emission_day, now).map(|()| false)
         }
         _ => Ok(false),
     }
@@ -197,6 +199,7 @@ fn end_reveal(
     storage: &StorageHandle<'_>,
     contract: &mut DesisContract<'_>,
     emission_day: EmissionDate,
+    now: u64,
 ) -> Result<()> {
     if contract.desis_limit_set.read(&emission_day)? == 0 {
         cancel_intex_auction(
@@ -207,7 +210,7 @@ fn end_reveal(
             CANCELED_NO_LIMIT,
         )
     } else {
-        arm_clearing(storage, emission_day)
+        arm_clearing(storage, emission_day, now)
     }
 }
 
@@ -293,6 +296,7 @@ fn fail_intex_auction(
     })?;
     contract.clearing_initiated.write(&emission_day, 0u8)?;
     contract.pending_desis_limit_units.write(&emission_day, 0)?;
+    contract.clearing_deadline.clear(&emission_day)?;
     contract.day_bid_count.write(&emission_day, 0)?;
     return_unused_desis_limit(storage, contract, emission_day)?;
     contract.write_stage(emission_day, AuctionStage::Failed)?;
@@ -325,24 +329,17 @@ pub(super) fn last_clearing(emission_day: EmissionDate) -> Result<u64> {
     Ok(day_windows(emission_day)?.1.last_clearing)
 }
 
-/// The end of a day's bids fan-in: after it the clearing goes on without the missing chains.
-pub(super) fn fanin_end(emission_day: EmissionDate) -> Result<u64> {
-    Ok(day_windows(emission_day)?.1.fanin_end)
-}
-
 /// u32 wire timestamp (bounded until 2106).
 fn ts32(ts: u64) -> Result<u32> {
     u32::try_from(ts).map_err(|_| DesisError::ScheduleTimestampExceedsU32.into())
 }
 
-/// The ends of a day's commit, reveal and issuance windows, the end of its bids fan-in, and its
-/// last clearing time.
+/// The ends of a day's commit, reveal and issuance windows, and its last clearing time.
 #[derive(Clone, Copy)]
 struct Windows {
     commit_end: u64,
     reveal_end: u64,
     issuance_end: u64,
-    fanin_end: u64,
     last_clearing: u64,
 }
 
@@ -367,7 +364,6 @@ impl Windows {
             commit_end,
             reveal_end,
             issuance_end,
-            fanin_end: reveal_end.saturating_add(BIDS_FANIN_TIMEOUT_SECS),
             last_clearing: issuance_end.saturating_sub(RESULT_DELIVERY_MARGIN_SECONDS),
         }
     }
@@ -476,8 +472,10 @@ fn return_unused_desis_limit(
 }
 
 /// Arm the clearing from the Desis Limit: convert raw PROMIS to whole Intex
-/// units, start the fan-in gate and broadcast the collecting-bids stage.
-fn arm_clearing(storage: &StorageHandle<'_>, emission_day: EmissionDate) -> Result<()> {
+/// units, start the fan-in gate and broadcast the collecting-bids stage. The fan-in ends
+/// [`BIDS_FANIN_TIMEOUT_SECS`] after the start of the hour that arms it: 08:00 for a day armed in
+/// the hour of its reveal end, and at least 7 hours for a day armed later.
+fn arm_clearing(storage: &StorageHandle<'_>, emission_day: EmissionDate, now: u64) -> Result<()> {
     let contract = storage.contract::<DesisContract>();
     let config = contract.read_auction_config(emission_day)?;
     if config.promis_load_minor == 0 {
@@ -492,6 +490,10 @@ fn arm_clearing(storage: &StorageHandle<'_>, emission_day: EmissionDate) -> Resu
     contract
         .pending_desis_limit_units
         .write(&emission_day, desis_limit_units)?;
+    contract.clearing_deadline.write(
+        &emission_day,
+        (now - now % SECONDS_PER_HOUR).saturating_add(BIDS_FANIN_TIMEOUT_SECS),
+    )?;
     contract.write_stage(emission_day, AuctionStage::CollectingBids)?;
 
     let targets = fetch_targets(storage, emission_day)?;

@@ -1,10 +1,9 @@
 use super::algorithm::{compute_clearing, sort_bids};
 use super::*;
 
-/// Tick entry for the fan-in gate: clear once every snapshot chain has finalized,
-/// or once the deadline passes (missing chains are excluded and reported via
-/// `BidsExpired`). Returns `None` while the gate is not ready, and past the day's
-/// last clearing time, which leaves the day to fail.
+/// Clears the day once every snapshot chain has finalized, or once its fan-in ended (missing
+/// chains are excluded and reported via `BidsExpired`). Returns `None` while it waits for a
+/// chain, and past the day's last clearing time, which leaves the day to fail.
 pub fn force_clear(
     storage: StorageHandle<'_>,
     emission_day: EmissionDate,
@@ -17,64 +16,12 @@ pub fn force_clear(
     let (included, skipped) = {
         let contract = storage.contract::<DesisContract>();
         let parts = partition_chains(&contract, emission_day, &snapshot)?;
-        if !parts.1.is_empty() && now < super::schedule::fanin_end(emission_day)? {
+        if !parts.1.is_empty() && now < contract.clearing_deadline.read(&emission_day)? {
             return Ok(None);
         }
         parts
     };
     clear_inner(storage, emission_day, &snapshot, &included, &skipped).map(Some)
-}
-
-/// Cycle `force_clear_desis` trigger, at 08:00: the day that collects bids (X−3) clears with the
-/// chains that sent them. A clearing that reverts fails the day: no later tick comes before its
-/// last clearing time.
-pub fn force_clear_desis(ctx: &BlockRuntimeContext) -> Result<()> {
-    let now = ctx.block.timestamp;
-    let storage = ctx.storage.clone();
-    for day in storage.contract::<DesisContract>().sched_active_days()? {
-        if storage.contract::<DesisContract>().read_stage(day)? != AuctionStage::CollectingBids {
-            continue;
-        }
-        match storage.with_checkpoint(|| force_clear(storage.clone(), day, now)) {
-            Ok(_) => {}
-            Err(
-                error @ (outbe_primitives::error::PrecompileError::Revert(_)
-                | outbe_primitives::error::PrecompileError::RevertBytes(_)),
-            ) => {
-                tracing::warn!(target: "outbe::desis", %day, error = ?error, "clearing reverted: the day fails");
-                storage.with_checkpoint(|| super::schedule::fail_day(&storage, day))?;
-            }
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(())
-}
-
-/// Clears a collecting day in the delivery that completes its last chain. A clearing that
-/// reverts leaves the day to the 08:00 tick. Running out of gas reverts the whole delivery, so
-/// the relayer's estimate covers the clearing. A day above [`EVENT_CLEARING_MAX_BIDS`] waits for
-/// the tick.
-pub(super) fn clear_on_last_bids(
-    storage: &StorageHandle<'_>,
-    emission_day: EmissionDate,
-) -> Result<()> {
-    let contract = storage.contract::<DesisContract>();
-    if contract.read_stage(emission_day)? != AuctionStage::CollectingBids
-        || contract.day_bid_count.read(&emission_day)? > EVENT_CLEARING_MAX_BIDS
-    {
-        return Ok(());
-    }
-    let now = storage.timestamp()?.saturating_to::<u64>();
-    match storage.with_checkpoint(|| force_clear(storage.clone(), emission_day, now)) {
-        Err(
-            error @ (outbe_primitives::error::PrecompileError::Revert(_)
-            | outbe_primitives::error::PrecompileError::RevertBytes(_)),
-        ) => {
-            tracing::warn!(target: "outbe::desis", day = %emission_day, error = ?error, "clearing on the last bids reverted");
-            Ok(())
-        }
-        other => other.map(|_| ()),
-    }
 }
 
 /// Gas one COLLECTING_BIDS round asks of `chain_id`, from the busiest of its last
@@ -121,7 +68,7 @@ pub(super) fn fetch_targets(
 }
 
 /// Split the snapshot into chains whose intake finalized and chains still missing.
-fn partition_chains(
+pub(super) fn partition_chains(
     contract: &DesisContract<'_>,
     emission_day: EmissionDate,
     snapshot: &[u32],
@@ -189,6 +136,7 @@ fn clear_inner(
         .pending_desis_limit_minor
         .write(&emission_day, U256::ZERO)?;
     contract.clearing_initiated.write(&emission_day, 0u8)?;
+    contract.clearing_deadline.clear(&emission_day)?;
     contract.remove_sched_active(emission_day)?;
     contract.queue_intake_cleanup(emission_day)?;
 

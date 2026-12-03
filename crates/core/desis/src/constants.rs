@@ -2,14 +2,19 @@
 pub const BID_QUANTITY_FLOOR_BPS: u32 = 400;
 
 /// Bid fan-in deadline: clearing proceeds without chains that have not reported
-/// BIDS_TOTALS within this window after the collection stage starts. A repair window
+/// BIDS_TOTALS within this window after the start of the hour the collection stage starts in. A repair window
 /// for parked legs. It must stay under 24h so the deadline clear lands on the
 /// same UTC day as the dispatch.
 pub const BIDS_FANIN_TIMEOUT_SECS: u64 = 8 * 3600;
 
 /// Most bids of a day that clear in the delivery of its last bids. With every bid winning, 1,024
-/// bids on 16 chains clear for about 9,000,000 gas. A larger day clears at 08:00.
+/// bids on 16 chains in one currency pair clear for about 9,000,000 gas. A larger day waits for
+/// the tick at 08:00.
 pub const EVENT_CLEARING_MAX_BIDS: u32 = 1_024;
+
+/// Most currency pairs of a day that clear in the delivery of its last bids. Each winning pair
+/// opens a series on up to 16 chains for about 1,100,000 gas.
+pub const EVENT_CLEARING_MAX_PAIRS: usize = 8;
 
 /// Mirrors `outbe_intexfactory::targets::MAX_TARGET_CHAINS`. The work budgets of Desis are measured with this many
 /// targets, so a longer snapshot fails the day instead of the run.
