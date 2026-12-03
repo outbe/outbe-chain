@@ -103,6 +103,51 @@ pub(crate) fn request_cancel(
     Ok(())
 }
 
+/// Cancels a started day at once, in its own checkpoint. A day that has not started, or whose
+/// cancel reverts, is canceled by its next schedule step.
+pub(crate) fn cancel_now(
+    storage: &StorageHandle<'_>,
+    emission_day: EmissionDate,
+    reason: u8,
+) -> Result<()> {
+    let stage = storage
+        .contract::<DesisContract>()
+        .read_stage(emission_day)?;
+    if matches!(
+        stage,
+        AuctionStage::CommittingBids | AuctionStage::RevealingBids
+    ) {
+        match storage.with_checkpoint(|| schedule::cancel_day(storage, emission_day, stage, reason))
+        {
+            Err(
+                error @ (outbe_primitives::error::PrecompileError::Revert(_)
+                | outbe_primitives::error::PrecompileError::RevertBytes(_)),
+            ) => {
+                tracing::warn!(target: "outbe::desis", day = %emission_day, error = ?error, "cancel left to the schedule");
+            }
+            other => return other,
+        }
+    }
+    request_cancel(storage, emission_day, reason)
+}
+
+/// The cancel reason of a started day's Desis limit, if the limit cannot hold its auction.
+pub(crate) fn started_limit_cancel_reason(
+    storage: &StorageHandle<'_>,
+    emission_day: EmissionDate,
+) -> Result<Option<u8>> {
+    let contract = storage.contract::<DesisContract>();
+    if !matches!(
+        contract.read_stage(emission_day)?,
+        AuctionStage::CommittingBids | AuctionStage::RevealingBids
+    ) {
+        return Ok(None);
+    }
+    let promis_load_minor = u128::try_from(contract.config_promis_load_minor.read(&emission_day)?)
+        .map_err(|_| DesisError::InvalidEmissionDay(emission_day))?;
+    desis_limit_cancel_reason(&contract, emission_day, promis_load_minor)
+}
+
 /// The cancel reason of the day's Desis limit at `promis_load_minor`, if it cannot hold an auction.
 pub(crate) fn desis_limit_cancel_reason(
     contract: &DesisContract<'_>,

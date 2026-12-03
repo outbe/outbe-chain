@@ -301,6 +301,17 @@ fn fail_intex_auction(
     contract.remove_sched_active(emission_day)
 }
 
+/// Cancels a day before its result.
+pub(super) fn cancel_day(
+    storage: &StorageHandle<'_>,
+    emission_day: EmissionDate,
+    stage: AuctionStage,
+    reason: u8,
+) -> Result<()> {
+    let mut contract = storage.contract::<DesisContract>();
+    cancel_intex_auction(storage, &mut contract, emission_day, stage, reason)
+}
+
 /// Fails a started day that has no result.
 pub(super) fn fail_day(storage: &StorageHandle<'_>, emission_day: EmissionDate) -> Result<()> {
     let mut contract = storage.contract::<DesisContract>();
