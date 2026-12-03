@@ -30,8 +30,7 @@ contract AddRemoteChain is Routes, AddRemoteChainProposal {
                 .predict(deployer, _salt(string.concat(list[i].spec.tokenLabel, "Bridge"), salt));
             proxies[i] = router;
             calls[i] = abi.encodeCall(
-                ERC20Router.setRemoteRouter,
-                (_toDomain(newChainId), InteroperableAddress.formatEvmV1(newChainId, router))
+                ERC20Router.setRemoteRouter, (_domain(newChainId), InteroperableAddress.formatEvmV1(newChainId, router))
             );
         }
     }
