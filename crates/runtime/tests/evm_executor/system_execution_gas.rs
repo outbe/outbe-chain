@@ -488,11 +488,10 @@ fn reverted_noncritical_begin_zone_system_tx_soft_fails_and_keeps_user_lane_clea
         .expect("CycleTick should execute after the soft failure")
         .tx_gas_used();
     assert_eq!(cycle_gas, 0);
-    for tx in system_txs {
-        executor
-            .execute_transaction(tx)
-            .expect("outbox system tx should execute after CycleTick");
-    }
+    assert!(
+        system_txs.next().is_none(),
+        "CycleTick closes the begin zone"
+    );
     let user_gas = executor
         .execute_transaction(user_tx)
         .expect("user txs must execute after a soft-failed non-critical begin-zone system tx")

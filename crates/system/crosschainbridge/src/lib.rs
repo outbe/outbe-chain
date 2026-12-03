@@ -14,7 +14,8 @@
 //!   Desis and IntexFactory for their Intex messages. The precompile admits an
 //!   owner call only with the transient ticket of its calldata.
 //!
-//! It has no vote target and no storage of its own.
+//! It has no vote target and no persistent storage; transient slot 0 holds the
+//! ticket of the next owner call.
 
 pub mod errors;
 pub mod precompile;
