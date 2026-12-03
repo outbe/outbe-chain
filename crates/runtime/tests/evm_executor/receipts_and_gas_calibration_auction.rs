@@ -615,23 +615,36 @@ fn calibration_desis_cleanup_max_page_and_four_headers() {
     }
 }
 
-/// The clearing that the delivery of the last bids may run: every bid of a day at the cap wins.
+/// The clearing that the delivery of the last bids may run: a day at the cap on 16 chains, with
+/// every bid winning.
 #[test]
 fn an_all_winning_clearing_at_the_event_cap_stays_under_10m_gas() {
     let proposer = test_evm_signer().address();
     let timestamp = GENESIS + SECONDS_PER_DAY + 60;
     let bids = outbe_desis::constants::EVENT_CLEARING_MAX_BIDS;
-    let batches = u16::try_from(bids / 64).unwrap();
+    let chains = u32::try_from(outbe_desis::constants::MAX_TARGET_CHAINS).unwrap();
+    let batches = u16::try_from(bids / 64 / chains).unwrap();
     let (_, samples, logs, _) = run_prefix(
         (
-            &format!("all-winning {bids} bids"),
+            &format!("all-winning {bids} bids/{chains} chains"),
             &[(proposer, dummy_pubkey(0xa2))],
             (1, timestamp),
         ),
         |storage| {
             seed_accepted_auction(storage.clone(), timestamp, batches);
-            let auction = outbe_desis::DesisContract::new(storage);
+            let auction = outbe_desis::DesisContract::new(storage.clone());
             let day = EmissionDate::new(20240101);
+            auction
+                .auction_stage
+                .write(&day, outbe_desis::AuctionStage::RevealingBids as u8)
+                .unwrap();
+            for chain in 2..=chains {
+                accept_auction_batches(storage.clone(), day, chain, batches);
+            }
+            auction
+                .auction_stage
+                .write(&day, outbe_desis::AuctionStage::CollectingBids as u8)
+                .unwrap();
             auction.pending_desis_limit_units.write(&day, bids).unwrap();
             auction
                 .pending_desis_limit_minor
