@@ -105,11 +105,8 @@ fn intex_factory_slot_layout_is_pinned() {
             f.notify_head.slot(),
             f.notify_tail.slot(),
             f.notify_at.base_slot(),
-            f.outbox_head.base_slot(),
-            f.outbox_tail.base_slot(),
-            f.outbox_meta.base_slot(),
-            f.outbox_label.base_slot(),
-            f.outbox_payload.base_slot(),
+            f.sync_cursor.base_slot(),
+            f.off_at.base_slot(),
         ];
         for (index, slot) in slots.into_iter().enumerate() {
             assert_eq!(slot, U256::from(index), "field #{index}");
@@ -118,43 +115,34 @@ fn intex_factory_slot_layout_is_pinned() {
 }
 
 #[test]
-fn a_node_local_failure_inside_a_flush_send_fails_the_flush_and_keeps_the_message() {
+fn a_node_local_failure_inside_a_send_fails_the_send() {
     use super::bridge_fault::BridgeFaultProvider;
-    use crate::transport::outbox::{Label, Message};
+    use crate::transport::send::Label;
     use alloy_sol_types::SolCall;
 
     let mut provider = BridgeFaultProvider::new(
         factory_provider(),
-        crate::transport::outbox::callRemoteWithGasLimitCall::SELECTOR,
+        outbe_system_common::crosschain_bridge::callRemoteCall::SELECTOR,
     );
-    StorageHandle::enter(&mut provider, |s| {
-        super::seed_series_targets(&s, &[97]);
-        IntexFactoryContract::new(s)
-            .outbox()
-            .push(Message {
-                chain_id: 97,
-                label: Label::new(crate::transport::wire::MSG_INTEX_SERIES, 7, [0, 1, 1]),
-                message_gas: 1,
-                payload: alloy_primitives::Bytes::from(vec![1u8]),
-            })
-            .unwrap();
-    });
-    let pending = |provider: &mut BridgeFaultProvider| {
+    StorageHandle::enter(&mut provider, |s| super::seed_series_targets(&s, &[97]));
+    let send = |provider: &mut BridgeFaultProvider| {
         StorageHandle::enter(provider, |s| {
-            IntexFactoryContract::new(s).outbox().len(97).unwrap()
+            crate::send::send_to(
+                &s,
+                &[97],
+                Label::new(crate::transport::wire::MSG_INTEX_SERIES, 7, [0, 1, 1]),
+                1,
+                &alloy_primitives::Bytes::from(vec![1u8]),
+            )
         })
     };
 
-    let failed = StorageHandle::enter(&mut provider, |s| crate::outbox::flush(&s));
     assert!(matches!(
-        failed,
+        send(&mut provider),
         Err(outbe_primitives::error::PrecompileError::SubCall(
             outbe_primitives::storage::SubCallError::DatabaseError(_)
         ))
     ));
-    assert_eq!(pending(&mut provider), 1);
-
     provider.heal();
-    StorageHandle::enter(&mut provider, |s| crate::outbox::flush(&s)).unwrap();
-    assert_eq!(pending(&mut provider), 0);
+    send(&mut provider).unwrap();
 }

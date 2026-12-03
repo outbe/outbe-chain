@@ -1,3 +1,3 @@
 mod gas;
-mod outbox;
+mod send;
 mod wire;

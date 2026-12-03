@@ -1,16 +1,13 @@
-//! The vote that sets the mode of a target chain, and the drop of the messages of a chain in Off.
+//! The vote that sets the mode of a target chain.
 
 use super::*;
 use outbe_hyperlanecontroller::HyperlaneControllerContract;
 use outbe_intexfactory::targets::{self, TargetMode};
-use outbe_intexfactory::transport::outbox::{Label, Message};
-use outbe_intexfactory::transport::wire::MSG_INTEX_AUCTION_RESULT;
 use outbe_primitives::block::{BlockContext, BlockRuntimeContext};
 use outbe_primitives::error::PrecompileError;
 use outbe_system_common::addresses::DESIS_ADDRESS;
 use outbe_system_common::vote_target::{TargetExecutionOutcome, VoteTarget, VoteTargetContext};
 
-use crate::precompile::IDesis;
 use crate::vote_target::{set_target_chain, DesisVoteTarget};
 use crate::DesisError;
 
@@ -28,15 +25,6 @@ fn refused(result: outbe_primitives::error::Result<()>, error: DesisError) {
         result.unwrap_err().to_string(),
         PrecompileError::from(error).to_string()
     );
-}
-
-fn message(chain_id: u32) -> Message {
-    Message {
-        chain_id,
-        label: Label::new(MSG_INTEX_AUCTION_RESULT, EMISSION_DAY.value(), [0; 3]),
-        message_gas: 1,
-        payload: Bytes::from(vec![1, MSG_INTEX_AUCTION_RESULT]),
-    }
 }
 
 fn context() -> VoteTargetContext {
@@ -72,7 +60,7 @@ fn the_vote_takes_only_a_strict_set_target_chain_payload() {
 }
 
 #[test]
-fn a_chain_leaves_off_only_when_hyperlane_knows_it_and_its_outboxes_are_empty() {
+fn a_chain_leaves_off_only_when_hyperlane_knows_it() {
     with_targets(&[SRC_CHAIN], |s| {
         refused(
             set_target_chain(&s, JOINING, TargetMode::Series),
@@ -80,25 +68,7 @@ fn a_chain_leaves_off_only_when_hyperlane_knows_it_and_its_outboxes_are_empty() 
         );
         known_to_hyperlane(&s, JOINING);
         targets::set_target_chain(&s, JOINING, TargetMode::Series).unwrap();
-        s.contract::<DesisContract>()
-            .outbox()
-            .push(message(JOINING))
-            .unwrap();
         targets::set_target_chain(&s, JOINING, TargetMode::Off).unwrap();
-        refused(
-            set_target_chain(&s, JOINING, TargetMode::Series),
-            DesisError::TargetChainOutboxNotEmpty(JOINING),
-        );
-        crate::outbox::flush(&s).unwrap();
-        let factory = outbe_intexfactory::IntexFactoryContract::new(s.clone()).outbox();
-        factory.push(message(JOINING)).unwrap();
-        refused(
-            set_target_chain(&s, JOINING, TargetMode::Series),
-            DesisError::TargetChainOutboxNotEmpty(JOINING),
-        );
-        factory
-            .drop_messages(&s, &[JOINING], 64, |_, _| Ok(()))
-            .unwrap();
         set_target_chain(&s, JOINING, TargetMode::Auctions).unwrap();
         assert_eq!(
             targets::target_mode(&s, JOINING).unwrap(),
@@ -108,32 +78,29 @@ fn a_chain_leaves_off_only_when_hyperlane_knows_it_and_its_outboxes_are_empty() 
 }
 
 #[test]
-fn a_new_chain_takes_the_entry_of_an_off_chain_with_nothing_left_to_drop() {
-    const QUEUED: u32 = 2;
-    const DRAINED: u32 = 3;
+fn a_new_chain_takes_the_entry_of_the_first_off_chain() {
+    const FIRST_OFF: u32 = 2;
+    const SECOND_OFF: u32 = 3;
     with_targets(&[SRC_CHAIN], |s| {
-        targets::set_target_chain(&s, QUEUED, TargetMode::Off).unwrap();
-        targets::set_target_chain(&s, DRAINED, TargetMode::Off).unwrap();
+        targets::set_target_chain(&s, FIRST_OFF, TargetMode::Off).unwrap();
+        targets::set_target_chain(&s, SECOND_OFF, TargetMode::Off).unwrap();
         for chain in 4..=16 {
             targets::set_target_chain(&s, chain, TargetMode::Series).unwrap();
         }
-        s.contract::<DesisContract>()
-            .outbox()
-            .push(message(QUEUED))
-            .unwrap();
-        known_to_hyperlane(&s, JOINING);
-        known_to_hyperlane(&s, JOINING + 1);
+        for chain in JOINING..JOINING + 3 {
+            known_to_hyperlane(&s, chain);
+        }
 
         set_target_chain(&s, JOINING, TargetMode::Series).unwrap();
 
-        assert_eq!(targets::target_mode(&s, DRAINED).unwrap(), None);
+        assert_eq!(targets::target_mode(&s, FIRST_OFF).unwrap(), None);
         assert_eq!(
             targets::target_mode(&s, 16).unwrap(),
             Some(TargetMode::Series),
             "the last entry moves into the freed one"
         );
         assert_eq!(
-            targets::target_mode(&s, QUEUED).unwrap(),
+            targets::target_mode(&s, SECOND_OFF).unwrap(),
             Some(TargetMode::Off)
         );
         assert_eq!(
@@ -141,15 +108,18 @@ fn a_new_chain_takes_the_entry_of_an_off_chain_with_nothing_left_to_drop() {
             Some(TargetMode::Series)
         );
         assert!(targets::is_full(&s).unwrap());
+
+        set_target_chain(&s, JOINING + 1, TargetMode::Series).unwrap();
+        assert_eq!(targets::target_mode(&s, SECOND_OFF).unwrap(), None);
         assert_eq!(
-            set_target_chain(&s, JOINING + 1, TargetMode::Series)
+            set_target_chain(&s, JOINING + 2, TargetMode::Series)
                 .unwrap_err()
                 .to_string(),
             PrecompileError::from(
                 outbe_intexfactory::errors::IntexFactoryError::TooManyTargetChains
             )
             .to_string(),
-            "an Off chain with messages left keeps its entry"
+            "with no chain in Off the registry stays full"
         );
     });
 }
@@ -245,35 +215,4 @@ fn a_refused_vote_is_a_proposal_error_and_changes_nothing() {
             Some(TargetMode::Series)
         );
     });
-}
-
-#[test]
-fn the_flush_drops_the_messages_of_a_chain_in_off_with_an_event_each() {
-    let mut storage = fixture_provider(&[SRC_CHAIN]);
-    StorageHandle::enter(&mut storage, |s| {
-        set_target_chain(&s, SRC_CHAIN, TargetMode::Series).unwrap();
-        s.contract::<DesisContract>()
-            .outbox()
-            .push(message(SRC_CHAIN))
-            .unwrap();
-        set_target_chain(&s, SRC_CHAIN, TargetMode::Off).unwrap();
-        crate::outbox::flush(&s).unwrap();
-        assert_eq!(
-            s.contract::<DesisContract>()
-                .outbox()
-                .len(SRC_CHAIN)
-                .unwrap(),
-            0
-        );
-    });
-    let dropped: Vec<_> = storage
-        .get_events(DESIS_ADDRESS)
-        .iter()
-        .filter_map(|log| IDesis::IntexAuctionMessageDropped::decode_log_data(log).ok())
-        .map(|event| (event.dstChainId, event.msgType, event.emissionDay))
-        .collect();
-    assert_eq!(
-        dropped,
-        vec![(SRC_CHAIN, MSG_INTEX_AUCTION_RESULT, EMISSION_DAY.value())]
-    );
 }
