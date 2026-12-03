@@ -24,10 +24,9 @@ use outbe_paynote::precompile::{IPayNote, IPayNoteRegistry};
 use outbe_paynote::registry;
 use outbe_paynote::runtime::PAYNOTE_TRANSFER_TIMELOCK_SECS;
 use outbe_system_common::addresses::PAYNOTE_ADDRESS;
-use outbe_zk::primitive::curve::base_to_scalar;
 use serde::{Deserialize, Serialize};
 
-use self::store::{find_locked, find_ordinary, random_field, word, Held, Saved, Store, Wallet};
+use self::store::{find_locked, find_ordinary, transfer_secrets, word, Held, Saved, Store, Wallet};
 use super::{parse_amount, require_signer};
 use crate::rpc::Rpc;
 
@@ -39,8 +38,8 @@ const REGISTER_POLLS: u32 = 60;
 
 #[derive(Args)]
 pub struct PaynoteArgs {
-    /// Directory that holds the wallet keys and the note secrets.
-    #[arg(long, default_value = "./paynote", global = true)]
+    /// Directory that holds the wallet seed and the note secrets.
+    #[arg(long, default_value = ".paynotes", global = true)]
     dir: PathBuf,
 
     #[command(subcommand)]
@@ -252,7 +251,7 @@ impl<'a, R: Rpc + Sync> Session<'a, R> {
     async fn register(&self, key: Option<&str>, handle: &str, revoke: bool) -> Result<()> {
         require_signer(key)?;
         registry::handle_key(handle)?;
-        let owner_key = self.store.owner_key(self.chain_id)?;
+        let owner_key = self.wallet.owner_key()?;
         let owner = registry::owner_address(&owner_key)?;
         let lookup = IPayNoteRegistry::receiverOfCall {
             handle: handle.into(),
@@ -336,10 +335,16 @@ impl<'a, R: Rpc + Sync> Session<'a, R> {
         Ok(())
     }
 
-    async fn deposit(&self, key: Option<&str>, amount: &str, asset: Option<Address>) -> Result<()> {
+    async fn deposit(
+        &self,
+        signer: Option<&str>,
+        amount: &str,
+        asset: Option<Address>,
+    ) -> Result<()> {
         let amount = parse_amount(amount)?;
         let asset = asset.unwrap_or(Address::ZERO);
-        let note = Note::new(self.chain_id, random_field(), asset, amount)?;
+        let key = self.store.next_note_key(self.chain_id)?;
+        let note = Note::new(self.chain_id, key, asset, amount)?;
         self.store.add([Saved::ordinary(&note)?])?;
         let call = IPayNote::depositCall {
             asset,
@@ -347,7 +352,7 @@ impl<'a, R: Rpc + Sync> Session<'a, R> {
             noteSn: word(&note.serial)?,
         };
         let value = if asset.is_zero() { amount } else { U256::ZERO };
-        self.send(key, call, value).await?;
+        self.send(signer, call, value).await?;
         println!("Note: {}", word(&note.commitment)?);
         Ok(())
     }
@@ -368,7 +373,8 @@ impl<'a, R: Rpc + Sync> Session<'a, R> {
             inputs.iter().all(|note| note.asset == inputs[0].asset),
             "merged notes must hold one asset"
         );
-        let output = Note::new(self.chain_id, random_field(), inputs[0].asset, total)?;
+        let output_key = self.store.next_note_key(self.chain_id)?;
+        let output = Note::new(self.chain_id, output_key, inputs[0].asset, total)?;
         self.store.add([Saved::ordinary(&output)?])?;
 
         let tree = sync::tree(self.client, &self.store, self.chain_id).await?;
@@ -394,9 +400,10 @@ impl<'a, R: Rpc + Sync> Session<'a, R> {
         let amount = parse_amount(amount)?;
         ensure!(amount <= note.amount, "the note holds only {}", note.amount);
 
-        // A fresh refund key per transfer: the recipient sees its serial and
-        // must not be able to link two payments of one sender.
-        let refund = Note::new(self.chain_id, random_field(), note.asset, amount)?;
+        // The refund key differs per transfer: the recipient sees its serial
+        // and must not be able to link two payments of one sender.
+        let (refund_key, rho, ephemeral) = transfer_secrets(&note.key)?;
+        let refund = Note::new(self.chain_id, refund_key, note.asset, amount)?;
         let deadline = self
             .now()
             .await?
@@ -404,14 +411,14 @@ impl<'a, R: Rpc + Sync> Session<'a, R> {
             .saturating_add(DEADLINE_MARGIN_SECS);
         let locked = LockedNote::new(
             self.chain_id,
-            (bundle.recipient_pk, refund.serial, random_field()),
+            (bundle.recipient_pk, refund.serial, rho),
             deadline,
             note.asset,
             amount,
         )?;
         let announcement = client::seal_announcement(
             &bundle,
-            &base_to_scalar(&random_field()),
+            &ephemeral,
             word(&locked.commitment)?,
             &locked.details(),
         )?;
@@ -477,11 +484,12 @@ impl<'a, R: Rpc + Sync> Session<'a, R> {
             let serial = if decline {
                 locked.sender_serial
             } else {
-                let output = Note::new(self.chain_id, random_field(), locked.asset, locked.amount)?;
+                let output_key = self.store.next_note_key(self.chain_id)?;
+                let output = Note::new(self.chain_id, output_key, locked.asset, locked.amount)?;
                 self.store.add([Saved::ordinary(&output)?])?;
                 output.serial
             };
-            (self.wallet.receive_key()?, serial)
+            (self.wallet.receive_key(), serial)
         };
         let output = outbe_paynote::hash::note_commitment(
             self.chain_id,
@@ -546,7 +554,7 @@ impl<'a, R: Rpc + Sync> Session<'a, R> {
 
     /// The transfers in blocks `from..=to` that this wallet can resolve.
     async fn incoming(&self, from: u64, to: u64) -> Result<Vec<(u64, LockedNote)>> {
-        let (view_secret, recipient_pk) = (self.wallet.view_secret()?, self.wallet.recipient_pk()?);
+        let (view_secret, recipient_pk) = (self.wallet.view_secret(), self.wallet.recipient_pk()?);
         let mut found = Vec::new();
         for (block, event) in
             sync::events::<IPayNote::NoteTransferred>(self.client, from, to).await?

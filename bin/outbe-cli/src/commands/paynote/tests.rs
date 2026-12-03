@@ -9,7 +9,9 @@ use outbe_paynote::precompile::IPayNote;
 use outbe_system_common::addresses::PAYNOTE_ADDRESS;
 use serde_json::{json, Value};
 
-use super::store::{find, find_locked, find_ordinary, random_field, word, Saved, Store};
+use super::store::{
+    find, find_locked, find_ordinary, random_field, transfer_secrets, word, Saved, Store,
+};
 use super::*;
 use crate::rpc::mock::{call_map, MockRpc};
 
@@ -49,7 +51,7 @@ fn transfer_to(store: &Store, amount: u64) -> IPayNote::NoteTransferred {
     let parties = (bundle.recipient_pk, random_field(), random_field());
     let locked = LockedNote::new(CHAIN_ID, parties, 99, Address::ZERO, U256::from(amount)).unwrap();
     let commitment = word(&locked.commitment).unwrap();
-    let ephemeral = base_to_scalar(&random_field());
+    let ephemeral = outbe_zk::primitive::curve::base_to_scalar(&random_field());
     let sealed = seal_announcement(&bundle, &ephemeral, commitment, &locked.details()).unwrap();
     IPayNote::NoteTransferred {
         asset: locked.asset,
@@ -64,7 +66,7 @@ fn transfer_to(store: &Store, amount: u64) -> IPayNote::NoteTransferred {
 #[test]
 fn the_commands_parse() {
     let args = parse(&["merge", "--notes", "ab,cd,ef"]).unwrap();
-    assert_eq!(args.dir, PathBuf::from("./paynote"));
+    assert_eq!(args.dir, PathBuf::from(".paynotes"));
     assert!(matches!(args.cmd, PaynoteCmd::Merge { notes } if notes.len() == 3));
 
     let args = parse(&["resolveTransfer", "--note", "ab", "--refund", "--dir", "x"]).unwrap();
@@ -92,6 +94,34 @@ fn the_store_keeps_secrets_private_and_finds_notes_by_prefix() {
     let bundle = store.wallet(CHAIN_ID).unwrap().bundle().unwrap();
     assert_eq!(store.wallet(CHAIN_ID).unwrap().bundle().unwrap(), bundle);
     assert!(store.wallet(CHAIN_ID + 1).is_err());
+
+    // The seed alone reproduces the keys: a copy of the wallet file gives the
+    // same bundle, and continues the note keys where the original stopped.
+    let (first, second) = (
+        store.next_note_key(CHAIN_ID).unwrap(),
+        store.next_note_key(CHAIN_ID).unwrap(),
+    );
+    assert_ne!(first, second);
+    let copy = Store::open(dir.path().join("copy")).unwrap();
+    std::fs::copy(
+        dir.path().join("paynote/wallet.json"),
+        dir.path().join("copy/wallet.json"),
+    )
+    .unwrap();
+    assert_eq!(copy.wallet(CHAIN_ID).unwrap().bundle().unwrap(), bundle);
+    assert_eq!(
+        copy.next_note_key(CHAIN_ID).unwrap(),
+        store.next_note_key(CHAIN_ID).unwrap()
+    );
+    // A transfer's secrets depend only on the key of the note it spends.
+    assert_eq!(
+        transfer_secrets(&first).unwrap(),
+        transfer_secrets(&first).unwrap()
+    );
+    assert_ne!(
+        transfer_secrets(&first).unwrap(),
+        transfer_secrets(&second).unwrap()
+    );
 
     let note = Note::new(CHAIN_ID, random_field(), Address::ZERO, U256::from(5)).unwrap();
     let parties = (random_field(), random_field(), random_field());
