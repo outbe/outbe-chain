@@ -9,7 +9,7 @@
 use alloy_primitives::{keccak256, Address, B256, U256};
 use ark_ff::Zero;
 use outbe_primitives::error::{PrecompileError, Result};
-use outbe_zk::codec::{self, field_from_be_bytes};
+use outbe_zk::codec::{self, field_from_b256, field_from_be_bytes};
 
 use crate::errors::PayNoteError;
 
@@ -79,20 +79,40 @@ const TRANSFER_DOMAIN: u8 = 5;
 /// Length of the ephemeral public key of an announcement: Grumpkin `x || y`.
 pub const ANNOUNCEMENT_KEY_LEN: usize = 64;
 
+/// Length of the KYC commitment that ends the metadata of an announcement.
+pub const ANNOUNCEMENT_KYC_LEN: usize = 32;
+
 /// Length of the metadata of an announcement: the view tag, the 96-byte
-/// encrypted note details and the 16-byte authentication tag.
-pub const ANNOUNCEMENT_METADATA_LEN: usize = 1 + 96 + 16;
+/// encrypted note details, the 16-byte authentication tag and the KYC
+/// commitment in the clear.
+pub const ANNOUNCEMENT_METADATA_LEN: usize = 1 + 96 + 16 + ANNOUNCEMENT_KYC_LEN;
 
 /// Canonical context word for a transfer that publishes this announcement.
 ///
-/// Both lengths are fixed. Thus every transfer looks alike, and the pool does
-/// bounded work on values it never opens.
+/// Both lengths are fixed, so the pool does bounded work on values it never
+/// opens. The metadata ends with the sender's KYC commitment
+/// ([`crate::hash::kyc_commitment`]): a canonical field word, or zero for a
+/// transfer without KYC. The word is part of the preimage, so the transfer
+/// proof binds it and nobody can replace it.
+///
+/// TODO: the pool does not verify a non-zero commitment yet, and it ignores
+/// the `kycProof` argument of `transfer`. Once the KYC circuit exists, a
+/// non-zero commitment must require a proof there. That proof will expose the same
+/// commitment and bind the transfer's public nullifier, which shows that the
+/// holder of the registered identity is the one who spends the note.
 pub fn transfer_context(ephemeral_pub_key: &[u8], metadata: &[u8]) -> Result<B256> {
     if ephemeral_pub_key.len() != ANNOUNCEMENT_KEY_LEN
         || metadata.len() != ANNOUNCEMENT_METADATA_LEN
     {
         return Err(PayNoteError::InvalidInput(
-            "transfer announcement must be a 64-byte key and 113 bytes of metadata".into(),
+            "transfer announcement must be a 64-byte key and 145 bytes of metadata".into(),
+        )
+        .into());
+    }
+    let kyc = &metadata[ANNOUNCEMENT_METADATA_LEN - ANNOUNCEMENT_KYC_LEN..];
+    if field_from_b256(&B256::from_slice(kyc)).is_err() {
+        return Err(PayNoteError::InvalidInput(
+            "transfer KYC commitment is not a canonical field".into(),
         )
         .into());
     }

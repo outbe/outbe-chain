@@ -177,14 +177,19 @@ fn check_transfer_deadline(storage: &StorageHandle<'_>, deadline: u64) -> Result
     Ok(())
 }
 
-/// `transfer(proof, ephemeralPubKey, metadata)` — spend an ordinary note into
+/// `transfer(proof, ephemeralPubKey, metadata, kycProof)` — spend an ordinary note into
 /// a locked transfer note and an optional change note. The recipient can accept
 /// or decline the locked note at once. The sender can refund it from `deadline`
 /// on, which must leave the recipient at least
 /// [`PAYNOTE_TRANSFER_TIMELOCK_SECS`]. No funds move.
 ///
 /// The pool publishes the announcement and never opens it. The proof binds it
-/// through [`transfer_context`], so a relayer cannot replace it.
+/// through [`transfer_context`], so a relayer cannot replace it. That covers
+/// the KYC commitment at the end of `metadata`.
+///
+/// TODO: verify the `kycProof` argument of the call against a non-zero KYC
+/// commitment. Until then the pool ignores that argument and accepts any
+/// canonical commitment unverified.
 pub(crate) fn transfer(
     storage: &StorageHandle<'_>,
     proof: &[u8],

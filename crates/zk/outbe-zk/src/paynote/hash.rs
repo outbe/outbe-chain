@@ -154,6 +154,23 @@ pub fn transfer_commitment(
     )
 }
 
+/// `P(KYC_SALT, [rho])` — the blinding of [`kyc_commitment`]. The recipient
+/// of a transfer learns `rho`, so they can open the commitment to a third
+/// party with this salt and keep `rho` to themselves.
+pub fn kyc_salt(rho: Field) -> Result<Field, Error> {
+    Pool::hash_multi(tag(hash::ascii_field("KYC_SALT"))?, &[rho])
+}
+
+/// `P(KYC, [inner, kyc_salt(rho)])` — what a transfer publishes about the
+/// sender's KYC. `rho` is fresh per transfer, so two transfers with one
+/// `inner` do not link.
+///
+/// NB: `inner` is opaque. The KYC circuit that will define and prove it does
+/// not exist yet, and no circuit mirrors these two formulas.
+pub fn kyc_commitment(inner: Field, rho: Field) -> Result<Field, Error> {
+    Pool::hash_multi(tag(hash::ascii_field("KYC"))?, &[inner, kyc_salt(rho)?])
+}
+
 /// Chain-specific empty leaf: `P(EMPTY, [chain_id])`. Deliberately not zero —
 /// the circuit's `commitment != 0` assert is what blocks spending a
 /// zero-padded slot, and this keeps empty slots distinguishable per chain.

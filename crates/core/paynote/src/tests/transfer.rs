@@ -48,13 +48,16 @@ fn the_transfer_circuits_are_pinned() {
 fn a_transfer_locks_a_note_that_only_a_timely_proof_resolves() {
     let source = note(CHAIN_ID, 17, USDC, U256::from(100));
     let bob_pk = crate::hash::note_sn(Field::from(BOB_KEY)).unwrap();
-    let locked = locked_note(
+    let mut locked = locked_note(
         CHAIN_ID,
         (bob_pk, ALICE_REFUND_KEY, 777),
         DEADLINE,
         USDC,
         U256::from(40),
     );
+    // Alice attaches her KYC: a salted commitment to the value `kyc_inner`.
+    let kyc_inner = Field::from(4242_u64);
+    locked.kyc_commitment = crate::hash::kyc_commitment(kyc_inner, locked.rho).unwrap();
     let mut tree = new_tree(CHAIN_ID).unwrap();
     tree.append(source.commitment).unwrap();
     let bob_view = Scalar::from(BOB_VIEW_KEY);
@@ -78,19 +81,35 @@ fn a_transfer_locks_a_note_that_only_a_timely_proof_resolves() {
         // A relayer cannot swap the announcement: the proof binds it.
         let mut forged = sealed.metadata.clone();
         forged[1] ^= 1;
-        let forged = runtime::transfer(&storage, &transfer, &key, &forged.into());
-        assert!(
-            matches!(&forged, Err(PrecompileError::Revert(message)) if message.contains("does not match the expected")),
-            "{forged:?}"
+        let mismatch = |forged: Vec<u8>| {
+            let forged =
+                runtime::transfer(&storage, &transfer, &key, &forged.into());
+            assert!(
+                matches!(&forged, Err(PrecompileError::Revert(message)) if message.contains("does not match the expected")),
+                "{forged:?}"
+            );
+        };
+        mismatch(forged);
+        // Nor the KYC commitment, which is the last word of the metadata.
+        let mut other_kyc = sealed.metadata.clone();
+        other_kyc[144] ^= 1;
+        mismatch(other_kyc);
+        let mut not_a_field = sealed.metadata.clone();
+        not_a_field[113..].fill(0xff);
+        assert_revert(
+            runtime::transfer(&storage, &transfer, &key, &not_a_field.into()),
+            "PayNote transfer KYC commitment is not a canonical field",
         );
         assert_revert(
             runtime::transfer(&storage, &transfer, &key, &metadata.slice(1..)),
-            "PayNote transfer announcement must be a 64-byte key and 113 bytes of metadata",
+            "PayNote transfer announcement must be a 64-byte key and 145 bytes of metadata",
         );
         let data = IPayNote::transferCall {
             proof: transfer.clone().into(),
             ephemeralPubKey: key.clone(),
             metadata: metadata.clone(),
+            // The pool ignores the KYC proof for now.
+            kycProof: Bytes::from([1]),
         }
         .abi_encode();
         assert_eq!(base_gas(&data), crate::precompile::PAYNOTE_MERGE_BASE_GAS);
@@ -117,7 +136,17 @@ fn a_transfer_locks_a_note_that_only_a_timely_proof_resolves() {
             amount: locked.amount,
             sender_serial: locked.sender_serial,
             rho: locked.rho,
+            kyc_commitment: locked.kyc_commitment,
         })
+    );
+    // Bob checks the commitment against the value Alice discloses to him.
+    assert_eq!(
+        crate::hash::kyc_commitment(kyc_inner, locked.rho).unwrap(),
+        locked.kyc_commitment
+    );
+    assert_ne!(
+        crate::hash::kyc_commitment(kyc_inner, Field::from(778_u64)).unwrap(),
+        locked.kyc_commitment
     );
     assert_eq!(
         open_announcement(&Scalar::from(6_u64), bob_pk, CHAIN_ID, &event),

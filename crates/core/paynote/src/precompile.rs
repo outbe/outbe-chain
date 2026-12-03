@@ -142,6 +142,7 @@ pub fn dispatch(
                 runtime::withdraw(&storage, &c.proof, c.recipient)
             }),
             transfer(c) => mutate_void(&storage, c, caller, |_, c| {
+                // TODO: verify `c.kycProof`. It is ignored for now.
                 runtime::transfer(&storage, &c.proof, &c.ephemeralPubKey, &c.metadata)
             }),
             resolveTransfer(c) => mutate_void(&storage, c, caller, |_, c| {

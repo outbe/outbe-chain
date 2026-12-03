@@ -107,9 +107,20 @@ interface IPayNote {
     /// @param proof The combined transfer proof.
     /// @param ephemeralPubKey The sender's one-time Grumpkin public key, 64
     /// bytes: `x || y`.
-    /// @param metadata 113 bytes. Byte 0 is the view tag. The rest is the note
-    /// details, encrypted to the recipient's view key.
-    function transfer(bytes calldata proof, bytes calldata ephemeralPubKey, bytes calldata metadata) external;
+    /// @param metadata 145 bytes. Byte 0 is the view tag. The next 112 bytes
+    /// are the note details, encrypted to the recipient's view key. The last
+    /// 32 bytes are the sender's KYC commitment in the clear: a canonical
+    /// BN254 word, or zero for a transfer without KYC. The commitment is
+    /// salted per transfer, so it does not link the transfers of one sender.
+    /// The pool does not verify it yet.
+    /// @param kycProof Reserved for the proof of a non-zero KYC commitment.
+    /// The pool ignores it for now.
+    function transfer(
+        bytes calldata proof,
+        bytes calldata ephemeralPubKey,
+        bytes calldata metadata,
+        bytes calldata kycProof
+    ) external;
 
     /// @notice Turn a locked transfer note into an ordinary note. Any address
     /// may relay the proof.

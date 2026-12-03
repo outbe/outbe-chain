@@ -196,6 +196,11 @@
         "name": "metadata",
         "type": "bytes",
         "internalType": "bytes"
+      },
+      {
+        "name": "kycProof",
+        "type": "bytes",
+        "internalType": "bytes"
       }
     ],
     "outputs": [],
