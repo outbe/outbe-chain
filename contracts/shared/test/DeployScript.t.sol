@@ -2,8 +2,7 @@
 pragma solidity 0.8.30;
 
 import {Test} from "forge-std/Test.sol";
-import {CROSSCHAIN_BRIDGE} from "@precompiles/ICrosschainBridge.sol";
-import {DeployScript} from "../src/DeployScript.sol";
+import {CROSSCHAIN_BRIDGE, DeployScript} from "../src/DeployScript.sol";
 
 contract DeployScriptHarness is DeployScript {
     uint32 internal constant OUTBE = 54_322_345;

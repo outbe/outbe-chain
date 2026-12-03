@@ -2,7 +2,16 @@
 pragma solidity ^0.8.30;
 
 import {Script} from "forge-std/Script.sol";
-import {CROSSCHAIN_BRIDGE, ICrosschainBridge} from "@precompiles/ICrosschainBridge.sol";
+import {HYPERLANE_CONTROLLER, IHyperlaneController} from "@precompiles/IHyperlaneController.sol";
+
+/// @dev The CrosschainBridge precompile, the owner of every multi-chain contract. Matches
+///      `CROSSCHAIN_BRIDGE_ADDRESS` in crates/system/common/src/addresses.rs.
+address constant CROSSCHAIN_BRIDGE = 0x000000000000000000000000000000000000EE15;
+
+/// @dev The read of the Interchain Account router of Hyperlane that derives the account of an owner.
+interface IRemoteAccountRouter {
+    function getRemoteInterchainAccount(uint32 destination, address owner) external view returns (address);
+}
 
 /// @dev The base of the deploy scripts: the governance owner and the read-back. Env: `OUTBE_CHAIN_ID`, and
 ///      `OUTBE_RPC_URL` where the Interchain Account of governance is read.
@@ -28,21 +37,31 @@ abstract contract DeployScript is Script {
         if (account == address(0)) revert NoGovernanceAccount(domain);
     }
 
-    /// @dev Asks CrosschainBridge on the Outbe node for its Interchain Account on `domain`. A fork cannot
-    ///      run the precompile, so this is a raw `eth_call`, to a node whose chain id is `OUTBE_CHAIN_ID`.
-    ///      `virtual` so a test harness, which has no Outbe node, can supply the account.
+    /// @dev Asks the Interchain Account router on the Outbe node, which HyperlaneController names, for the
+    ///      account of CrosschainBridge on `domain`. A fork cannot run the precompile, so these are raw
+    ///      `eth_call`s, to a node whose chain id is `OUTBE_CHAIN_ID`. `virtual` so a test harness, which has
+    ///      no Outbe node, can supply the account.
     function _governanceAccount(uint32 domain) internal virtual returns (address) {
         string memory rpcUrl = vm.envString("OUTBE_RPC_URL");
         uint256 rpcChainId = vm.parseUint(vm.toString(vm.rpc(rpcUrl, "eth_chainId", "[]")));
         if (rpcChainId != outbeChainId()) revert OutbeRpcChainMismatch(outbeChainId(), rpcChainId);
-        string memory params = string.concat(
-            '[{"to":"',
-            vm.toString(CROSSCHAIN_BRIDGE),
-            '","data":"',
-            vm.toString(abi.encodeCall(ICrosschainBridge.remoteAccount, (domain))),
-            '"},"latest"]'
+        address router = abi.decode(
+            _outbeCall(rpcUrl, HYPERLANE_CONTROLLER, abi.encodeCall(IHyperlaneController.icaRouter, ())), (address)
         );
-        return abi.decode(vm.rpc(rpcUrl, "eth_call", params), (address));
+        return abi.decode(
+            _outbeCall(
+                rpcUrl,
+                router,
+                abi.encodeCall(IRemoteAccountRouter.getRemoteInterchainAccount, (domain, CROSSCHAIN_BRIDGE))
+            ),
+            (address)
+        );
+    }
+
+    function _outbeCall(string memory rpcUrl, address to, bytes memory data) private returns (bytes memory) {
+        string memory params =
+            string.concat('[{"to":"', vm.toString(to), '","data":"', vm.toString(data), '"},"latest"]');
+        return vm.rpc(rpcUrl, "eth_call", params);
     }
 
     /// @dev The read-back after a deploy: each link, setting and owner of a proxy must hold.

@@ -182,6 +182,17 @@ fn topics(p: &HashMapStorageProvider) -> Vec<B256> {
         .collect()
 }
 
+/// An owner call with its ticket that also carries value.
+fn owner_call_with_value(
+    storage: StorageHandle<'_>,
+    data: &Bytes,
+) -> Result<Bytes, PrecompileError> {
+    storage
+        .tstore(CROSSCHAIN_BRIDGE_ADDRESS, TICKET_SLOT, ticket(data))
+        .unwrap();
+    dispatch(storage, data, stranger(), U256::from(1))
+}
+
 /// Dispatches `data` as node code does: with the ticket of `data` put first.
 fn owner_call(storage: StorageHandle<'_>, data: &Bytes) -> Result<Bytes, PrecompileError> {
     storage
@@ -206,10 +217,16 @@ fn fund_is_the_only_payable_selector() {
         let fund: Bytes = ICrosschainBridge::fundCall {}.abi_encode().into();
         dispatch(storage.clone(), &fund, stranger(), U256::from(5)).unwrap();
         assert!(dispatch(storage.clone(), &fund, stranger(), U256::ZERO).is_err());
-        let view: Bytes = ICrosschainBridge::remoteAccountCall { domain: SEPOLIA }
-            .abi_encode()
-            .into();
-        assert!(dispatch(storage, &view, stranger(), U256::from(1)).is_err());
+        let owner_call: Bytes = callLocalCall {
+            call: Call {
+                to: local_ism(),
+                value: U256::ZERO,
+                data: Bytes::new(),
+            },
+        }
+        .abi_encode()
+        .into();
+        assert!(owner_call_with_value(storage, &owner_call).is_err());
     });
     assert_eq!(
         *topics(&p).last().unwrap(),
@@ -412,20 +429,4 @@ fn an_owner_call_runs_only_once_with_the_ticket_of_its_calldata() {
         .map(|input| (input.target, input.calldata.clone()))
         .collect();
     assert_eq!(sent, [(local_ism(), Bytes::from_static(&[1, 2, 3, 4]))]);
-}
-
-#[test]
-fn remote_account_is_the_router_derived_account() {
-    let mut p = initialized_provider();
-    p.stub_sub_call_at_selector(
-        ica_router(),
-        IInterchainAccountRouter::getRemoteInterchainAccountCall::SELECTOR,
-        word_addr(v(0x1c)),
-    );
-    StorageHandle::enter(&mut p, |storage| {
-        let call = ICrosschainBridge::remoteAccountCall { domain: SEPOLIA };
-        let ret = dispatch(storage, &call.abi_encode(), stranger(), U256::ZERO).unwrap();
-        let account = ICrosschainBridge::remoteAccountCall::abi_decode_returns(&ret).unwrap();
-        assert_eq!(account, v(0x1c));
-    });
 }

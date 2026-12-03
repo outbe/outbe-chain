@@ -74,28 +74,6 @@ impl<'a> CrosschainBridgeContract<'a> {
         })
     }
 
-    /// Interchain Account of the owner on `domain`, as the ICA router derives it.
-    pub fn remote_account(&self, domain: u32) -> Result<Address> {
-        self.require_remote(domain)?;
-        let ret = self.storage.staticcall(
-            self.hyperlane().ica_router.read()?,
-            IInterchainAccountRouter::getRemoteInterchainAccountCall {
-                _destination: domain,
-                _owner: self.address,
-            }
-            .abi_encode()
-            .into(),
-        )?;
-        IInterchainAccountRouter::getRemoteInterchainAccountCall::abi_decode_returns(&ret).map_err(
-            |_| {
-                CrosschainBridgeError::UndecodableReturn(
-                    "InterchainAccountRouter getRemoteInterchainAccount",
-                )
-                .into()
-            },
-        )
-    }
-
     fn dispatch(&mut self, domain: u32, calls: &[Call], gas_limit: U256) -> Result<B256> {
         let router = self.hyperlane().ica_router.read()?;
         let fee = self.quote(router, domain, gas_limit)?;

@@ -4,8 +4,7 @@
 use alloy_primitives::{Address, Bytes, U256};
 use alloy_sol_types::{sol, SolCall, SolInterface};
 use outbe_primitives::dispatch::{
-    dispatch_call, mutate, mutate_void_payable, reject_value_unless_payable, view,
-    PayableCallContext,
+    dispatch_call, mutate, mutate_void_payable, reject_value_unless_payable, PayableCallContext,
 };
 use outbe_primitives::error::Result;
 use outbe_primitives::storage::StorageHandle;
@@ -18,10 +17,32 @@ use crate::schema::CrosschainBridgeContract;
 /// to the address's `ValuePolicy` at compile time.
 pub const PAYABLE_SELECTORS: &[[u8; 4]] = &[ICrosschainBridge::fundCall::SELECTOR];
 
-sol!(
+sol! {
     #![sol(alloy_sol_types = alloy_sol_types, extra_derives(Debug, PartialEq))]
-    "../../../contracts/precompiles/src/ICrosschainBridge.sol"
-);
+    interface ICrosschainBridge {
+        error NotOwnerCall();
+        error NotInitialized();
+        error InvalidAddress();
+        error InvalidDomain();
+        error EmptyCalls();
+        error InvalidGasLimit();
+        error ZeroFund();
+        error InsufficientBalance(uint256 required, uint256 available);
+        error UndecodableReturn(string value);
+
+        /// A remote call through the Interchain Account router. `sendId` is the Hyperlane
+        /// message id, `dstChainId` the Hyperlane domain of the destination. `feeMinor` pays
+        /// for `gasLimit` gas on the destination.
+        event RemoteCallSent(bytes32 indexed sendId, uint32 indexed dstChainId, uint256 feeMinor, uint256 gasLimit);
+        /// A call on Outbe as the owner.
+        event LocalCallApplied(address indexed target, uint256 valueMinor);
+        /// `from` adds COEN to the balance that pays the fees of the remote calls.
+        event RemoteCallFeeAdded(address indexed from, uint256 amountMinor);
+
+        /// Tops up the balance that pays Interchain Account dispatch fees (IGP quote).
+        function fund() external payable;
+    }
+}
 
 /// Dispatch for the CrosschainBridge precompile.
 pub fn dispatch(
@@ -55,7 +76,6 @@ pub fn dispatch(
                     },
                     |sender, _, amount| bridge.fund(sender, amount),
                 ),
-                remoteAccount(c) => view(c, |c| bridge.remote_account(c.domain)),
             }
         },
     )
