@@ -80,24 +80,46 @@ abstract contract Routes is BaseRoute {
         revert UnknownRoute(label);
     }
 
-    function deployRoutes(address factory, string memory salt) public {
+    /// @dev The owner is the deployer with `KEEP_DEPLOYER_AS_OWNER`, otherwise governance (see
+    ///      DeployScript). Each route adopts the token its env names on the side where it is canonical.
+    function config(address deployer) public returns (Config memory c) {
+        c.remoteChainIds = vm.envUint("REMOTE_CHAIN_IDS", ",");
+        _requireDeclaredChain(c.remoteChainIds);
+        c.owner = vm.envOr("KEEP_DEPLOYER_AS_OWNER", false) ? deployer : governanceOwner();
+        c.hub = vm.envAddress("BRIDGE_ADDRESS");
+        Route[] memory list = routes();
+        c.tokens = new address[](list.length);
+        for (uint256 i = 0; i < list.length; i++) {
+            RouteSpec memory spec = list[i].spec;
+            c.tokens[i] = vm.envOr(_isCanonicalHere(spec) ? spec.canonicalTokenEnv : spec.syntheticTokenEnv, address(0));
+        }
+        c.mintRecipient = vm.envOr("INITIAL_MINT_RECIPIENT", deployer);
+        c.mintAmount = vm.envOr("INITIAL_MINT_AMOUNT", uint256(1_000_000_000e6));
+    }
+
+    /// @dev Requires an active broadcast from `deployer`.
+    function deployAll(address factory, string memory salt, address deployer, Config memory c) public {
         Route[] memory list = routes();
         for (uint256 i = 0; i < list.length; i++) {
-            (address token, address tokenBridge) = deployRoute(factory, salt, list[i]);
+            (address token, address tokenBridge) = deployRoute(factory, salt, deployer, list[i], c.tokens[i], c);
             _logRoute(list[i].spec.tokenLabel, token, tokenBridge);
         }
     }
 
-    function deployRoute(address factory, string memory salt, Route memory route)
-        public
-        returns (address token, address tokenBridge)
-    {
-        (token, tokenBridge) = _deployRoute(factory, salt, route.spec);
+    function deployRoute(
+        address factory,
+        string memory salt,
+        address deployer,
+        Route memory route,
+        address configured,
+        Config memory c
+    ) public returns (address token, address tokenBridge) {
+        (token, tokenBridge) = _deployRoute(factory, salt, deployer, route.spec, configured, c);
 
         // Bootstrap the mock on first deploy. Keyed on `totalSupply` rather than on "was just deployed", so a re-run
         // does not mint twice. USDT, USDC and EURC share the mock surface, so one cast covers all three.
         if (route.mintsCanonicalMock && _isCanonicalHere(route.spec) && USDT(token).totalSupply() == 0) {
-            USDT(token).mint(_mintRecipient(), vm.envOr("INITIAL_MINT_AMOUNT", uint256(1_000_000_000e6)));
+            USDT(token).mint(c.mintRecipient, c.mintAmount);
         }
     }
 

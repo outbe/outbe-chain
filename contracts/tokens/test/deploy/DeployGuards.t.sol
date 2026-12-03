@@ -16,15 +16,8 @@ import {USDT} from "../../src/canonical/USDT.sol";
 import {MockERC7786Bridge} from "../mocks/MockERC7786Bridge.sol";
 
 contract DeployHarness is DeployAll {
-    function exposedRequireDeclaredChain() external view {
-        _requireDeclaredChain(vm.envUint("REMOTE_CHAIN_IDS", ","));
-    }
-
-    function exposedDeployRoute(address factory, string memory salt, RouteSpec memory spec)
-        external
-        returns (address, address)
-    {
-        return _deployRoute(factory, salt, spec);
+    function exposedRequireDeclaredChain(uint256[] memory remoteChainIds) external view {
+        _requireDeclaredChain(remoteChainIds);
     }
 
     function exposedBridgeAddress(address factory, string memory salt, RouteSpec memory spec)
@@ -45,15 +38,17 @@ contract DeployHarness is DeployAll {
     function _governanceAccount(uint32) internal pure override returns (address) {
         return address(uint160(0x1CA));
     }
+
+    function outbeChainId() public pure override returns (uint32) {
+        return 54_322_345;
+    }
 }
 
-/// @dev Every test here relies on the constant env values that `setUp` writes. That is
-///      load-bearing. `vm.setEnv` writes the process environment. Forge runs test contracts
-///      concurrently, and also the tests within a contract. Thus a test that sets its own env values
-///      would race its siblings. The tests inject anything computed (a deployed mock's address)
-///      with `vm.etch` at a fixed address instead of writing it into the environment.
+/// @dev The tests build the config instead of writing the environment: `vm.setEnv` writes the
+///      process environment, and Forge runs test contracts concurrently. Anything computed (a
+///      deployed mock's address) sits at a fixed address through `vm.etch`.
 ///
-///      Sepolia is the declared external chain on purpose: it proves a new network needs env only, no code change.
+///      Sepolia is the declared external chain on purpose: it proves a new network needs config only, no code change.
 contract DeployGuardsTest is Test {
     uint256 internal constant EXTERNAL_CHAIN = 11_155_111; // Sepolia
     uint256 internal constant OUTBE_CHAIN = 54_322_345;
@@ -70,17 +65,7 @@ contract DeployGuardsTest is Test {
     Create3Factory internal factory;
 
     function setUp() public {
-        vm.setEnv("EXTERNAL_CHAIN_ID", "11155111");
-        vm.setEnv("OUTBE_CHAIN_ID", "54322345");
-        vm.setEnv("DEPLOYER_PK", "0xA11CE");
-        vm.setEnv("BRIDGE_ADDRESS", "0x0000000000000000000000000000000000B41D6E");
-        vm.setEnv("REMOTE_CHAIN_IDS", "11155111,54322345");
-
-        // The hub only needs code for `_requireCode`. Deploying a mock and writing its address into
-        // the environment would put a computed value into shared state. The note above forbids
-        // exactly that.
-        vm.setEnv("ADOPTED_USDT_TOKEN", "0x0000000000000000000000000000000000ADD7ED");
-
+        // The hub only needs code for `_requireCode`.
         vm.etch(HUB, address(new MockERC7786Bridge(EXTERNAL_CHAIN)).code);
         vm.etch(ADOPTED_USDT, address(new USDT()).code);
 
@@ -88,50 +73,57 @@ contract DeployGuardsTest is Test {
         factory = new Create3Factory();
     }
 
+    function _remotes() internal pure returns (uint256[] memory remotes) {
+        remotes = new uint256[](2);
+        remotes[0] = EXTERNAL_CHAIN;
+        remotes[1] = OUTBE_CHAIN;
+    }
+
+    /// @dev What `config` reads on the current chain, with governance as the owner.
+    function _config() internal returns (DeployAll.Config memory c) {
+        c.owner = deploy.governanceOwner();
+        c.hub = HUB;
+        c.remoteChainIds = _remotes();
+        c.mintRecipient = address(deploy);
+        c.mintAmount = 1_000_000_000e6;
+    }
+
+    function _deploy(string memory salt, string memory label) internal returns (address, address) {
+        return
+            deploy.deployRoute(
+                address(factory), salt, address(deploy), deploy.routeByLabel(label), address(0), _config()
+            );
+    }
+
     // === Declared-chain guard ===
     // A wrong `--rpc-url` must not deploy anything. Without this guard, an unrecognised chain
     // counts as "not Outbe", i.e. as the external end of every route. Then a full set of contracts
-    // lands on it, including the mintable USDT mock.
+    // lands on it, including the mintable USDT mock. `config` runs it before anything else.
 
     function test_DeclaredChainGuard_AllowsExternalChain() public {
         vm.chainId(EXTERNAL_CHAIN);
 
-        deploy.exposedRequireDeclaredChain();
+        deploy.exposedRequireDeclaredChain(_remotes());
     }
 
     function test_DeclaredChainGuard_AllowsOutbe() public {
         vm.chainId(OUTBE_CHAIN);
 
-        deploy.exposedRequireDeclaredChain();
+        deploy.exposedRequireDeclaredChain(_remotes());
     }
 
     function test_DeclaredChainGuard_RevertsOnUndeclaredChain() public {
         vm.chainId(UNDECLARED_CHAIN);
 
         vm.expectRevert(abi.encodeWithSelector(DeployScript.UndeclaredChain.selector, UNDECLARED_CHAIN));
-        deploy.exposedRequireDeclaredChain();
+        deploy.exposedRequireDeclaredChain(_remotes());
     }
 
     function test_DeclaredChainGuard_RevertsOnMainnet() public {
         vm.chainId(1);
 
         vm.expectRevert(abi.encodeWithSelector(DeployScript.UndeclaredChain.selector, uint256(1)));
-        deploy.exposedRequireDeclaredChain();
-    }
-
-    /// @dev The guard has to bite through the deploy entrypoint, not only in isolation. That is
-    ///      where a wrong `--rpc-url` actually arrives.
-    function test_DeployRoute_RevertsOnUndeclaredChain() public {
-        vm.chainId(UNDECLARED_CHAIN);
-        // Resolved before `expectRevert`: as a call argument it would run first and consume the expectation.
-        Route memory usdt = deploy.routeByLabel("USDT");
-        Route memory wcoen = deploy.routeByLabel("WCOEN");
-
-        vm.expectRevert(abi.encodeWithSelector(DeployScript.UndeclaredChain.selector, UNDECLARED_CHAIN));
-        deploy.deployRoute(address(factory), SALT, usdt);
-
-        vm.expectRevert(abi.encodeWithSelector(DeployScript.UndeclaredChain.selector, UNDECLARED_CHAIN));
-        deploy.deployRoute(address(factory), SALT, wcoen);
+        deploy.exposedRequireDeclaredChain(_remotes());
     }
 
     // === Deterministic addresses ===
@@ -144,10 +136,8 @@ contract DeployGuardsTest is Test {
         uint256 snapshot = vm.snapshotState();
 
         vm.chainId(EXTERNAL_CHAIN);
-        (address extUsdt, address extUsdtBridge) =
-            deploy.deployRoute(address(factory), SALT, deploy.routeByLabel("USDT"));
-        (address extWcoen, address extWcoenBridge) =
-            deploy.deployRoute(address(factory), SALT, deploy.routeByLabel("WCOEN"));
+        (address extUsdt, address extUsdtBridge) = _deploy(SALT, "USDT");
+        (address extWcoen, address extWcoenBridge) = _deploy(SALT, "WCOEN");
         bytes memory extUsdtCode = extUsdt.code;
         uint8 extWcoenDecimals = BridgeableERC20(extWcoen).decimals();
         assertEq(uint8(ERC20Router(extUsdtBridge).mode()), uint8(ERC20Router.TokenBridgeMode.LockUnlock));
@@ -155,10 +145,8 @@ contract DeployGuardsTest is Test {
         vm.revertToState(snapshot);
 
         vm.chainId(OUTBE_CHAIN);
-        (address outUsdt, address outUsdtBridge) =
-            deploy.deployRoute(address(factory), SALT, deploy.routeByLabel("USDT"));
-        (address outWcoen, address outWcoenBridge) =
-            deploy.deployRoute(address(factory), SALT, deploy.routeByLabel("WCOEN"));
+        (address outUsdt, address outUsdtBridge) = _deploy(SALT, "USDT");
+        (address outWcoen, address outWcoenBridge) = _deploy(SALT, "WCOEN");
         assertEq(uint8(ERC20Router(outUsdtBridge).mode()), uint8(ERC20Router.TokenBridgeMode.BurnMint));
 
         assertEq(extUsdt, outUsdt, "USDT token address differs between chains");
@@ -173,8 +161,8 @@ contract DeployGuardsTest is Test {
 
     function test_Routes_AreDistinct() public {
         vm.chainId(EXTERNAL_CHAIN);
-        (address usdt, address usdtBridge) = deploy.deployRoute(address(factory), SALT, deploy.routeByLabel("USDT"));
-        (address wcoen, address wcoenBridge) = deploy.deployRoute(address(factory), SALT, deploy.routeByLabel("WCOEN"));
+        (address usdt, address usdtBridge) = _deploy(SALT, "USDT");
+        (address wcoen, address wcoenBridge) = _deploy(SALT, "WCOEN");
 
         assertTrue(usdt != usdtBridge && usdt != wcoen && usdt != wcoenBridge, "USDT address collides");
         assertTrue(usdtBridge != wcoen && usdtBridge != wcoenBridge, "USDT bridge address collides");
@@ -192,16 +180,15 @@ contract DeployGuardsTest is Test {
 
     /// @dev On a real network the canonical USDT already exists at the issuer's address. The script
     ///      must adopt it instead of deploying a mock next to it, and the bridge address must not move
-    ///      because of that. The test gets the spec by value. Thus the test can point the spec at a
-    ///      fixed env var rather than write a computed address into the shared environment.
+    ///      because of that.
     function test_CanonicalToken_AdoptsConfiguredAddress() public {
         vm.chainId(EXTERNAL_CHAIN);
 
-        RouteSpec memory spec = deploy.routeByLabel("USDT").spec;
-        address predictedBridge = deploy.exposedBridgeAddress(address(factory), SALT, spec);
-        spec.canonicalTokenEnv = "ADOPTED_USDT_TOKEN";
+        Route memory usdt = deploy.routeByLabel("USDT");
+        address predictedBridge = deploy.exposedBridgeAddress(address(factory), SALT, usdt.spec);
 
-        (address token, address tokenBridge) = deploy.exposedDeployRoute(address(factory), SALT, spec);
+        (address token, address tokenBridge) =
+            deploy.deployRoute(address(factory), SALT, address(deploy), usdt, ADOPTED_USDT, _config());
 
         assertEq(token, ADOPTED_USDT, "did not adopt the configured canonical token");
         assertEq(tokenBridge, predictedBridge, "bridge address moved because of the adopted token");
@@ -210,7 +197,7 @@ contract DeployGuardsTest is Test {
 
     function test_Synthetic_IsWiredToBridge() public {
         vm.chainId(OUTBE_CHAIN);
-        (address usdt, address usdtBridge) = deploy.deployRoute(address(factory), SALT, deploy.routeByLabel("USDT"));
+        (address usdt, address usdtBridge) = _deploy(SALT, "USDT");
 
         assertEq(BridgeableERC20(usdt).tokenBridge(), usdtBridge, "synthetic not wired to its bridge");
     }
@@ -219,7 +206,7 @@ contract DeployGuardsTest is Test {
     ///      The peer on the other chain is the same CREATE3 address, and the local chain is skipped.
     function test_Bridge_HasGovernanceOwnerAndPeers() public {
         vm.chainId(OUTBE_CHAIN);
-        (, address outbeBridge) = deploy.deployRoute(address(factory), SALT, deploy.routeByLabel("USDT"));
+        (, address outbeBridge) = _deploy(SALT, "USDT");
         assertEq(ERC20Router(outbeBridge).owner(), CROSSCHAIN_BRIDGE);
         assertEq(
             ERC20Router(outbeBridge).remoteRouter(uint32(EXTERNAL_CHAIN)),
@@ -228,16 +215,15 @@ contract DeployGuardsTest is Test {
         assertEq(ERC20Router(outbeBridge).remoteRouter(uint32(OUTBE_CHAIN)).length, 0);
 
         vm.chainId(EXTERNAL_CHAIN);
-        (, address extBridge) = deploy.deployRoute(address(factory), "TEST_V2", deploy.routeByLabel("USDT"));
+        (, address extBridge) = _deploy("TEST_V2", "USDT");
         assertEq(ERC20Router(extBridge).owner(), GOVERNANCE_ICA);
     }
 
     /// @dev Create3Factory reverts on a re-used salt, so a re-run is only safe because of the code-existence guards.
     function test_Rerun_IsNoop() public {
         vm.chainId(EXTERNAL_CHAIN);
-        (address usdt, address usdtBridge) = deploy.deployRoute(address(factory), SALT, deploy.routeByLabel("USDT"));
-        (address usdtAgain, address usdtBridgeAgain) =
-            deploy.deployRoute(address(factory), SALT, deploy.routeByLabel("USDT"));
+        (address usdt, address usdtBridge) = _deploy(SALT, "USDT");
+        (address usdtAgain, address usdtBridgeAgain) = _deploy(SALT, "USDT");
 
         assertEq(usdt, usdtAgain);
         assertEq(usdtBridge, usdtBridgeAgain);
@@ -245,12 +231,13 @@ contract DeployGuardsTest is Test {
 
     function test_Rerun_RevertsWhenTheBridgeHasAnotherOwner() public {
         vm.chainId(EXTERNAL_CHAIN);
-        (, address usdtBridge) = deploy.deployRoute(address(factory), SALT, deploy.routeByLabel("USDT"));
+        (, address usdtBridge) = _deploy(SALT, "USDT");
         vm.prank(GOVERNANCE_ICA);
         ERC20Router(usdtBridge).transferOwnership(address(0xBEEF));
 
         Route memory usdt = deploy.routeByLabel("USDT");
+        DeployAll.Config memory c = _config();
         vm.expectRevert(abi.encodeWithSelector(DeployScript.LinkMismatch.selector, usdtBridge, "owner"));
-        deploy.deployRoute(address(factory), SALT, usdt);
+        deploy.deployRoute(address(factory), SALT, address(deploy), usdt, address(0), c);
     }
 }

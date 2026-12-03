@@ -3,7 +3,7 @@ pragma solidity ^0.8.30;
 
 import {console2} from "forge-std/console2.sol";
 
-import {DeployRoutes} from "./1_DeployRoutes.s.sol";
+import {Routes} from "./routes/Routes.sol";
 
 /// @dev Full token-route deploy on one chain, in one command: every route in `script/routes/Routes.sol`.
 /// The CREATE3 factory is not deployed here: it is built and deployed once from contracts/shared,
@@ -17,27 +17,25 @@ import {DeployRoutes} from "./1_DeployRoutes.s.sol";
 /// on every chain produces the same addresses. Each bridge gets its peers in the constructor, so no
 /// wiring step follows.
 ///
-/// Required env: `DEPLOYER_PK`, `CONTRACT_SALT` (default `SALT_VERSION`), `BRIDGE_ADDRESS`, `OUTBE_CHAIN_ID`,
-///   `REMOTE_CHAIN_IDS` (this chain must be Outbe or one of them). A chain other than Outbe also reads the bridge owner from Outbe (`OUTBE_RPC_URL`).
-/// Optional env: `KEEP_DEPLOYER_AS_OWNER`, `INITIAL_MINT_AMOUNT`, `INITIAL_MINT_RECIPIENT`.
-contract DeployAll is DeployRoutes {
-    function run() public override {
+/// Required env: `DEPLOYER_PK`, `CREATE3_FACTORY_ADDRESS`, `BRIDGE_ADDRESS`, `OUTBE_CHAIN_ID`, `REMOTE_CHAIN_IDS`
+///   (this chain must be Outbe or one of them), and `OUTBE_RPC_URL` on a chain other than Outbe unless
+///   `KEEP_DEPLOYER_AS_OWNER` is true.
+/// Optional env: `CONTRACT_SALT` (blank or unset: `SALT_VERSION`), `KEEP_DEPLOYER_AS_OWNER`, each route's
+///   `canonicalTokenEnv`, `INITIAL_MINT_AMOUNT`, `INITIAL_MINT_RECIPIENT`.
+contract DeployAll is Routes {
+    function run() public {
+        address deployer = _deployer();
         string memory salt = saltVersion();
-
+        address factory = create3Factory();
+        // Read before the broadcast: off Outbe the governance account comes from the Outbe node.
+        Config memory c = config(deployer);
         console2.log("Salt:", salt);
         console2.log(onOutbe() ? "Role: Outbe" : "Role: external chain");
 
         vm.startBroadcast(_pk());
-
-        address factory = create3Factory();
-        console2.log("Create3Factory:", factory);
-
-        console2.log("Routes...");
-        deployRoutes(factory, salt);
-
+        deployAll(factory, salt, deployer, c);
         vm.stopBroadcast();
 
-        console2.log("=== DeployAll complete (identical on every chain) ===");
-        console2.log("CREATE3_FACTORY_ADDRESS=", factory);
+        console2.log("=== DeployAll complete ===");
     }
 }

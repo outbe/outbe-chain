@@ -44,13 +44,20 @@ struct RouteSpec {
 ///      also puts each bridge at the same address on every chain, so the script knows every peer
 ///      before the remote chain is deployed.
 ///
-/// Required env: `DEPLOYER_PK`, `CONTRACT_SALT` (default `SALT_VERSION`), `BRIDGE_ADDRESS`, `OUTBE_CHAIN_ID`,
-///   `REMOTE_CHAIN_IDS` (this chain must be Outbe or one of them), and `OUTBE_RPC_URL` on a chain other than Outbe unless `KEEP_DEPLOYER_AS_OWNER` is true.
-/// Optional env: `CREATE3_FACTORY_ADDRESS`, `KEEP_DEPLOYER_AS_OWNER`, the route's `canonicalTokenEnv`, `INITIAL_MINT_AMOUNT`,
-///   `INITIAL_MINT_RECIPIENT`.
 abstract contract BaseRoute is DeployScript {
     error MissingCode(address target);
     error SyntheticTokenNotSet(string env);
+
+    /// @dev Everything a deploy reads, read once before the broadcast.
+    struct Config {
+        address owner;
+        address hub;
+        uint256[] remoteChainIds;
+        /// @dev Per route of `routes()`, a token on this chain to adopt instead of deploying one, or 0.
+        address[] tokens;
+        address mintRecipient;
+        uint256 mintAmount;
+    }
 
     // ================================================ Env accessors ================================================
 
@@ -64,17 +71,13 @@ abstract contract BaseRoute is DeployScript {
         return vm.addr(_pk());
     }
 
-    /// @dev The deployer with `KEEP_DEPLOYER_AS_OWNER`; otherwise CrosschainBridge on Outbe and its
-    ///      Interchain Account elsewhere.
-    function _bridgeOwner() internal returns (address) {
-        if (vm.envOr("KEEP_DEPLOYER_AS_OWNER", false)) return _deployer();
-        return governanceOwner();
-    }
-
-    /// @dev One remote router per `REMOTE_CHAIN_IDS` entry other than this chain. CREATE3 puts the
-    ///      router at `tokenBridge` on every chain.
-    function _remoteRouters(address tokenBridge) internal view returns (ERC20Router.RemoteRouter[] memory peers) {
-        uint256[] memory remotes = vm.envUint("REMOTE_CHAIN_IDS", ",");
+    /// @dev One remote router per entry of `remotes` other than this chain. CREATE3 puts the router at
+    ///      `tokenBridge` on every chain.
+    function _remoteRouters(address tokenBridge, uint256[] memory remotes)
+        internal
+        view
+        returns (ERC20Router.RemoteRouter[] memory peers)
+    {
         uint256 count;
         for (uint256 i = 0; i < remotes.length; i++) {
             if (remotes[i] != block.chainid) count++;
@@ -88,11 +91,6 @@ abstract contract BaseRoute is DeployScript {
                 );
             }
         }
-    }
-
-    function _mintRecipient() internal view returns (address) {
-        address recipient = vm.envOr("INITIAL_MINT_RECIPIENT", address(0));
-        return recipient != address(0) ? recipient : _deployer();
     }
 
     function _isCanonicalHere(RouteSpec memory spec) internal view returns (bool) {
@@ -132,21 +130,23 @@ abstract contract BaseRoute is DeployScript {
         virtual
         returns (bytes memory);
 
-    /// @dev Deploys one route's token and bridge on the connected chain. Everything comes from `spec`.
-    ///      Each step checks on-chain state first. Thus a re-run is a no-op, and this function
-    ///      completes a partially finished chain rather than skipping it.
+    /// @dev Deploys one route's token and bridge on the connected chain from `deployer`, which must be
+    ///      the broadcaster. `configured` is a token to adopt, or 0. Each step checks on-chain state
+    ///      first. Thus a re-run is a no-op, and this function completes a partially finished chain
+    ///      rather than skipping it.
     ///
     ///      This function opens no broadcast on purpose. The entrypoints open a single one, and the
     ///      tests call this function directly.
-    function _deployRoute(address factory, string memory salt, RouteSpec memory spec)
-        internal
-        returns (address token, address tokenBridge)
-    {
-        _requireDeclaredChain(vm.envUint("REMOTE_CHAIN_IDS", ","));
-
+    function _deployRoute(
+        address factory,
+        string memory salt,
+        address deployer,
+        RouteSpec memory spec,
+        address configured,
+        Config memory c
+    ) internal returns (address token, address tokenBridge) {
         bool canonical = _isCanonicalHere(spec);
-        address hub = vm.envAddress("BRIDGE_ADDRESS");
-        _requireCode(hub);
+        _requireCode(c.hub);
 
         bytes32 tokenSalt = Create3Label.salt(spec.tokenLabel, salt);
         bytes32 bridgeSalt = Create3Label.salt(TokensCreate3.bridgeLabel(spec.tokenLabel), salt);
@@ -156,11 +156,10 @@ abstract contract BaseRoute is DeployScript {
         //     a real network, or a factory-issued stablecoin on Outbe. Its address is then whatever
         //     the operator says.
         //   - `predicted`: where CREATE3 will put it if this script places it.
-        address configured = vm.envOr(canonical ? spec.canonicalTokenEnv : spec.syntheticTokenEnv, address(0));
-        address predicted = Create3Factory(factory).predict(_deployer(), tokenSalt);
+        address predicted = Create3Factory(factory).predict(deployer, tokenSalt);
         // Known before the bridge exists: CREATE3 ignores the constructor arguments. A synthetic
         // token takes it as its fixed mint authority.
-        tokenBridge = Create3Factory(factory).predict(_deployer(), bridgeSalt);
+        tokenBridge = Create3Factory(factory).predict(deployer, bridgeSalt);
 
         if (configured != address(0)) {
             token = configured;
@@ -175,22 +174,22 @@ abstract contract BaseRoute is DeployScript {
             }
         }
 
-        address owner = _bridgeOwner();
         if (tokenBridge.code.length == 0) {
-            address impl = address(new ERC20Router(token, hub, _bridgeMode(spec, canonical)));
-            bytes memory init = abi.encodeCall(ERC20Router.initialize, (owner, _remoteRouters(tokenBridge)));
+            address impl = address(new ERC20Router(token, c.hub, _bridgeMode(spec, canonical)));
+            bytes memory init =
+                abi.encodeCall(ERC20Router.initialize, (c.owner, _remoteRouters(tokenBridge, c.remoteChainIds)));
             Create3Proxy.deploy(Create3Factory(factory), bridgeSalt, impl, init);
         }
-        _checkRoute(token, tokenBridge, hub, owner);
+        _checkRoute(token, tokenBridge, c);
     }
 
-    /// @dev Reverts unless the bridge holds the token, the hub, the owner and every remote router.
-    function _checkRoute(address token, address tokenBridge, address hub, address owner) internal view {
+    /// @dev Reverts unless the bridge holds the token, and the hub, owner and remote routers of `c`.
+    function _checkRoute(address token, address tokenBridge, Config memory c) internal view {
         ERC20Router router = ERC20Router(tokenBridge);
         _check(tokenBridge, address(router.token()) == token, "token");
-        _check(tokenBridge, address(router.bridge()) == hub, "bridge");
-        _check(tokenBridge, router.owner() == owner, "owner");
-        ERC20Router.RemoteRouter[] memory remotes = _remoteRouters(tokenBridge);
+        _check(tokenBridge, address(router.bridge()) == c.hub, "bridge");
+        _check(tokenBridge, router.owner() == c.owner, "owner");
+        ERC20Router.RemoteRouter[] memory remotes = _remoteRouters(tokenBridge, c.remoteChainIds);
         for (uint256 i = 0; i < remotes.length; i++) {
             bytes memory held = router.remoteRouter(remotes[i].chainId);
             _check(tokenBridge, keccak256(held) == keccak256(remotes[i].interop), "remoteRouter");
