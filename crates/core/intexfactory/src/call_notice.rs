@@ -1,5 +1,5 @@
 //! Queue of call notices, sent every block after the call slice: each run of one day and one
-//! call time goes into the outbox as call notices to every chain that is not Off.
+//! call time is sent as call notices to every chain that is not Off.
 
 use alloy_primitives::U256;
 use outbe_intex::SeriesId;
@@ -42,7 +42,7 @@ pub(crate) fn enqueue_notice(factory: &IntexFactoryContract, entry: U256) -> Res
     Ok(())
 }
 
-/// Puts the queued notices into the outbox, one write of the sweep budget per message.
+/// Sends the queued notices, one write of the sweep budget per message.
 pub fn send_call_notices(ctx: &BlockRuntimeContext) -> Result<()> {
     let factory = IntexFactoryContract::new(ctx.storage.clone());
     let head = factory.notify_head.read()?;
@@ -63,7 +63,7 @@ pub fn send_call_notices(ctx: &BlockRuntimeContext) -> Result<()> {
             index += 1;
             continue;
         };
-        // Each batch of the run is one outbox message to each chain.
+        // Each batch of the run is one message to each chain.
         let run_cap = (budget.writes_left() as usize / chains)
             .max(1)
             .saturating_mul(MAX_SERIES_PER_CALL_NOTICE);

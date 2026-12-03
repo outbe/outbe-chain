@@ -135,17 +135,6 @@ interface IIntexFactory {
     /// @notice The chains in Auctions that `emissionDay` started on; empty before its start.
     function targetsOf(uint32 emissionDay) external view returns (uint32[] memory);
 
-    /// @notice Sends the due messages of the outbox to the target chains and drops those of a
-    ///         chain in Off. Anyone may call it.
-    function flush() external;
-
-    /// @notice The first message of the outbox of `chainId`: its type and day, the messages
-    ///         that wait for that chain, the failed tries of the first one and its next try.
-    function outboxHead(uint32 chainId)
-        external
-        view
-        returns (uint8 msgType, uint32 emissionDay, uint32 pending, uint32 failures, uint64 nextTry);
-
     /// @notice The series was force-called. It settles until `settlementDeadline`, inclusive.
     event IntexSeriesCalled(
         bytes14 indexed seriesId,
@@ -196,17 +185,10 @@ interface IIntexFactory {
     /// @notice A sync message carrying `seriesCount` series was sent to `dstChainId`.
     event IntexSeriesSyncSent(bytes32 indexed sendId, uint32 indexed dstChainId, uint32 seriesCount);
 
-    /// @notice A try to send the message failed; `failures` counts the failed tries in a row.
-    event IntexSeriesSendFailed(
-        uint32 indexed emissionDay, uint32 indexed dstChainId, uint32 pageIndex, uint32 failures, bytes errorData
-    );
-    event IntexSeriesCallNoticeSendFailed(
-        bytes14 indexed seriesId, uint32 indexed dstChainId, uint32 failures, bytes errorData
-    );
-    event IntexSeriesSyncSendFailed(uint32 indexed dstChainId, uint32 failures, bytes errorData);
-
-    /// @notice A message to `dstChainId` was dropped unsent: the chain is Off.
-    event IntexSeriesMessageDropped(uint32 indexed dstChainId, uint8 msgType, uint32 emissionDay);
+    /// @notice The send of the message reverted; the message is not sent again.
+    event IntexSeriesSendFailed(uint32 indexed emissionDay, uint32 indexed dstChainId, uint32 pageIndex, bytes errorData);
+    event IntexSeriesCallNoticeSendFailed(bytes14 indexed seriesId, uint32 indexed dstChainId, bytes errorData);
+    event IntexSeriesSyncSendFailed(uint32 indexed dstChainId, bytes errorData);
 
     /// @notice `amountMinor` native COEN (18 decimals) of `emissionDay`'s auction proceeds from
     ///         `srcChainId` was burned.

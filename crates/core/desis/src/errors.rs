@@ -78,8 +78,6 @@ pub enum DesisError {
     #[error("HyperlaneController does not know target chain {0}")]
     TargetChainUnknownToHyperlane(u32),
 
-    #[error("the outbox of target chain {0} still holds messages")]
-    TargetChainOutboxNotEmpty(u32),
 
     #[error("target chain {0} goes to Off only from Series")]
     TargetChainNotInSeries(u32),
@@ -173,9 +171,6 @@ impl From<DesisError> for PrecompileError {
             }
             DesisError::TargetChainUnknownToHyperlane(chain_id) => {
                 revert_with(I::TargetChainUnknownToHyperlane { chainId: chain_id })
-            }
-            DesisError::TargetChainOutboxNotEmpty(chain_id) => {
-                revert_with(I::TargetChainOutboxNotEmpty { chainId: chain_id })
             }
             DesisError::TargetChainNotInSeries(chain_id) => {
                 revert_with(I::TargetChainNotInSeries { chainId: chain_id })

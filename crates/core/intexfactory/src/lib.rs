@@ -11,7 +11,7 @@ pub mod constants;
 pub mod errors;
 pub(crate) mod forfeit;
 pub mod hooks;
-pub mod outbox;
+pub mod send;
 pub mod precompile;
 pub(crate) mod runtime;
 pub mod schema;
@@ -25,7 +25,6 @@ pub use api::open_intex_series;
 pub use errors::IntexFactoryError;
 pub use hooks::IntexFactoryModule;
 pub use outbe_intex::SeriesId;
-pub use outbox::IntexFactoryOutboxModule;
 pub use runtime::{marked_up, to_wire_price};
 pub use schema::{IntexFactoryContract, IssuanceParams};
 
