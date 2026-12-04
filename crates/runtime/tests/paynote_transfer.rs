@@ -1,5 +1,5 @@
-//! EVM-level integration test for `IPayNote.transfer` and
-//! `IPayNote.resolveTransfer`.
+//! EVM-level integration test for `IPayNote.transferPayNote` and
+//! `IPayNote.completePayNoteTransfer`.
 //!
 //! Runs the whole transfer flow through the real EVM with real proofs, on
 //! native COEN notes. Alice deposits a note, locks part of it to Bob's public
@@ -12,7 +12,7 @@
 //!   * the pool clock, not the prover, opens the sender's refund.
 //!   * a transfer and its resolution move no value out of the pool.
 //!   * the recipient needs nothing from the sender but the pool's own event:
-//!     the announcement in `NoteTransferred` is enough to resolve the note.
+//!     the announcement in `PayNoteTransferred` is enough to resolve the note.
 
 use alloy_primitives::{Address, U256};
 use alloy_sol_types::{SolCall, SolEvent};
@@ -123,7 +123,7 @@ fn transferred() -> (EvmWorld, PayNoteTree, LockedNote) {
     let bob_view_key = Affine::from(mul_generator(&Scalar::from(BOB_VIEW_KEY)));
     let sealed = announcement(CHAIN_ID, &locked, bob_view_key, 9);
     let proof = transfer_proof(CHAIN_ID, &tree, 0, &source, (&locked, &sealed));
-    let transfer = IPayNote::transferCall {
+    let transfer = IPayNote::transferPayNoteCall {
         proof: proof.into(),
         ephemeralPubKey: sealed.ephemeral_pub_key.into(),
         metadata: sealed.metadata.into(),
@@ -156,7 +156,7 @@ fn resolve(
         (auth_key, not_before),
         &output,
     );
-    let data = IPayNote::resolveTransferCall {
+    let data = IPayNote::completePayNoteTransferCall {
         proof: proof.into(),
     };
     (call(world, RELAYER, U256::ZERO, data.abi_encode()), output)
@@ -209,7 +209,7 @@ fn the_recipient_resolves_a_transfer_from_its_announcement_alone() {
         .logs()
         .iter()
         .filter(|log| log.address == PAYNOTE_ADDRESS)
-        .find_map(|log| IPayNote::NoteTransferred::decode_log_data(&log.data).ok())
+        .find_map(|log| IPayNote::PayNoteTransferred::decode_log_data(&log.data).ok())
         .unwrap();
     let details = open_announcement(&Scalar::from(BOB_VIEW_KEY), bob_pk, CHAIN_ID, &event).unwrap();
 
@@ -245,7 +245,7 @@ fn a_declined_transfer_is_the_senders_again_at_once() {
 }
 
 #[test]
-fn the_sender_refunds_only_after_the_timelock() {
+fn the_sender_takes_the_note_back_only_after_the_timelock() {
     let (mut world, tree, locked) = transferred();
     // The circuit accepts a sender only with `not_before >= deadline`, and the
     // pool rejects a `not_before` ahead of its clock.

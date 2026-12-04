@@ -1,7 +1,7 @@
 //! Rules of the PayNote handle registry that the pool and its clients share:
 //! the handle format, the receiver key checks and the signed message.
 //!
-//! The state transition lives in [`crate::runtime::set_receiver`].
+//! The state transition lives in [`crate::runtime::set_pay_note_receiver`].
 
 use alloy_primitives::{keccak256, Address, B256, U256};
 use alloy_sol_types::{sol, Eip712Domain, SolStruct};

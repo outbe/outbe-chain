@@ -79,7 +79,7 @@ struct Leaves {
 pub async fn tree(client: &(impl Rpc + Sync), store: &Store, chain_id: u64) -> Result<PayNoteTree> {
     let mut cache: Leaves = store.read(LEAVES_FILE)?.unwrap_or_default();
     let latest = client.eth_block_number().await?;
-    let mut appended = events::<IPayNote::NewNote>(client, cache.next_block, latest).await?;
+    let mut appended = events::<IPayNote::PayNoteCreated>(client, cache.next_block, latest).await?;
     appended.sort_by_key(|(_, event)| event.leafIndex);
     for (_, event) in appended {
         let index = usize::try_from(event.leafIndex)?;

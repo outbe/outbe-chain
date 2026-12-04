@@ -233,7 +233,7 @@ pub fn find_ordinary<'a>(notes: &'a [Held], prefix: &str) -> Result<&'a Note> {
     match find(notes, prefix)? {
         Held::Ordinary(note) => Ok(note),
         Held::Locked(_) => Err(eyre::eyre!(
-            "note {prefix} is locked; resolve the transfer first"
+            "note {prefix} is locked; complete the transfer first"
         )),
     }
 }

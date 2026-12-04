@@ -24,7 +24,7 @@ fn keys(receive_key: u64, view_secret: u64) -> [B256; 3] {
     ]
 }
 
-/// A `setReceiver` call that `owner_key` signed for `nonce` on `chain_id`.
+/// A `setPayNoteReceiver` call that `owner_key` signed for `nonce` on `chain_id`.
 fn signed(
     chain_id: u64,
     handle: &str,
@@ -33,7 +33,7 @@ fn signed(
     (owner_key, nonce): (B256, u64),
 ) -> Vec<u8> {
     let digest = set_receiver_digest(chain_id, handle, keys, new_owner, nonce);
-    IPayNoteRegistry::setReceiverCall {
+    IPayNoteRegistry::setPayNoteReceiverCall {
         handle: handle.into(),
         recipientPk: keys[0],
         viewX: keys[1],
@@ -49,13 +49,13 @@ fn send(storage: &StorageHandle, data: &[u8]) -> Result<(), PrecompileError> {
 }
 
 fn resolve(storage: &StorageHandle, handle: &str) -> runtime::Receiver {
-    let data = IPayNoteRegistry::receiverOfCall {
+    let data = IPayNoteRegistry::getPayNoteReceiverCall {
         handle: handle.into(),
     }
     .abi_encode();
     assert_eq!(base_gas(&data), crate::precompile::PAYNOTE_VIEW_BASE_GAS);
     let out = dispatch(storage.clone(), &data, RELAYER, U256::ZERO).unwrap();
-    let entry = IPayNoteRegistry::receiverOfCall::abi_decode_returns(&out).unwrap();
+    let entry = IPayNoteRegistry::getPayNoteReceiverCall::abi_decode_returns(&out).unwrap();
     runtime::Receiver {
         keys: [entry.recipientPk, entry.viewX, entry.viewY],
         owner: entry.owner,
@@ -135,7 +135,7 @@ fn only_the_owner_key_changes_a_handle_and_each_signature_works_once() {
     // The entry does not point to the account that sent the calls.
     let events = provider.get_events(PAYNOTE_ADDRESS);
     assert_eq!(events.len(), 4);
-    let last = IPayNoteRegistry::ReceiverSet::decode_log_data(&events[3]).unwrap();
+    let last = IPayNoteRegistry::PayNoteReceiverSet::decode_log_data(&events[3]).unwrap();
     assert_eq!(
         (last.handle.as_str(), last.owner, last.nonce),
         (HANDLE, bob, 4)
@@ -199,7 +199,7 @@ fn a_malformed_registration_is_rejected() {
         );
 
         // A signature that is not 65 bytes with a low `s` and `v` 27 or 28.
-        let mut call = IPayNoteRegistry::setReceiverCall::abi_decode(&signed(
+        let mut call = IPayNoteRegistry::setPayNoteReceiverCall::abi_decode(&signed(
             CHAIN_ID, HANDLE, good, bob, by_bob,
         ))
         .unwrap();

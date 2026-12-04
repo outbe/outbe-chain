@@ -138,7 +138,7 @@ pub(crate) fn merge_pay_notes(storage: &StorageHandle<'_>, proof: &[u8]) -> Resu
         paynote.commitments.write(&claim.output_commitment, true)?;
         storage.emit_event(
             PAYNOTE_ADDRESS,
-            IPayNote::NotesMerged::encode_log_data(&IPayNote::NotesMerged {
+            IPayNote::PayNotesMerged::encode_log_data(&IPayNote::PayNotesMerged {
                 asset: claim.asset,
                 outputCommitment: claim.output_commitment,
                 nullifiers: active.to_vec(),
@@ -146,13 +146,13 @@ pub(crate) fn merge_pay_notes(storage: &StorageHandle<'_>, proof: &[u8]) -> Resu
         )?;
         storage.emit_event(
             PAYNOTE_ADDRESS,
-            IPayNote::NewNote::encode_log_data(&IPayNote::NewNote {
+            IPayNote::PayNoteCreated::encode_log_data(&IPayNote::PayNoteCreated {
                 commitment: claim.output_commitment,
                 leafIndex: index,
                 rootAfter: field_to_b256(&root_after)
                     .map_err(|error| PrecompileError::Fatal(error.to_string()))?,
                 asset: claim.asset,
-                noteAmount: U256::ZERO,
+                amountMinor: U256::ZERO,
             }),
         )?;
         Ok(())
@@ -221,7 +221,7 @@ pub(crate) fn transfer(
         proof,
         (claim.chain_id, claim.root, claim.nullifier, claim.asset),
         &outputs,
-        IPayNote::NoteTransferred::encode_log_data(&IPayNote::NoteTransferred {
+        IPayNote::PayNoteTransferred::encode_log_data(&IPayNote::PayNoteTransferred {
             asset: claim.asset,
             lockedCommitment: claim.locked_commitment,
             nullifier: claim.nullifier,
@@ -232,11 +232,11 @@ pub(crate) fn transfer(
     )
 }
 
-/// `resolveTransfer(proof)` — turn a locked transfer note into an ordinary
+/// `completePayNoteTransfer(proof)` — turn a locked transfer note into an ordinary
 /// note. The circuit lets the recipient do it at any time, and the sender only
 /// when the deadline is not after `not_before`. Thus the runtime only requires
 /// that `not_before` is not in the future.
-pub(crate) fn resolve_transfer(storage: &StorageHandle<'_>, proof: &[u8]) -> Result<()> {
+pub(crate) fn complete_pay_note_transfer(storage: &StorageHandle<'_>, proof: &[u8]) -> Result<()> {
     let claim: paynote_claim::alloy::PublicInputs = paynote_claim::decode_public_inputs(proof)
         .and_then(TryInto::try_into)
         .map_err(|error| {
@@ -250,7 +250,7 @@ pub(crate) fn resolve_transfer(storage: &StorageHandle<'_>, proof: &[u8]) -> Res
         proof,
         (claim.chain_id, claim.root, claim.nullifier, claim.asset),
         &[claim.output_commitment],
-        IPayNote::TransferResolved::encode_log_data(&IPayNote::TransferResolved {
+        IPayNote::PayNoteTransferCompleted::encode_log_data(&IPayNote::PayNoteTransferCompleted {
             asset: claim.asset,
             outputCommitment: claim.output_commitment,
             nullifier: claim.nullifier,
@@ -258,7 +258,7 @@ pub(crate) fn resolve_transfer(storage: &StorageHandle<'_>, proof: &[u8]) -> Res
     )
 }
 
-/// The transition `transfer` and `resolve_transfer` share: verify a `C` proof,
+/// The transition `transfer` and `complete_pay_note_transfer` share: verify a `C` proof,
 /// nullify one note and append `outputs`, whose values are private. All guards
 /// run before the proof is verified, and all effects are one rollback unit.
 fn replace_note<C: Circuit + CircuitId>(
@@ -320,14 +320,14 @@ fn replace_note<C: Circuit + CircuitId>(
             paynote.commitments.write(&word, true)?;
             storage.emit_event(
                 PAYNOTE_ADDRESS,
-                IPayNote::NewNote::encode_log_data(&IPayNote::NewNote {
+                IPayNote::PayNoteCreated::encode_log_data(&IPayNote::PayNoteCreated {
                     commitment: word,
                     leafIndex: index,
                     rootAfter: field_to_b256(&root_after)
                         .map_err(|error| PrecompileError::Fatal(error.to_string()))?,
                     asset,
                     // Sentinel: the value of the note is private.
-                    noteAmount: U256::ZERO,
+                    amountMinor: U256::ZERO,
                 }),
             )?;
         }
@@ -440,7 +440,7 @@ pub(crate) fn deposit(
     }
 
     // One rollback unit: token movement, lazy initialization, append,
-    // commitment insert, NewNote. `leaf_count == 0` is the pristine state.
+    // commitment insert, PayNoteCreated. `leaf_count == 0` is the pristine state.
     // Initialization and the first append are atomic, so an active tree never
     // observes `leaf_count == 0`.
     storage.with_checkpoint(|| {
@@ -464,13 +464,13 @@ pub(crate) fn deposit(
 
         storage.emit_event(
             PAYNOTE_ADDRESS,
-            IPayNote::NewNote::encode_log_data(&IPayNote::NewNote {
+            IPayNote::PayNoteCreated::encode_log_data(&IPayNote::PayNoteCreated {
                 commitment: commitment_word,
                 leafIndex: index,
                 rootAfter: field_to_b256(&root_after)
                     .map_err(|error| PrecompileError::Fatal(error.to_string()))?,
                 asset,
-                noteAmount: amount,
+                amountMinor: amount,
             }),
         )?;
         Ok(())
@@ -486,7 +486,7 @@ enum Payout {
     Recipient(Address),
 }
 
-/// `consume(proof)` — verify a frozen `outbe.paynote` spend proof, or an
+/// `redeemPayNote(proof)` — verify a frozen `outbe.paynote` spend proof, or an
 /// `outbe.paynote.claim_spend` proof of a locked transfer note, and return the
 /// validated claim. The function nullifies the note and appends the
 /// change commitment, if there is one. Then it routes `spend_amount` of the
@@ -500,7 +500,7 @@ enum Payout {
 /// key, not an address. Thus there is deliberately no caller check. Any address
 /// may relay a proof. The nullifier does not include `context`, so every
 /// statement for one note shares one use.
-pub(crate) fn consume(storage: &StorageHandle<'_>, proof: &[u8]) -> Result<PayNoteClaim> {
+pub(crate) fn redeem_pay_note(storage: &StorageHandle<'_>, proof: &[u8]) -> Result<PayNoteClaim> {
     spend(storage, proof, Payout::Vault)
 }
 
@@ -555,7 +555,7 @@ fn spend(storage: &StorageHandle<'_>, proof: &[u8], payout: Payout) -> Result<Pa
                 .and_then(TryInto::try_into)
                 .map_err(malformed)?;
         // The circuit lets the sender act only when the deadline is not after
-        // `not_before`, as in `resolve_transfer`.
+        // `not_before`, as in `complete_pay_note_transfer`.
         if claim.not_before > storage.now_secs()? {
             return Err(
                 PayNoteError::InvalidInput("claim not_before is in the future".into()).into(),
@@ -706,7 +706,7 @@ fn spend(storage: &StorageHandle<'_>, proof: &[u8], payout: Payout) -> Result<Pa
         }
         storage.emit_event(
             PAYNOTE_ADDRESS,
-            IPayNote::NoteUsed::encode_log_data(&IPayNote::NoteUsed {
+            IPayNote::PayNoteRedeemed::encode_log_data(&IPayNote::PayNoteRedeemed {
                 asset: claim.asset,
                 context: claim.context,
                 nullifier: nullifier_word,
@@ -716,25 +716,23 @@ fn spend(storage: &StorageHandle<'_>, proof: &[u8], payout: Payout) -> Result<Pa
         if let Payout::Recipient(recipient) = payout {
             storage.emit_event(
                 PAYNOTE_ADDRESS,
-                IPayNote::NoteWithdrawn::encode_log_data(&IPayNote::NoteWithdrawn {
-                    asset: claim.asset,
-                    recipient,
+                IPayNote::PayNoteWithdrawn::encode_log_data(&IPayNote::PayNoteWithdrawn {
                     nullifier: nullifier_word,
-                    amount: claim.spend_amount,
+                    recipient,
                 }),
             )?;
         }
         if let Some((index, root_after)) = change_receipt {
             storage.emit_event(
                 PAYNOTE_ADDRESS,
-                IPayNote::NewNote::encode_log_data(&IPayNote::NewNote {
+                IPayNote::PayNoteCreated::encode_log_data(&IPayNote::PayNoteCreated {
                     commitment: change_word,
                     leafIndex: index,
                     rootAfter: field_to_b256(&root_after)
                         .map_err(|error| PrecompileError::Fatal(error.to_string()))?,
                     asset: claim.asset,
                     // Sentinel: a change note's remaining value is private.
-                    noteAmount: U256::ZERO,
+                    amountMinor: U256::ZERO,
                 }),
             )?;
         }
@@ -749,7 +747,7 @@ fn spend(storage: &StorageHandle<'_>, proof: &[u8], payout: Payout) -> Result<Pa
     })
 }
 
-/// One entry of the handle registry, as `receiverOf` returns it.
+/// One entry of the handle registry, as `getPayNoteReceiver` returns it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Receiver {
     /// `recipientPk`, `viewX`, `viewY`. All zero for a free or revoked handle.
@@ -760,7 +758,7 @@ pub struct Receiver {
 }
 
 /// Reads the entry of `handle`. A free handle reads as all zeros.
-pub fn receiver_of(storage: &StorageHandle, handle: &str) -> Result<Receiver> {
+pub fn get_pay_note_receiver(storage: &StorageHandle, handle: &str) -> Result<Receiver> {
     read_receiver(&storage.contract(), &registry::handle_key(handle)?)
 }
 
@@ -784,7 +782,7 @@ fn read_receiver(paynote: &PayNoteContract<'_>, key: &B256) -> Result<Receiver> 
 /// caller is stored or emitted, so the entry does not point to an account.
 /// The first signer of a free handle may be any key. The signature covers the
 /// handle and the values, so a copy of the call cannot register other values.
-pub fn set_receiver(
+pub fn set_pay_note_receiver(
     storage: &StorageHandle,
     handle: &str,
     keys: [B256; 3],
@@ -827,7 +825,7 @@ pub fn set_receiver(
         paynote.receiver_nonce.write(&key, nonce)?;
         storage.emit_event(
             PAYNOTE_ADDRESS,
-            IPayNoteRegistry::ReceiverSet {
+            IPayNoteRegistry::PayNoteReceiverSet {
                 handle: handle.into(),
                 recipientPk: keys[0],
                 viewX: keys[1],

@@ -1,11 +1,11 @@
 //! Off-chain side of the PayNote pool: notes, membership witnesses, proofs and
 //! transfer announcements.
 //!
-//! Feed ordered `NewNote` commitments into the shared [`PayNoteTree`]. Callers validate
+//! Feed ordered `PayNoteCreated` commitments into the shared [`PayNoteTree`]. Callers validate
 //! event indexes and compare its root with the pool before using a witness.
 //!
 //! A sender seals the details of a locked note with [`seal_announcement`]. A
-//! recipient scans `NoteTransferred` events with [`open_announcement`].
+//! recipient scans `PayNoteTransferred` events with [`open_announcement`].
 //!
 //! The `*_proof` functions return the `bytes proof` argument of the matching
 //! pool call. They prove in-process and take about a second each.
@@ -103,7 +103,7 @@ impl core::fmt::Display for ReceiverBundle {
 }
 
 /// What the recipient of a locked note needs to resolve it, besides the asset
-/// and the deadline that `NoteTransferred` already publishes.
+/// and the deadline that `PayNoteTransferred` already publishes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TransferDetails {
     pub amount: U256,
@@ -116,7 +116,7 @@ pub struct TransferDetails {
     pub kyc_commitment: Field,
 }
 
-/// The two values `IPayNote.transfer` publishes beside the proof.
+/// The two values `IPayNote.transferPayNote` publishes beside the proof.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Announcement {
     /// The sender's one-time Grumpkin public key, `x || y`.
@@ -189,7 +189,7 @@ pub fn seal_announcement(
     })
 }
 
-/// Try to open the announcement of one `NoteTransferred` event as the holder of
+/// Try to open the announcement of one `PayNoteTransferred` event as the holder of
 /// `view_secret`. Returns the note details only if the note is locked to
 /// `recipient_pk`.
 ///
@@ -201,7 +201,7 @@ pub fn open_announcement(
     view_secret: &Scalar,
     recipient_pk: Field,
     chain_id: u64,
-    event: &IPayNote::NoteTransferred,
+    event: &IPayNote::PayNoteTransferred,
 ) -> Option<TransferDetails> {
     if event.ephemeralPubKey.len() != ANNOUNCEMENT_KEY_LEN
         || event.metadata.len() != ANNOUNCEMENT_METADATA_LEN

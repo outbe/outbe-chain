@@ -98,7 +98,7 @@ pub fn deposit_call(
     let note = note(chain_id, key, asset, amount);
     let call = IPayNote::depositCall {
         asset,
-        amount,
+        amountMinor: amount,
         noteSn: field_to_b256(&note.serial).unwrap(),
     };
     (call, note)
@@ -179,11 +179,11 @@ pub fn seed_pool(provider: &mut HashMapStorageProvider, chain_id: u64, leaves: &
 }
 
 /// One deposited note plus a spend proof over it: everything a consuming
-/// module needs to exercise `api::consume` without knowing how notes are built.
+/// module needs to exercise `api::redeem_pay_note` without knowing how notes are built.
 pub struct SpendFixture {
     /// The leaf to seed into the pool via [`seed_pool`] before spending.
     pub commitment: Field,
-    /// Combined public-inputs-plus-proof bytes for [`crate::api::consume`].
+    /// Combined public-inputs-plus-proof bytes for [`crate::api::redeem_pay_note`].
     pub proof: Vec<u8>,
     /// The statement the proof carries.
     pub public: PublicInputs,

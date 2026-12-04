@@ -77,7 +77,7 @@ enum Commands {
         #[command(subcommand)]
         cmd: commands::rad::RadCmd,
     },
-    /// Private PayNote payments: deposit, merge, transfer, resolve, withdraw.
+    /// Private PayNote transfers: deposit, merge, transfer, complete, withdraw.
     Paynote(commands::paynote::PaynoteArgs),
 }
 

@@ -1,8 +1,8 @@
 //! Cross-module API for the PayNote pool.
 //!
 //! Rust surface for other precompile modules (gem, nod, …). Spending a note is
-//! a privileged transition, not something an EOA calls directly. `consume`
-//! reaches `IPayNote.consume` by an EVM sub-call, so the pool is `msg.sender`
+//! a privileged transition, not something an EOA calls directly. `redeemPayNote`
+//! reaches `IPayNote.redeemPayNote` by an EVM sub-call, so the pool is `msg.sender`
 //! for the token calls that route the spent value. Only the settlement
 //! factories may make that call.
 //!
@@ -53,27 +53,28 @@ pub use crate::context::{
 ///
 /// The nullifier write, the change append and the vault routing roll back
 /// together with the effects of the caller.
-pub fn consume(storage: &StorageHandle<'_>, proof: &[u8]) -> Result<PayNoteClaim> {
+pub fn redeem_pay_note(storage: &StorageHandle<'_>, proof: &[u8]) -> Result<PayNoteClaim> {
     let ret = storage.call(
         PAYNOTE_ADDRESS,
         U256::ZERO,
-        IPayNote::consumeCall {
+        IPayNote::redeemPayNoteCall {
             proof: proof.to_vec().into(),
         }
         .abi_encode()
         .into(),
     )?;
-    let ret = IPayNote::consumeCall::abi_decode_returns(&ret)
-        .map_err(|_| PrecompileError::Fatal("PayNote consume returned undecodable data".into()))?;
+    let ret = IPayNote::redeemPayNoteCall::abi_decode_returns(&ret).map_err(|_| {
+        PrecompileError::Fatal("PayNote redeemPayNote returned undecodable data".into())
+    })?;
     Ok(PayNoteClaim {
         asset: ret.asset,
         context: ret.context,
-        spend_amount: ret.spendAmount,
+        spend_amount: ret.spendAmountMinor,
         nullifier: ret.nullifier,
     })
 }
 
-/// Pay one settlement with a note: [`consume`] the proof, price the settlement
+/// Pay one settlement with a note: [`redeemPayNote`] the proof, price the settlement
 /// in the asset of the note with `price`, and require the proof to bind this
 /// settlement and to spend exactly its cost.
 ///
@@ -86,7 +87,7 @@ pub fn settle(
     (domain, target, units): (SettlementDomain, B256, U256),
     price: impl FnOnce(Address) -> Result<Quote>,
 ) -> Result<(PayNoteClaim, Quote)> {
-    let claim = consume(storage, proof)?;
+    let claim = redeem_pay_note(storage, proof)?;
     let quote = price(claim.asset)?;
     let expected = settlement_context(domain, target, units, quote.snapshot_id())?;
     if claim.context != expected {

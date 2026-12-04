@@ -104,7 +104,7 @@ fn a_transfer_locks_a_note_that_only_a_timely_proof_resolves() {
             runtime::transfer(&storage, &transfer, &key, &metadata.slice(1..)),
             "PayNote transfer announcement must be a 64-byte key and 145 bytes of metadata",
         );
-        let data = IPayNote::transferCall {
+        let data = IPayNote::transferPayNoteCall {
             proof: transfer.clone().into(),
             ephemeralPubKey: key.clone(),
             metadata: metadata.clone(),
@@ -128,7 +128,7 @@ fn a_transfer_locks_a_note_that_only_a_timely_proof_resolves() {
     let event = provider
         .get_events(PAYNOTE_ADDRESS)
         .iter()
-        .find_map(|log| IPayNote::NoteTransferred::decode_log_data(log).ok())
+        .find_map(|log| IPayNote::PayNoteTransferred::decode_log_data(log).ok())
         .unwrap();
     assert_eq!(
         open_announcement(&bob_view, bob_pk, CHAIN_ID, &event),
@@ -170,10 +170,10 @@ fn a_transfer_locks_a_note_that_only_a_timely_proof_resolves() {
                 .unwrap()
         );
         assert_revert(
-            runtime::resolve_transfer(&storage, &early),
+            runtime::complete_pay_note_transfer(&storage, &early),
             "PayNote claim not_before is in the future",
         );
-        let data = IPayNote::resolveTransferCall {
+        let data = IPayNote::completePayNoteTransferCall {
             proof: claim.clone().into(),
         }
         .abi_encode();
@@ -182,7 +182,7 @@ fn a_transfer_locks_a_note_that_only_a_timely_proof_resolves() {
         assert!(c.spent_nullifiers.read(&b256(locked.nullifier)).unwrap());
         assert!(c.commitments.read(&b256(claimed.commitment)).unwrap());
         assert_revert(
-            runtime::resolve_transfer(&storage, &claim),
+            runtime::complete_pay_note_transfer(&storage, &claim),
             "PayNote nullifier has already been spent",
         );
     });

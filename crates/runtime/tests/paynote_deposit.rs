@@ -114,7 +114,7 @@ fn deposit_with_value(
 ) -> SubCallOutput {
     let call = IPayNote::depositCall {
         asset,
-        amount,
+        amountMinor: amount,
         noteSn: field_to_b256(&serial()).unwrap(),
     };
     let input = SubCallInput {
