@@ -26,3 +26,9 @@ sol!("../../contracts/precompiles/src/ICycle.sol");
 sol!("../../contracts/precompiles/src/IUpdate.sol");
 sol!("../../contracts/precompiles/src/IVote.sol");
 sol!("../../contracts/precompiles/src/ICodeRegistry.sol");
+// The events of the interface have more fields than clippy allows as arguments.
+#[allow(clippy::too_many_arguments)]
+mod credis_factory {
+    alloy_sol_types::sol!("../../contracts/precompiles/src/ICredisFactory.sol");
+}
+pub use credis_factory::ICredisFactory;
