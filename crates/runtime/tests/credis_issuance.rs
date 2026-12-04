@@ -1,22 +1,15 @@
 //! Real reservation, payment, issue and cancel of a Credis, with stateful ERC-20 and vault
-//! calls. The COEN of the CCA is the value of `createCredisReservation`. The collateral is
-//! native COEN that a real PayNote proof moves from the pool to the Credis module.
+//! calls. The COEN of the CCA is the value of `createCredisReservation`, and the collateral
+//! is the value of `issueCredis`.
 use alloy_primitives::{Address, Bytes, U256};
 use alloy_sol_types::{sol, SolCall};
 use evm2::evm::{AccountInfo, CacheDB, EmptyDB};
 use outbe_credisfactory::precompile::ICredisFactory;
 use outbe_evm::test_support::{install_code, runtime_code, seed_storage, EvmWorld};
 use outbe_oracle::{api::AddressPair, schema::OracleContract};
-use outbe_paynote::api::{credis_collateral_context, withdraw_context};
-use outbe_paynote::precompile::IPayNote;
-use outbe_paynote::test_support::{deposit_call, spend_proof, Note};
-use outbe_primitives::{
-    chain::CHAIN_ID,
-    storage::{StorageHandle, SubCallInput, SubCallOutput, SubCallStatus},
-};
+use outbe_primitives::storage::{StorageHandle, SubCallInput, SubCallOutput, SubCallStatus};
 use outbe_system_common::addresses::{
-    CCA_REGISTRY_ADDRESS, CREDIS_ADDRESS, CREDIS_FACTORY_ADDRESS, PAYNOTE_ADDRESS,
-    VAULT_ROUTER_ADDRESS,
+    CCA_REGISTRY_ADDRESS, CREDIS_ADDRESS, CREDIS_FACTORY_ADDRESS, VAULT_ROUTER_ADDRESS,
 };
 use outbe_vaultrouter::{
     precompile::IVaultRouter,
@@ -33,7 +26,7 @@ sol! {
         function balanceOf(address account) external view returns (uint256);
     }
 }
-/// The main account. It funds the note of the collateral.
+/// The account that sets the fixtures up.
 const OWNER: Address = Address::new([0x11; 20]);
 /// The CCA. It is also its own receiving account.
 const CCA: Address = Address::new([0x22; 20]);
@@ -74,57 +67,20 @@ struct PaymentObservation {
     collateral: U256,
 }
 
-/// The note of the main account and the proofs that spend it. The deposit is the same in
-/// each world, so one set of proofs serves all of them.
-struct Collateral {
-    note: Note,
-    deposit: IPayNote::depositCall,
-    /// Spends the collateral of reservation 1.
-    proof: Bytes,
-    /// Spends the same quantity for reservation 2.
-    other_reservation: Bytes,
-    /// Binds reservation 1 and its collateral, but spends one unit less.
-    short: Bytes,
-    /// Pays the collateral to the Credis module as a withdrawal.
-    withdrawal: Bytes,
-}
-
-fn collateral() -> &'static Collateral {
-    static COLLATERAL: std::sync::OnceLock<Collateral> = std::sync::OnceLock::new();
-    COLLATERAL.get_or_init(|| {
-        let (deposit, note) = deposit_call(CHAIN_ID, 17, Address::ZERO, note_amount());
-        let mut tree = outbe_paynote::client::new_tree(CHAIN_ID).unwrap();
-        tree.append(note.commitment).unwrap();
-        let bound =
-            |reservation: u64| credis_collateral_context(U256::from(reservation), coen()).unwrap();
-        let prove = |context, amount| -> Bytes {
-            spend_proof(CHAIN_ID, &tree, 0, &note, context, amount).into()
-        };
-        Collateral {
-            proof: prove(bound(1), coen()),
-            other_reservation: prove(bound(2), coen()),
-            short: prove(bound(1), coen() - U256::ONE),
-            withdrawal: prove(withdraw_context(CREDIS_ADDRESS).unwrap(), coen()),
-            note,
-            deposit,
-        }
-    })
-}
-
 /// The COEN quantity of the reservation: `AMOUNT * 10^24 / (10^6 * PRICE)`, one COEN.
 fn coen() -> U256 {
     U256::from(10u64).pow(U256::from(18u64))
 }
 
-/// The main account holds a note of twice the collateral, so the issue leaves a change note.
-fn note_amount() -> U256 {
-    coen() + coen()
+/// The owner holds the collateral and one unit more, for a value above the collateral.
+fn owner_coen() -> U256 {
+    coen() + U256::ONE
 }
 
-/// Each failure mode of the issue: 0 succeeds; 1 and 2 fail a token transfer; 5 brings a proof
-/// for another reservation; 6 and 7 change the asset metadata; 8 issues after expiry; 10 brings
-/// a proof that spends less than the collateral. Mode 0 runs with the payment in the escrow and
-/// with the payment from the owner.
+/// Each failure mode of the issue: 0 succeeds; 1 and 2 fail a token transfer; 5 sends a value
+/// one unit below the collateral; 6 and 7 change the asset metadata; 8 issues after expiry;
+/// 10 sends a value one unit above the collateral. Mode 0 runs with the payment in the
+/// escrow and with the payment from the owner.
 #[test]
 fn issue_reverts_as_a_whole_at_each_fault() {
     let cases = [0, 1, 2, 5, 6, 7, 8, 10]
@@ -154,28 +110,23 @@ fn issue_reverts_as_a_whole_at_each_fault() {
             }
             _ => {}
         }
-        let notes = collateral();
-        let proof = match failure {
-            5 => &notes.other_reservation,
-            10 => &notes.short,
-            _ => &notes.proof,
+        let value = match failure {
+            5 => coen() - U256::ONE,
+            10 => coen() + U256::ONE,
+            _ => coen(),
         };
-        if failure == 0 {
-            assert_proof_serves_only_the_issue(&mut evm, funded).expect("relay fixture succeeds");
-        }
-        let out = issue(&mut evm, proof, failure == 0).expect("issue fixture succeeds");
+        let out = issue(&mut evm, value, failure == 0).expect("issue fixture succeeds");
         assert_issuance_state(&mut evm, failure == 0, funded)
             .expect("issue state fixture succeeds");
         reset_counterparties(&mut evm).expect("reset counterparties fixture succeeds");
         if failure == 0 {
-            // The reservation is gone and the note is spent, so the same proof cannot issue twice.
-            issue(&mut evm, proof, false).expect("replayed issue fixture succeeds");
+            // The reservation is gone, so the same command cannot issue twice.
+            issue(&mut evm, value, false).expect("replayed issue fixture succeeds");
             settle_successful_issuance(&mut evm, &out)
                 .expect("settle successful issuance fixture succeeds");
         } else if failure != 8 {
-            // A failed issue moved nothing and spent no note, so the same reservation issues on
-            // retry.
-            issue(&mut evm, &notes.proof, true).expect("retried issue fixture succeeds");
+            // A failed issue moved nothing, so the same reservation issues on retry.
+            issue(&mut evm, coen(), true).expect("retried issue fixture succeeds");
             assert_issuance_state(&mut evm, true, funded)
                 .expect("retried issue state fixture succeeds");
         }
@@ -226,8 +177,8 @@ fn cancel_returns_the_whole_escrow() -> eyre::Result<()> {
     // The reservation is gone: a second cancel and an issue find nothing.
     let again = call!(evm, CCA, CREDIS_FACTORY_ADDRESS, U256::ZERO, cancel);
     assert!(!succeeded(&again));
-    issue(&mut evm, &collateral().proof, false)?;
-    assert!(!note_is_spent(&mut evm));
+    issue(&mut evm, coen(), false)?;
+    assert_eq!(native_balance(&mut evm, ACCOUNT), owner_coen());
     Ok(())
 }
 
@@ -241,7 +192,7 @@ fn world() -> eyre::Result<EvmWorld> {
     for addr in [ASSET, VAULT] {
         install_code(&mut db, addr, &code);
     }
-    for (account, balance) in [(OWNER, note_amount()), (CCA, coen() + U256::from(EXTRA))] {
+    for (account, balance) in [(ACCOUNT, owner_coen()), (CCA, coen() + U256::from(EXTRA))] {
         db.insert_account_info(
             &account,
             AccountInfo {
@@ -287,14 +238,6 @@ fn world() -> eyre::Result<EvmWorld> {
             IFixture::approveCall { spender, amount },
         )?;
     }
-    let deposit = call!(
-        evm,
-        OWNER,
-        PAYNOTE_ADDRESS,
-        note_amount(),
-        collateral().deposit.clone()
-    );
-    assert!(succeeded(&deposit));
     Ok(evm)
 }
 
@@ -426,33 +369,6 @@ fn native_balance(evm: &mut EvmWorld, account: Address) -> U256 {
         .map_or(U256::ZERO, |account| account.balance())
 }
 
-fn note_is_spent(evm: &mut EvmWorld) -> bool {
-    let nullifier = outbe_zk::codec::field_to_b256(&collateral().note.nullifier).unwrap();
-    evm.view(OWNER, PAYNOTE_ADDRESS, IPayNote::isSpentCall { nullifier })
-}
-
-/// A third party gets nothing from the proof of the issue: the pool refuses it as a
-/// withdrawal and from any caller but CredisFactory. A withdrawal to the Credis module is
-/// no collateral, so the factory refuses its proof.
-fn assert_proof_serves_only_the_issue(evm: &mut EvmWorld, funded: bool) -> eyre::Result<()> {
-    let notes = collateral();
-    let withdraw = IPayNote::withdrawCall {
-        proof: notes.proof.clone(),
-        recipient: CREDIS_ADDRESS,
-    };
-    let redeem = IPayNote::redeemPayNoteCall {
-        proof: notes.proof.clone(),
-    };
-    for refused in [
-        call!(evm, CCA, PAYNOTE_ADDRESS, U256::ZERO, withdraw),
-        call!(evm, CCA, PAYNOTE_ADDRESS, U256::ZERO, redeem),
-    ] {
-        assert!(!succeeded(&refused));
-    }
-    issue(evm, &notes.withdrawal, false)?;
-    assert_issuance_state(evm, false, funded)
-}
-
 fn fixture_call(
     evm: &mut EvmWorld,
     caller: Address,
@@ -478,15 +394,15 @@ fn reset_counterparties(evm: &mut EvmWorld) -> eyre::Result<()> {
     Ok(())
 }
 
-fn issue(evm: &mut EvmWorld, proof: &Bytes, succeeds: bool) -> eyre::Result<SubCallOutput> {
+/// `ACCOUNT` sends `issueCredis` for reservation 1 with `value` as the collateral.
+fn issue(evm: &mut EvmWorld, value: U256, succeeds: bool) -> eyre::Result<SubCallOutput> {
     let issue = ICredisFactory::issueCredisCall {
         credisReservationId: U256::ONE,
-        payNoteProof: proof.clone(),
     };
     // Only the owner that the reservation names can issue.
     let refused = call!(evm, CCA, CREDIS_FACTORY_ADDRESS, U256::ZERO, issue.clone());
     assert!(!succeeded(&refused));
-    let out = call!(evm, ACCOUNT, CREDIS_FACTORY_ADDRESS, U256::ZERO, issue);
+    let out = call!(evm, ACCOUNT, CREDIS_FACTORY_ADDRESS, value, issue);
     assert_eq!(
         succeeded(&out),
         succeeds,
@@ -542,20 +458,16 @@ fn assert_issuance_state(evm: &mut EvmWorld, issued: bool, funded: bool) -> eyre
         );
     }
     let coen_moved = if issued { coen() } else { U256::ZERO };
-    // The COEN of the CCA went from the escrow to the owner.
-    assert_eq!(native_balance(evm, ACCOUNT), coen_moved);
+    // The owner sent the collateral and got the COEN of the CCA from the escrow: the same
+    // quantity. A command that failed returned its value.
+    assert_eq!(native_balance(evm, ACCOUNT), owner_coen());
     assert_eq!(
         native_balance(evm, CREDIS_FACTORY_ADDRESS),
         coen() - coen_moved
     );
     assert_eq!(reservation(evm).asset.is_zero(), issued);
-    // The collateral left the pool for the Credis module, and the change stays in the pool.
+    // The Credis module holds the collateral.
     assert_eq!(native_balance(evm, CREDIS_ADDRESS), coen_moved);
-    assert_eq!(
-        native_balance(evm, PAYNOTE_ADDRESS),
-        note_amount() - coen_moved
-    );
-    assert_eq!(note_is_spent(evm), issued);
 
     Ok(())
 }

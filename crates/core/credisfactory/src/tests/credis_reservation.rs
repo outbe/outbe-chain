@@ -10,9 +10,7 @@ use outbe_oracle::schema::OracleContract;
 use outbe_primitives::error::{PrecompileError, Result};
 use outbe_primitives::storage::hashmap::HashMapStorageProvider;
 use outbe_primitives::storage::{Bytecode, StorageHandle};
-use outbe_system_common::addresses::{
-    CREDIS_ADDRESS, CREDIS_FACTORY_ADDRESS, VAULT_ROUTER_ADDRESS,
-};
+use outbe_system_common::addresses::{CREDIS_FACTORY_ADDRESS, VAULT_ROUTER_ADDRESS};
 use outbe_vaultrouter::precompile::IVaultRouter;
 
 use super::*;
@@ -500,13 +498,13 @@ fn any_address_cancels_an_expired_reservation_and_the_coen_goes_to_its_cca() {
     });
 }
 
-/// The issue of `id` by its owner, with the collateral in the Credis module.
+/// The issue of `id` by its owner, with the collateral as the value of the command.
 fn issue_from_escrow(storage: &StorageHandle<'_>, id: U256) -> U256 {
-    runtime::issue_reserved(storage.clone(), alice(), id, |storage, collateral| {
-        storage.increase_balance(CREDIS_ADDRESS, collateral)
-    })
-    .unwrap()
-    .0
+    let value = credis_reservation_of(storage, id).unwrap().collateral_minor;
+    storage.increase_balance(alice(), value).unwrap();
+    issue_with_value(storage, alice(), id, alice(), value)
+        .unwrap()
+        .0
 }
 
 #[test]
@@ -558,6 +556,42 @@ fn the_issue_pays_from_the_escrow_and_gives_the_coen_of_the_cca_to_the_owner() {
         assert_eq!(issued[0].credisId, credis_id);
         assert_eq!(issued[0].owner, alice());
     }
+}
+
+#[test]
+fn the_value_of_the_issue_is_exactly_the_collateral() {
+    let mut provider = world();
+    let id = StorageHandle::enter(&mut provider, |storage| reserve(&storage));
+    let before = provider.storage.clone();
+    let sent = provider.sub_call_inputs().len();
+    StorageHandle::enter(&mut provider, |storage| {
+        storage
+            .set_balance(alice(), collateral() + U256::ONE)
+            .unwrap();
+        for value in [collateral() - U256::ONE, collateral() + U256::ONE] {
+            let err = issue_with_value(&storage, alice(), id, alice(), value).unwrap_err();
+            let mismatch = CredisFactoryError::CollateralValueMismatch {
+                required: collateral(),
+                sent: value,
+            };
+            assert_eq!(err.to_string(), PrecompileError::from(mismatch).to_string());
+            // No record, no collateral and no COEN of the escrow moved.
+            assert!(!credis_reservation_of(&storage, id).unwrap().asset.is_zero());
+            assert!(collateral_held(&storage).is_zero());
+            assert_eq!(
+                storage.balance(CREDIS_FACTORY_ADDRESS).unwrap(),
+                collateral()
+            );
+        }
+        storage.set_balance(alice(), U256::ZERO).unwrap();
+    });
+    assert_eq!(provider.storage, before);
+    assert_eq!(provider.sub_call_inputs().len(), sent);
+
+    StorageHandle::enter(&mut provider, |storage| {
+        issue_from_escrow(&storage, id);
+        assert_eq!(collateral_held(&storage), collateral());
+    });
 }
 
 #[test]

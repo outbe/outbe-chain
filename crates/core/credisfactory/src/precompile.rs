@@ -21,8 +21,12 @@ mod abi {
 pub use abi::ICredisFactory;
 
 /// Selectors on this precompile that accept native value. `createCredisReservation` takes
-/// the COEN of the CCA. The route table binds this address to `ValuePolicy::Payable`.
-pub const PAYABLE_SELECTORS: &[[u8; 4]] = &[ICredisFactory::createCredisReservationCall::SELECTOR];
+/// the COEN of the CCA, and `issueCredis` takes the collateral. The route table binds this
+/// address to `ValuePolicy::Payable`.
+pub const PAYABLE_SELECTORS: &[[u8; 4]] = &[
+    ICredisFactory::createCredisReservationCall::SELECTOR,
+    ICredisFactory::issueCredisCall::SELECTOR,
+];
 
 pub fn dispatch(
     storage: StorageHandle<'_>,
@@ -73,18 +77,27 @@ pub fn dispatch(
                         credis_reservation::credis_reservation_of(&storage, c.credisReservationId)?;
                     Ok(record.into())
                 }),
-                issueCredis(c) => mutate(&storage, c, caller, |sender, c| {
-                    let (credis_id, amount_minor) = runtime::issue_credis(
-                        storage.clone(),
-                        sender,
-                        c.credisReservationId,
-                        &c.payNoteProof,
-                    )?;
-                    Ok(ICredisFactory::issueCredisReturn {
-                        credisId: credis_id,
-                        amountMinor: amount_minor,
-                    })
-                }),
+                issueCredis(c) => mutate_payable(
+                    &storage,
+                    c,
+                    PayableCallContext {
+                        selectors: PAYABLE_SELECTORS,
+                        sender: caller,
+                        value,
+                    },
+                    |sender, c, value| {
+                        let (credis_id, amount_minor) = runtime::issue_credis(
+                            storage.clone(),
+                            sender,
+                            c.credisReservationId,
+                            value,
+                        )?;
+                        Ok(ICredisFactory::issueCredisReturn {
+                            credisId: credis_id,
+                            amountMinor: amount_minor,
+                        })
+                    },
+                ),
                 settleCredis(c) => mutate(&storage, c, caller, |sender, c| {
                     let (amount, fee) = runtime::settle_credis(
                         storage.clone(),

@@ -4,7 +4,6 @@ use alloy_primitives::{Address, U256};
 use outbe_credis::CredisContract;
 use outbe_primitives::storage::StorageHandle;
 use outbe_promislimit::PromisLimitContract;
-use outbe_system_common::addresses::CREDIS_ADDRESS;
 
 fn expect_issue_error(
     storage: &StorageHandle<'_>,
@@ -12,10 +11,10 @@ fn expect_issue_error(
     id: U256,
     expected: outbe_primitives::error::PrecompileError,
 ) {
-    let err = runtime::issue_reserved(storage.clone(), caller, id, |storage, collateral| {
-        storage.transfer_balance(alice(), CREDIS_ADDRESS, collateral)
-    })
-    .unwrap_err();
+    let value = crate::credis_reservation::credis_reservation_of(storage, id)
+        .unwrap()
+        .collateral_minor;
+    let err = issue_with_value(storage, caller, id, alice(), value).unwrap_err();
     assert_eq!(err.to_string(), expected.to_string());
 }
 

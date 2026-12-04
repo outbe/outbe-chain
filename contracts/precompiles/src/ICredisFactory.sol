@@ -40,6 +40,8 @@ interface ICredisFactory {
     error CredisReservationIdOverflow();
     /// The value of `createCredisReservation` is below the COEN quantity.
     error CollateralValueTooLow(uint256 required, uint256 sent);
+    /// The value of `issueCredis` is not exactly the collateral of the reservation.
+    error CollateralValueMismatch(uint256 required, uint256 sent);
     error CredisReservationAlreadyFunded();
     /// Until `expiresAt`, only the CCA of the reservation can cancel it.
     error NotCredisReservationCca();
@@ -162,14 +164,10 @@ interface ICredisFactory {
     /// The caller must be the owner that the reservation names. If the reservation holds no
     /// payment, the caller pays it and must have approved the amount of the asset to this
     /// factory. The payment goes to the receiving account of the CCA, the COEN of the CCA to
-    /// the caller and the amount of the vault to the omnibus account. `payNoteProof` is an `outbe.paynote` spend proof of a native COEN
-    /// note. It must spend exactly the collateral of the reservation, and its context must
-    /// be the canonical BN254 element of
-    /// `keccak256(0x06 || bytes32(credisReservationId) || bytes32(collateral) || bytes32(0))`.
-    /// The pool moves the spent COEN to the Credis module, which holds it as the collateral.
-    function issueCredis(uint256 credisReservationId, bytes calldata payNoteProof)
-        external
-        returns (uint256 credisId, uint256 amountMinor);
+    /// the caller and the amount of the vault to the omnibus account. The value of the
+    /// command is the collateral, as native COEN: it must be exactly `collateralMinor` of
+    /// the reservation. The Credis module holds it as the collateral of the Credis.
+    function issueCredis(uint256 credisReservationId) external payable returns (uint256 credisId, uint256 amountMinor);
     /// Any payer may repay. Freed collateral goes to the owner as native COEN.
     /// The payer approves the VaultRouter for the repayment first. `asset` zero pays in the
     /// asset of the Credis. Another registered asset of the issuance currency is allowed only

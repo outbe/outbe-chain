@@ -14,7 +14,6 @@ alloy-sol-types.workspace = true
 hex.workspace = true
 outbe-credis.workspace = true
 outbe-credisfactory.workspace = true
-outbe-paynote.workspace = true
 outbe-gem = { workspace = true, features = ["test-utils"] }
 outbe-gemfactory.workspace = true
 outbe-gratis = { workspace = true, features = ["test-enclave"] }

@@ -68,9 +68,6 @@ interface IPayNote {
     /// there is one, and routes `spendAmountMinor` of `asset` from the pool into the
     /// reserve vault of the asset. The caller must check `asset`, `spendAmountMinor`
     /// and `context` against the settlement it performs.
-    ///
-    /// CredisFactory may also call it, with a native COEN note. Then the pool
-    /// moves `spendAmountMinor` to the Credis module as the collateral of a Credis.
     function redeemPayNote(bytes calldata proof)
         external
         returns (address asset, uint256 spendAmountMinor, bytes32 context, bytes32 nullifier);

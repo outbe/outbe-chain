@@ -1,8 +1,8 @@
 //! Shared test harness for the credisfactory crate.
 //!
-//! The collateral of a Credis is native COEN in the Credis module. The harness moves it
-//! there from the main account in the place of the PayNote spend, so these tests need no
-//! proof. `HashMapStorageProvider` does not run a real EVM. So `enable_sub_call_stub` stubs the runtime's Rust -> Solidity sub-calls
+//! The collateral of a Credis is native COEN in the Credis module. The harness sends it
+//! as the value of the issue, as the payable route does. `HashMapStorageProvider` does not run
+//! a real EVM. So `enable_sub_call_stub` stubs the runtime's Rust -> Solidity sub-calls
 //! into `IVaultRouter` / `IERC20` (returns `default_success()`).
 
 mod call;
@@ -134,8 +134,27 @@ pub fn open_for(storage: &StorageHandle<'_>, who: Address) -> U256 {
     issue(storage, reservation_id, who).unwrap().0
 }
 
-/// The owner of the reservation issues its Credis. The collateral comes from the native
-/// COEN of `main_account`, as it would from a note of that account.
+/// Sends `issueCredis` as `caller` with `value` from `account`, as the payable route does:
+/// the value is in the factory at the dispatch, and a command that fails returns it.
+pub fn issue_with_value(
+    storage: &StorageHandle<'_>,
+    caller: Address,
+    reservation_id: U256,
+    account: Address,
+    value: U256,
+) -> outbe_primitives::error::Result<(U256, U256)> {
+    storage.transfer_balance(account, CREDIS_FACTORY_ADDRESS, value)?;
+    let issued = runtime::issue_credis(storage.clone(), caller, reservation_id, value);
+    if issued.is_err() {
+        storage
+            .transfer_balance(CREDIS_FACTORY_ADDRESS, account, value)
+            .unwrap();
+    }
+    issued
+}
+
+/// The owner of the reservation issues its Credis. The value of the command, the
+/// collateral, comes from the native COEN of `main_account`.
 pub fn issue(
     storage: &StorageHandle<'_>,
     reservation_id: U256,
@@ -148,12 +167,7 @@ pub fn issue(
     storage
         .set_balance(CREDIS_FACTORY_ADDRESS, cca_coen)
         .unwrap();
-    let issued = runtime::issue_reserved(
-        storage.clone(),
-        owner,
-        reservation_id,
-        |storage, collateral| storage.transfer_balance(main_account, CREDIS_ADDRESS, collateral),
-    )?;
+    let issued = issue_with_value(storage, owner, reservation_id, main_account, cca_coen)?;
     // The issue sent the COEN of the CCA to the owner. These tests follow the collateral
     // only, so the owner spends that COEN at once.
     storage.transfer_balance(owner, spent_cca_coen(), cca_coen)?;

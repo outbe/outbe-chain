@@ -273,11 +273,6 @@
         "name": "credisReservationId",
         "type": "uint256",
         "internalType": "uint256"
-      },
-      {
-        "name": "payNoteProof",
-        "type": "bytes",
-        "internalType": "bytes"
       }
     ],
     "outputs": [
@@ -292,7 +287,7 @@
         "internalType": "uint256"
       }
     ],
-    "stateMutability": "nonpayable"
+    "stateMutability": "payable"
   },
   {
     "type": "function",
@@ -675,6 +670,22 @@
     "type": "error",
     "name": "CollateralReleaseMismatch",
     "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "CollateralValueMismatch",
+    "inputs": [
+      {
+        "name": "required",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "sent",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
   },
   {
     "type": "error",

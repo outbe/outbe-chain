@@ -51,42 +51,31 @@ fn ensure_asset_metadata(storage: &StorageHandle<'_>, r: &CredisReservation) -> 
     Ok(())
 }
 
-/// The owner issues the Credis of its reservation. The collateral is native COEN from a
-/// PayNote: `paynote_proof` spends exactly the collateral of the reservation, and the pool
-/// moves it to the Credis module. Every term, the call terms included, comes from the
-/// reservation. The same step moves the payment to the receiving account of the CCA, the COEN
-/// of the CCA to the owner and the amount of the vault to the omnibus account.
+/// The owner issues the Credis of its reservation. `value` is the value of the command: the
+/// collateral, exactly the COEN quantity of the reservation. The payable route has put it
+/// into this factory, and the issue moves it to the Credis module. Every term, the call
+/// terms included, comes from the reservation. The same step moves the payment to the
+/// receiving account of the CCA, the COEN of the CCA to the owner and the amount of the
+/// vault to the omnibus account.
 pub fn issue_credis(
     storage: StorageHandle<'_>,
     caller: Address,
     reservation_id: U256,
-    paynote_proof: &[u8],
-) -> Result<(U256, U256)> {
-    issue_reserved(storage, caller, reservation_id, |storage, collateral| {
-        outbe_paynote::api::take_credis_collateral(
-            storage,
-            paynote_proof,
-            reservation_id,
-            collateral,
-        )?;
-        Ok(())
-    })
-}
-
-/// The issue of a Credis. `take_collateral` must move exactly the given quantity of native
-/// COEN to the Credis module, or fail.
-pub(crate) fn issue_reserved(
-    storage: StorageHandle<'_>,
-    caller: Address,
-    reservation_id: U256,
-    take_collateral: impl FnOnce(&StorageHandle<'_>, U256) -> Result<()>,
+    value: U256,
 ) -> Result<(U256, U256)> {
     storage.with_checkpoint(|| {
         let (r, now) = live_reservation(&storage, caller, reservation_id)?;
+        let collateral_minor = r.collateral_minor;
+        if value != collateral_minor {
+            return Err(CredisFactoryError::CollateralValueMismatch {
+                required: collateral_minor,
+                sent: value,
+            }
+            .into());
+        }
         outbe_ccaregistry::api::require_active_cca(&storage, r.cca)?;
         ensure_asset_metadata(&storage, &r)?;
-        let collateral_minor = r.collateral_minor;
-        take_collateral(&storage, collateral_minor)?;
+        storage.transfer_balance(CREDIS_FACTORY_ADDRESS, CREDIS_ADDRESS, collateral_minor)?;
         let mut credis = CredisContract::new(storage.clone());
         let (id, newly_opened) = rules::issue_in_series(
             &mut credis,

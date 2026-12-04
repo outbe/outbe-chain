@@ -1,7 +1,6 @@
 use std::time::Instant;
 
-use alloy_primitives::{Address, Bytes, B256, U256};
-use alloy_sol_types::SolValue;
+use alloy_primitives::{Address, Bytes, U256};
 use alloy_sol_types::{sol, SolCall};
 use outbe_credis::CredisContract;
 use outbe_credisfactory::precompile::ICredisFactory;
@@ -10,7 +9,7 @@ use outbe_oracle::schema::OracleContract;
 use outbe_primitives::storage::{
     gas::PRECOMPILE_BASE_GAS, hashmap::HashMapStorageProvider, StorageHandle,
 };
-use outbe_system_common::addresses::{CREDIS_ADDRESS, CREDIS_FACTORY_ADDRESS, PAYNOTE_ADDRESS};
+use outbe_system_common::addresses::CREDIS_FACTORY_ADDRESS;
 use outbe_system_common::time::timestamp_to_date_key;
 use outbe_system_common::units::{checked_protocol_to_native, SCALE_1E6_U256};
 
@@ -166,7 +165,7 @@ impl BenchmarkScenario for CredisScenario {
     fn metadata(&self) -> ScenarioMetadata {
         ScenarioMetadata::new(
             "credis/create/request/marginal",
-            "Credis issue (collateral from a PayNote, marginal child calls)",
+            "Credis issue (collateral as the value, marginal child calls)",
             ExecutionClass::UserTransaction,
             Profile::Single,
         )
@@ -192,25 +191,9 @@ impl BenchmarkScenario for CredisScenario {
             iso_word(6),
         );
         let reservation_id = StorageHandle::enter(&mut provider, seed_world)?;
-        // The PayNote spend is a child call, as the vault and token calls are. The stub
-        // answers as the pool does for a proof that binds this reservation, and the
-        // collateral it would move is in the Credis module from the start.
-        let context = outbe_paynote::api::credis_collateral_context(reservation_id, wcoen_minor())
-            .map_err(|error| error.to_string())?;
-        provider.stub_sub_call_at(
-            PAYNOTE_ADDRESS,
-            (
-                Address::ZERO,
-                wcoen_minor(),
-                context,
-                B256::repeat_byte(0x01),
-            )
-                .abi_encode()
-                .into(),
-        );
-        provider.set_balance(CREDIS_ADDRESS, wcoen_minor());
-        // The escrow holds the COEN of the CCA.
-        provider.set_balance(CREDIS_FACTORY_ADDRESS, wcoen_minor());
+        // The escrow holds the COEN of the CCA, and the payable route has put the value of
+        // the command, the collateral, into the factory.
+        provider.set_balance(CREDIS_FACTORY_ADDRESS, wcoen_minor() + wcoen_minor());
         Ok(PreparedCredis {
             provider,
             reservation_id,
@@ -225,13 +208,12 @@ impl BenchmarkScenario for CredisScenario {
         let event_offset = provider.get_ordered_events().len();
         let calldata = ICredisFactory::issueCredisCall {
             credisReservationId: prepared.reservation_id,
-            payNoteProof: Bytes::new(),
         }
         .abi_encode();
 
         let started = Instant::now();
         let output = StorageHandle::enter(&mut provider, |storage| {
-            outbe_credisfactory::precompile::dispatch(storage, &calldata, ALICE, U256::ZERO)
+            outbe_credisfactory::precompile::dispatch(storage, &calldata, ALICE, wcoen_minor())
                 .map_err(|error| error.to_string())
         })?;
         let latency_ns = elapsed_ns(started);

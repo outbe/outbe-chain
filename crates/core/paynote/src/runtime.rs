@@ -12,7 +12,7 @@ use alloy_sol_types::SolEvent;
 use ark_ff::Zero;
 use outbe_primitives::error::{PrecompileError, Result};
 use outbe_primitives::storage::StorageHandle;
-use outbe_system_common::addresses::{CREDIS_ADDRESS, PAYNOTE_ADDRESS, VAULT_ROUTER_ADDRESS};
+use outbe_system_common::addresses::{PAYNOTE_ADDRESS, VAULT_ROUTER_ADDRESS};
 use outbe_zk::codec::{field_from_b256, field_to_b256};
 use outbe_zk::noir::paynote::Paynote;
 use outbe_zk::paynote::{
@@ -484,8 +484,6 @@ enum Payout {
     Vault,
     /// Withdrawal: straight to this address.
     Recipient(Address),
-    /// Credis issue: native COEN to the Credis module, which holds the collateral.
-    CredisCollateral,
 }
 
 /// `redeemPayNote(proof)` — verify a frozen `outbe.paynote` spend proof and return
@@ -503,17 +501,6 @@ enum Payout {
 /// statement for one note shares one use.
 pub(crate) fn redeem_pay_note(storage: &StorageHandle<'_>, proof: &[u8]) -> Result<PayNoteClaim> {
     spend(storage, proof, Payout::Vault)
-}
-
-/// The `redeemPayNote` of CredisFactory: spend a native COEN note and move
-/// `spend_amount` from the pool to the Credis module as the collateral of a
-/// Credis. The caller checks the amount and the context against its
-/// reservation, as for a settlement.
-pub(crate) fn redeem_credis_collateral(
-    storage: &StorageHandle<'_>,
-    proof: &[u8],
-) -> Result<PayNoteClaim> {
-    spend(storage, proof, Payout::CredisCollateral)
 }
 
 /// `withdraw(proof, recipient)` — spend a note and pay `spend_amount` of its
@@ -567,12 +554,6 @@ fn spend(storage: &StorageHandle<'_>, proof: &[u8], payout: Payout) -> Result<Pa
         Payout::Vault => {
             if claim.asset.is_zero() {
                 return Err(PayNoteError::InvalidInput("asset must be non-zero".into()).into());
-            }
-        }
-        // The collateral of a Credis is native COEN.
-        Payout::CredisCollateral => {
-            if !claim.asset.is_zero() {
-                return Err(PayNoteError::InvalidInput("asset must be native COEN".into()).into());
             }
         }
         Payout::Recipient(recipient) => {
@@ -670,9 +651,6 @@ fn spend(storage: &StorageHandle<'_>, proof: &[u8], payout: Payout) -> Result<Pa
                     claim.asset,
                     claim.spend_amount,
                 )?;
-            }
-            Payout::CredisCollateral => {
-                storage.transfer_balance(PAYNOTE_ADDRESS, CREDIS_ADDRESS, claim.spend_amount)?;
             }
             Payout::Recipient(recipient) if claim.asset.is_zero() => {
                 storage.transfer_balance(PAYNOTE_ADDRESS, recipient, claim.spend_amount)?;

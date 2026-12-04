@@ -82,6 +82,8 @@ pub enum CredisFactoryError {
     CredisReservationIdOverflow,
     #[error("value {sent} is below the COEN quantity {required}")]
     CollateralValueTooLow { required: U256, sent: U256 },
+    #[error("value {sent} is not the collateral {required}")]
+    CollateralValueMismatch { required: U256, sent: U256 },
     #[error("reservation already holds a payment")]
     CredisReservationAlreadyFunded,
     #[error("only the CCA of the reservation can cancel it until it expires")]
@@ -173,6 +175,9 @@ impl From<CredisFactoryError> for PrecompileError {
             }
             CredisFactoryError::CollateralValueTooLow { required, sent } => {
                 revert_with(I::CollateralValueTooLow { required, sent })
+            }
+            CredisFactoryError::CollateralValueMismatch { required, sent } => {
+                revert_with(I::CollateralValueMismatch { required, sent })
             }
             CredisFactoryError::CredisReservationAlreadyFunded => {
                 revert_with(I::CredisReservationAlreadyFunded {})
