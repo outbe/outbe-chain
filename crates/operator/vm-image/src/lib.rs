@@ -59,6 +59,10 @@ pub const PINNED_PATCHES: &[PinnedFile] = &[
         name: "0004-repro-build-load-and-env.patch",
         sha256: "eaaa79522b654c8d4bc262baf369700360147c757b81edf135e2fa803409c22a",
     },
+    PinnedFile {
+        name: "0005-repro-build-ownership-and-cleanup.patch",
+        sha256: "d96a1a5562c5a95990af4f737e3af85419e42a399ba52e54a3138e22b6d1de6b",
+    },
 ];
 
 /// Pinned LLVM 18 runtime libraries missing from the Debian trixie guest image.
