@@ -18,19 +18,18 @@ use alloy_sol_types::SolCall;
 use clap::{Args, Subcommand};
 use eyre::{bail, ensure, Result};
 use outbe_paynote::client::{self, open_announcement, LockedNote, Note, ReceiverBundle};
-use outbe_paynote::context::{credis_collateral_context, withdraw_context};
+use outbe_paynote::context::withdraw_context;
 use outbe_paynote::errors::PayNoteError;
 use outbe_paynote::hash::{kyc_commitment, kyc_salt};
 use outbe_paynote::precompile::{IPayNote, IPayNoteRegistry};
 use outbe_paynote::registry;
 use outbe_paynote::runtime::PAYNOTE_TRANSFER_TIMELOCK_SECS;
-use outbe_system_common::addresses::{CREDIS_FACTORY_ADDRESS, PAYNOTE_ADDRESS};
+use outbe_system_common::addresses::PAYNOTE_ADDRESS;
 use outbe_zk::codec::field_from_b256;
 use serde::{Deserialize, Serialize};
 
 use self::store::{find_locked, find_ordinary, transfer_secrets, word, Held, Saved, Store, Wallet};
 use super::{parse_amount, require_signer};
-use crate::abi::ICredisFactory;
 use crate::rpc::Rpc;
 
 const WATCH_FILE: &str = "watch.json";
@@ -126,16 +125,6 @@ pub enum PaynoteCmd {
         #[arg(long)]
         recipient: Address,
     },
-    /// Issue the Credis of a reservation. A native COEN note gives the collateral.
-    #[command(alias = "issueCredis")]
-    IssueCredis {
-        /// Commitment of the native COEN note to spend.
-        #[arg(long)]
-        note: String,
-        /// Id of the Credis reservation. The signer must be its owner.
-        #[arg(long)]
-        reservation: U256,
-    },
     /// Print transfers addressed to this wallet as they appear, and save them.
     WatchTransfers {
         /// First block to scan. Defaults to where the last run stopped.
@@ -186,9 +175,6 @@ impl PaynoteArgs {
                 session
                     .withdraw(private_key, &note, &amount, recipient)
                     .await
-            }
-            PaynoteCmd::IssueCredis { note, reservation } => {
-                session.issue_credis(private_key, &note, reservation).await
             }
             PaynoteCmd::WatchTransfers {
                 from_block,
@@ -587,64 +573,6 @@ impl<'a, R: Rpc + Sync> Session<'a, R> {
             recipient,
         };
         self.send(key, call, U256::ZERO).await?;
-        if let Some(change) = change {
-            println!("Change note: {}", word(&change.commitment)?);
-        }
-        Ok(())
-    }
-
-    /// Spends exactly the collateral of the reservation from a native COEN note and issues
-    /// its Credis. The pool moves the collateral to the Credis module.
-    async fn issue_credis(&self, key: Option<&str>, note: &str, reservation: U256) -> Result<()> {
-        let signer = require_signer(key)?;
-        let held = self.store.notes(self.chain_id)?;
-        let note = find_ordinary(&held, note)?.clone();
-        ensure!(
-            note.asset.is_zero(),
-            "the collateral must be a native COEN note"
-        );
-        let call = ICredisFactory::getCredisReservationCall {
-            credisReservationId: reservation,
-        };
-        let terms = self
-            .client
-            .eth_call(CREDIS_FACTORY_ADDRESS, &call.abi_encode())
-            .await?;
-        let terms = ICredisFactory::getCredisReservationCall::abi_decode_returns(&terms)?;
-        let collateral = terms.collateralMinor;
-        ensure!(!collateral.is_zero(), "no reservation {reservation}");
-        ensure!(
-            collateral <= note.amount,
-            "the note holds {}, the collateral is {collateral}",
-            note.amount
-        );
-        let context = credis_collateral_context(reservation, collateral)?;
-        let change = note.change(self.chain_id, collateral)?;
-        if let Some(change) = &change {
-            self.store.add([Saved::ordinary(change)?])?;
-        }
-
-        let tree = sync::tree(self.client, &self.store, self.chain_id).await?;
-        let chain_id = self.chain_id;
-        let proof = prove(move || {
-            let (index, _) = client::witness(&tree, note.commitment)?;
-            client::spend_proof(chain_id, &tree, index, &note, context, collateral)
-        })
-        .await?;
-        let call = ICredisFactory::issueCredisCall {
-            credisReservationId: reservation,
-            payNoteProof: proof.into(),
-        };
-        let hash = signer
-            .send_tx(
-                self.client,
-                CREDIS_FACTORY_ADDRESS,
-                call.abi_encode(),
-                U256::ZERO,
-            )
-            .await?;
-        println!("Transaction sent: {hash}");
-        println!("Collateral: {collateral}");
         if let Some(change) = change {
             println!("Change note: {}", word(&change.commitment)?);
         }
