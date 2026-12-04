@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity 0.8.30;
 
-import {console} from "forge-std/console.sol";
+import {console2} from "forge-std/console2.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 import {INTEX_FACTORY} from "@precompiles/IIntexFactory.sol";
@@ -16,7 +16,6 @@ import {DeployIntexNFT1155Router} from "./2_DeployIntexNFT1155Router.s.sol";
 import {DeployEscrowAdapter} from "./3_DeployEscrowAdapter.s.sol";
 import {DeployIntexAuction} from "./4_DeployIntexAuction.s.sol";
 import {DeployIntexAuctionTargetRouter} from "./5_DeployIntexAuctionTargetRouter.s.sol";
-import {IntexCreate3} from "./IntexCreate3.sol";
 
 /// @dev Deploys the five Intex contracts on one chain, Outbe included, each a UUPS proxy at its
 ///      CREATE3 address with its owner, then reads every owner and link back. Every link is an
@@ -33,7 +32,7 @@ import {IntexCreate3} from "./IntexCreate3.sol";
 /// Outbe, its Interchain Account elsewhere), or the deployer with `KEEP_DEPLOYER_AS_OWNER`.
 ///
 /// Env: `DEPLOYER_PK`, `CREATE3_FACTORY_ADDRESS`, `CONTRACT_SALT`, `OUTBE_CHAIN_ID`, `OUTBE_RPC_URL`,
-///   `BRIDGE_ADDRESS`, `WCOEN_BRIDGE`, `COMPACT_ADDRESS`, `WCOEN_TOKEN`, `REMOTE_CHAIN_IDS`.
+///   `BRIDGE_ADDRESS`, `WCOEN_BRIDGE_ADDRESS`, `COMPACT_ADDRESS`, `WCOEN_ADDRESS`, `REMOTE_CHAIN_IDS`.
 contract DeployAll is
     DeployIntexNFT1155,
     DeployIntexNFT1155Router,
@@ -50,40 +49,47 @@ contract DeployAll is
         Transport transport;
     }
 
-    function run() public {
+    function run() public virtual {
         uint256 pk = vm.envUint("DEPLOYER_PK");
         address deployer = vm.addr(pk);
-        IntexCreate3.Stack memory s = stack(deployer);
         // Read before the broadcast: off Outbe the Interchain Account comes from the Outbe node.
         Config memory c = config(deployer);
-        console.log("Salt:", saltVersion());
+        Stack memory s = addresses(create3Factory(), saltVersion(), deployer);
+        console2.log("Salt:", saltVersion());
 
         vm.startBroadcast(pk);
         deployAll(s, c);
         vm.stopBroadcast();
 
         checkLinks(s, c);
-        console.log("IntexNFT1155:", s.intexNFT1155);
-        console.log("IntexNFT1155Router:", s.intexNFT1155Router);
-        console.log("EscrowAdapter:", s.escrowAdapter);
-        console.log("IntexAuction:", s.intexAuction);
-        console.log("IntexAuctionTargetRouter:", s.intexAuctionTargetRouter);
-        console.log("=== DeployAll complete ===");
+        logAddresses(s);
+        console2.log("=== DeployAll complete ===");
+    }
+
+    /// @dev Prints every proxy of `s`, under the names of the node constants.
+    function logAddresses(Stack memory s) public pure {
+        _logAddress("INTEX_NFT1155_ADDRESS", s.intexNFT1155);
+        _logAddress("INTEX_NFT1155_ROUTER_ADDRESS", s.intexNFT1155Router);
+        _logAddress("ESCROW_ADAPTER_ADDRESS", s.escrowAdapter);
+        _logAddress("INTEX_AUCTION_ADDRESS", s.intexAuction);
+        _logAddress("INTEX_AUCTION_TARGET_ROUTER_ADDRESS", s.intexAuctionTargetRouter);
     }
 
     function config(address deployer) public returns (Config memory) {
+        uint256[] memory remoteChainIds = vm.envUint("REMOTE_CHAIN_IDS", ",");
+        _requireDeclaredChain(remoteChainIds);
         return Config({
             owner: vm.envOr("KEEP_DEPLOYER_AS_OWNER", false) ? deployer : governanceOwner(),
             outbe: onOutbe(),
             compact: vm.envAddress("COMPACT_ADDRESS"),
-            wcoen: vm.envAddress("WCOEN_TOKEN"),
-            remoteChainIds: vm.envUint("REMOTE_CHAIN_IDS", ","),
+            wcoen: vm.envAddress("WCOEN_ADDRESS"),
+            remoteChainIds: remoteChainIds,
             transport: transport()
         });
     }
 
     /// @dev Requires an active broadcast from the deployer of `s`.
-    function deployAll(IntexCreate3.Stack memory s, Config memory c) public {
+    function deployAll(Stack memory s, Config memory c) public {
         deployIntexNFT1155(c.owner, s, c.outbe);
         deployIntexNFT1155Router(c.owner, s, c.transport.bridge, c.remoteChainIds);
         deployEscrowAdapter(c.owner, s, c.compact, c.wcoen);
@@ -92,10 +98,10 @@ contract DeployAll is
     }
 
     /// @dev Reverts unless every proxy of `s` holds the owner and the links `c` asks for.
-    function checkLinks(IntexCreate3.Stack memory s, Config memory c) public view {
-        address[5] memory proxies = IntexCreate3.proxies(s);
-        for (uint256 i = 0; i < proxies.length; i++) {
-            _check(proxies[i], Ownable(proxies[i]).owner() == c.owner, "owner");
+    function checkLinks(Stack memory s, Config memory c) public view {
+        address[5] memory list = proxies(s);
+        for (uint256 i = 0; i < list.length; i++) {
+            _check(list[i], Ownable(list[i]).owner() == c.owner, "owner");
         }
         IntexNFT1155 nft = IntexNFT1155(s.intexNFT1155);
         _check(s.intexNFT1155, nft.intexAuctionTargetRouter() == s.intexAuctionTargetRouter, "intexAuctionTargetRouter");

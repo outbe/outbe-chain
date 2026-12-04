@@ -9,7 +9,7 @@ import {IntexScript} from "./IntexScript.sol";
 ///      WCOEN in The Compact as its asset. A proxy that already exists is kept. DeployAll runs it.
 contract DeployEscrowAdapter is IntexScript {
     /// @dev Requires an active broadcast from the deployer of `s`; `owner` owns the proxy.
-    function deployEscrowAdapter(address owner, IntexCreate3.Stack memory s, address compact, address asset) public {
+    function deployEscrowAdapter(address owner, Stack memory s, address compact, address asset) public {
         if (s.escrowAdapter.code.length != 0) return;
         _deployProxy(
             IntexCreate3.ESCROW_ADAPTER,

@@ -41,9 +41,9 @@ contract DeployAllHarness is DeployAll, ScriptEnv {
     function deployWith(uint256 pk, Config memory c) external {
         address deployer = vm.addr(pk);
         vm.startBroadcast(pk);
-        deployAll(stack(deployer), c);
+        deployAll(addresses(create3Factory(), saltVersion(), deployer), c);
         vm.stopBroadcast();
-        checkLinks(stack(deployer), c);
+        checkLinks(addresses(create3Factory(), saltVersion(), deployer), c);
     }
 }
 

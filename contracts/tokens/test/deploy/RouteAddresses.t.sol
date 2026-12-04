@@ -4,12 +4,13 @@ pragma solidity ^0.8.30;
 import {Test} from "forge-std/Test.sol";
 
 import {Create3Factory} from "@shared/Create3Factory.sol";
+import {Create3Label} from "@shared/Create3Label.sol";
 import {RouteSpec} from "../../script/routes/BaseRoute.sol";
 import {DeployAll} from "../../script/DeployAll.s.sol";
 
 contract AddressHarness is DeployAll {
     function exposedSalt(string memory label, string memory salt) external pure returns (bytes32) {
-        return _salt(label, salt);
+        return Create3Label.salt(label, salt);
     }
 
     function exposedTokenAddress(address factory, string memory salt, RouteSpec memory spec)
@@ -43,10 +44,6 @@ contract RouteAddressesTest is Test {
     Create3Factory internal factory;
 
     function setUp() public {
-        vm.setEnv("EXTERNAL_CHAIN_ID", "11155111");
-        vm.setEnv("OUTBE_CHAIN_ID", "54322345");
-        vm.setEnv("DEPLOYER_PK", "0xA11CE");
-
         deploy = new AddressHarness();
         factory = new Create3Factory();
     }

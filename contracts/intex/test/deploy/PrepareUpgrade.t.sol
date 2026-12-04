@@ -6,7 +6,7 @@ import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.s
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Create3Factory} from "@shared/Create3Factory.sol";
 import {UpgradeProposal} from "@shared/UpgradeProposal.sol";
-import {IntexCreate3} from "../../script/IntexCreate3.sol";
+import {IntexScript} from "../../script/IntexScript.sol";
 import {DeployAll} from "../../script/DeployAll.s.sol";
 import {DeployIntexAuctionTargetRouter} from "../../script/5_DeployIntexAuctionTargetRouter.s.sol";
 import {MockTheCompact} from "../mocks/MockTheCompact.sol";
@@ -21,7 +21,7 @@ contract PrepareUpgradeTest is Test {
     DeployAllHarness internal deploy;
     PrepareUpgradeHarness internal script;
     DeployAll.Config internal config;
-    IntexCreate3.Stack internal s;
+    IntexScript.Stack internal s;
 
     function setUp() public {
         Create3Factory factory = new Create3Factory();
@@ -44,11 +44,11 @@ contract PrepareUpgradeTest is Test {
             outbeIca: address(0x1CA)
         });
         deploy.deployWith(PK, config);
-        s = deploy.stack(vm.addr(PK));
+        s = deploy.addresses(deploy.create3Factory(), deploy.saltVersion(), vm.addr(PK));
     }
 
     function test_DeployerOwned_UpgradesWithTheKeyAndKeepsEveryLink() public {
-        address[5] memory proxies = IntexCreate3.proxies(s);
+        address[5] memory proxies = deploy.proxies(s);
         address[5] memory oldImpls;
         for (uint256 i = 0; i < proxies.length; i++) {
             oldImpls[i] = _implementation(proxies[i]);
@@ -76,7 +76,7 @@ contract PrepareUpgradeTest is Test {
         assertTrue(vm.keyExistsJson(payload, ".upgrades[4]"), "five upgrades");
         assertFalse(vm.keyExistsJson(payload, ".upgrades[5]"), "one per proxy");
 
-        address[5] memory proxies = IntexCreate3.proxies(s);
+        address[5] memory proxies = deploy.proxies(s);
         for (uint256 i = 0; i < proxies.length; i++) {
             string memory key = string.concat(".upgrades[", vm.toString(i), "]");
             assertEq(vm.parseJsonAddress(payload, string.concat(key, ".proxy")), proxies[i]);
@@ -107,7 +107,7 @@ contract PrepareUpgradeTest is Test {
     }
 
     function _handOver() internal {
-        address[5] memory proxies = IntexCreate3.proxies(s);
+        address[5] memory proxies = deploy.proxies(s);
         for (uint256 i = 0; i < proxies.length; i++) {
             vm.prank(vm.addr(PK));
             Ownable(proxies[i]).transferOwnership(GOVERNANCE);

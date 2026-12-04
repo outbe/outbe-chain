@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {console} from "forge-std/console.sol";
+import {console2} from "forge-std/console2.sol";
 import {IUUPSUpgradeable} from "@shared/IUUPSUpgradeable.sol";
 import {VoteProposal} from "@shared/VoteProposal.sol";
 
@@ -87,7 +87,7 @@ abstract contract UpgradeProposal is VoteProposal {
             address implementation = _newImplementation(i, proxy);
             if (mode == Mode.Key) {
                 IUUPSUpgradeable(proxy).upgradeToAndCall(implementation, "");
-                console.log("upgraded with the key:", proxy);
+                console2.log("upgraded with the key:", proxy);
             } else {
                 _record(proxy, implementation, "");
             }
@@ -99,8 +99,8 @@ abstract contract UpgradeProposal is VoteProposal {
     ///      the commit: Update rejects unknown fields.
     function printProposal() public view {
         if (entries.length == 0) return;
-        console.log(string.concat("upgradeContracts payload: ", proposal()));
-        console.log(string.concat("source commit: ", _sourceCommit()));
+        console2.log(string.concat("upgradeContracts payload: ", proposal()));
+        console2.log(string.concat("source commit: ", _sourceCommit()));
     }
 
     function _setMode(address proxy, address deployer) internal {

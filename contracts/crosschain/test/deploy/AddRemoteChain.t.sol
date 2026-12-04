@@ -10,8 +10,8 @@ import {VoteProposal} from "@shared/VoteProposal.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
 import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
 import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
-import {AddRemoteChain} from "../script/AddRemoteChain.s.sol";
-import {MockHyperlaneMailbox} from "./mocks/MockHyperlaneMailbox.sol";
+import {AddRemoteChain} from "../../script/AddRemoteChain.s.sol";
+import {MockHyperlaneMailbox} from "../mocks/MockHyperlaneMailbox.sol";
 
 contract AddRemoteChainHarness is AddRemoteChain {
     address internal factory;
@@ -20,11 +20,11 @@ contract AddRemoteChainHarness is AddRemoteChain {
         factory = factory_;
     }
 
-    function _factory() internal view override returns (address) {
+    function create3Factory() public view override returns (address) {
         return factory;
     }
 
-    function _saltVersion() internal pure override returns (string memory) {
+    function saltVersion() public pure override returns (string memory) {
         return "v-add-remote-chain";
     }
 

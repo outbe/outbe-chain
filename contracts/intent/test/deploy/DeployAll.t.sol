@@ -4,15 +4,16 @@ pragma solidity 0.8.30;
 import {Test} from "forge-std/Test.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 import {Create3Factory} from "@shared/Create3Factory.sol";
+import {Create3Label} from "@shared/Create3Label.sol";
 import {DeployScript} from "@shared/DeployScript.sol";
-import {DeployAll} from "../script/DeployAll.s.sol";
-import {DeployAuction} from "../script/2_DeployAuction.s.sol";
-import {IntentCreate3} from "../script/IntentCreate3.sol";
-import {IntentAuction} from "../src/IntentAuction.sol";
-import {SolverAllocator} from "../src/allocators/SolverAllocator.sol";
-import {IntentRouter} from "../src/router/IntentRouter.sol";
-import {MockERC7786Bridge} from "./mocks/MockERC7786Bridge.sol";
-import {MockTheCompact} from "./mocks/MockTheCompact.sol";
+import {DeployAll} from "../../script/DeployAll.s.sol";
+import {DeployAuction} from "../../script/2_DeployAuction.s.sol";
+import {IntentCreate3} from "../../script/IntentCreate3.sol";
+import {IntentAuction} from "../../src/IntentAuction.sol";
+import {SolverAllocator} from "../../src/allocators/SolverAllocator.sol";
+import {IntentRouter} from "../../src/router/IntentRouter.sol";
+import {MockERC7786Bridge} from "../mocks/MockERC7786Bridge.sol";
+import {MockTheCompact} from "../mocks/MockTheCompact.sol";
 
 /// @dev The deploy places every intent proxy at its CREATE3 address with its owner, links, remote
 ///      routers and settings from initialize, a second run keeps it, and the read-back holds.
@@ -89,6 +90,6 @@ contract DeployAllTest is Test {
     }
 
     function _predict(string memory label) internal view returns (address) {
-        return IntentCreate3.predict(factory, address(script), label, SALT);
+        return Create3Label.predict(factory, address(script), label, SALT);
     }
 }
