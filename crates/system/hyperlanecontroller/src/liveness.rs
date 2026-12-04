@@ -200,6 +200,11 @@ impl HyperlaneControllerContract<'_> {
     /// anchor gives no root miss. A validator with no submission yet gets a
     /// stamp, and the verdict evaluates it from the next round.
     ///
+    /// A validator that was not active at the verdict before gets no miss:
+    /// the round ended before it was active. At its second verdict in a row
+    /// it gets no `NOT_DELIVERED` miss: the delivery check of that round
+    /// reads messages from the time before it was active.
+    ///
     /// Then the verdict sets the target of the next round: the
     /// `threshold`-th highest latest index among active validators. This way,
     /// one validator cannot inflate the target, and a quorum already signed
@@ -225,15 +230,22 @@ impl HyperlaneControllerContract<'_> {
         let anchors = self.anchors(&active, threshold)?;
         let references = self.reference_indexes(&active, threshold)?;
         let complaints = self.complaint_reasons(&active, threshold)?;
+        let round = self.current_round()?;
 
         let mut jailed = Vec::new();
         let storage = self.storage.clone();
         storage.with_checkpoint(|| {
             for (validator, complained) in active.iter().zip(&complaints) {
+                let verdicts = self.verdicts_in_a_row(*validator, round)?;
                 let reasons = match self.window_standing(*validator, &anchors, now)? {
                     WindowStanding::Newcomer => continue,
+                    _ if verdicts == 1 => continue,
                     WindowStanding::OnTime => *complained,
                     WindowStanding::Behind => miss_reason::ROOT | *complained,
+                };
+                let reasons = match verdicts {
+                    2 => reasons & !miss_reason::NOT_DELIVERED,
+                    _ => reasons,
                 };
                 if self.apply_reasons(&mut validator_set, *validator, reasons)? {
                     jailed.push(*validator);
@@ -284,6 +296,19 @@ impl HyperlaneControllerContract<'_> {
             self.report_round.clear(&key)?;
         }
         Ok(())
+    }
+
+    /// The number of consecutive verdicts, with the verdict of `round`, that
+    /// saw `validator` active. 1 = it was not active at the verdict before.
+    fn verdicts_in_a_row(&mut self, validator: Address, round: u64) -> Result<u64> {
+        let stored = self.active_rounds.read(&validator)?;
+        let (last, count) = (stored >> 8, stored & 0xff);
+        let count = match last.saturating_add(1) == round {
+            true => count.saturating_add(1).min(0xff),
+            false => 1,
+        };
+        self.active_rounds.write(&validator, round << 8 | count)?;
+        Ok(count)
     }
 
     /// Compares the vote of `validator` with every domain anchor. A domain

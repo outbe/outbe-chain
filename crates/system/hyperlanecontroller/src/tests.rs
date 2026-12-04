@@ -990,10 +990,15 @@ mod liveness {
     }
 
     /// Activates v(2), v(3), v(4). With the fixture validator, the active set
-    /// has four validators and the threshold is three.
+    /// has four validators and the threshold is three. The verdicts saw the
+    /// four validators active before: they get every miss.
     fn four_validators(storage: StorageHandle<'_>) {
         for (i, addr) in [v(2), v(3), v(4)].into_iter().enumerate() {
             activate(storage.clone(), addr, i as u8 + 2).unwrap();
+        }
+        let c = HyperlaneControllerContract::new(storage);
+        for addr in four() {
+            c.active_rounds.write(&addr, 2).unwrap();
         }
     }
 
@@ -1533,6 +1538,44 @@ mod liveness {
         assert_eq!(
             miss_events(&p)[2..],
             [(v(3), NO_COMPLAINT), (v(4), NOT_SERVING)]
+        );
+    }
+
+    #[test]
+    fn a_validator_that_was_not_active_gets_no_miss_for_the_time_before() {
+        use crate::miss_reason::{NOT_DELIVERED, NOT_SERVING};
+
+        let mut p = liveness_provider();
+        p.set_block_number(1_000);
+        StorageHandle::enter(&mut p, |storage| {
+            four_validators(storage.clone());
+            let mut c = HyperlaneControllerContract::new(storage);
+            voted_at_the_target(&c);
+            // v(4) was not active at the verdict before, for example it was
+            // in jail.
+            c.active_rounds.write(&v(4), 0).unwrap();
+            // In each round a quorum names v(4) in both lists.
+            let both = Report {
+                latest_index: 0,
+                not_serving: &[v(4)],
+                not_delivered: &[v(4)],
+            };
+            let mut round = |root, misses: u32| {
+                for addr in four() {
+                    c.record_submission(addr, LOCAL, 500, root, &both).unwrap();
+                }
+                c.check_liveness().unwrap();
+                assert_eq!(c.miss_count.read(&v(4)).unwrap(), misses);
+            };
+            // The first verdict gives no miss. The second one gives no miss
+            // for the delivery. The third one gives every miss.
+            round(ROOT_B, 0);
+            round(ROOT_A, 1);
+            round(ROOT_B, 2);
+        });
+        assert_eq!(
+            miss_events(&p),
+            [(v(4), NOT_SERVING), (v(4), NOT_SERVING | NOT_DELIVERED)]
         );
     }
 

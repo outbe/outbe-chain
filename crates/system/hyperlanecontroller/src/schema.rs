@@ -53,6 +53,9 @@ use outbe_system_common::addresses::HYPERLANE_CONTROLLER_ADDRESS;
 ///  22: relay_by_domain - mapping(domain => HyperlaneRelay on that chain).
 ///      The relayers send every delivery to that chain through it. Zero =
 ///      no delivery to that chain
+///  23: active_rounds - mapping(validator => `round << 8 | count`). `round`
+///      is the last liveness round whose verdict saw the validator active.
+///      `count` is the number of consecutive verdicts that saw it active
 #[storage_schema]
 #[contract(addr = HYPERLANE_CONTROLLER_ADDRESS)]
 pub struct HyperlaneControllerContract {
@@ -125,6 +128,9 @@ pub struct HyperlaneControllerContract {
 
     #[attribute(order = 22)]
     pub relay_by_domain: outbe_primitives::storage::dsl::Map<u32, Address>,
+
+    #[attribute(order = 23)]
+    pub active_rounds: outbe_primitives::storage::dsl::Map<Address, u64>,
 }
 
 /// Composite key for the per-(validator, domain) checkpoint maps.
