@@ -12,7 +12,7 @@ use outbe_primitives::dispatch::{
 use outbe_primitives::error::Result;
 use outbe_primitives::storage::StorageHandle;
 
-use crate::{reservation, runtime};
+use crate::{credis_reservation, runtime};
 
 #[allow(clippy::too_many_arguments)]
 mod abi {
@@ -46,18 +46,23 @@ pub fn dispatch(
                         value,
                     },
                     |sender, c, value| {
-                        reservation::create_credis_reservation(storage.clone(), sender, c, value)
+                        credis_reservation::create_credis_reservation(
+                            storage.clone(),
+                            sender,
+                            c,
+                            value,
+                        )
                     },
                 ),
                 fundCredisReservation(c) => mutate_void(&storage, c, caller, |sender, c| {
-                    reservation::fund_credis_reservation(
+                    credis_reservation::fund_credis_reservation(
                         storage.clone(),
                         sender,
                         c.credisReservationId,
                     )
                 }),
                 cancelCredisReservation(c) => mutate_void(&storage, c, caller, |sender, c| {
-                    reservation::cancel_credis_reservation(
+                    credis_reservation::cancel_credis_reservation(
                         storage.clone(),
                         sender,
                         c.credisReservationId,
@@ -65,7 +70,7 @@ pub fn dispatch(
                 }),
                 getCredisReservation(c) => view(c, |c| {
                     let record =
-                        reservation::credis_reservation_of(&storage, c.credisReservationId)?;
+                        credis_reservation::credis_reservation_of(&storage, c.credisReservationId)?;
                     Ok(record.into())
                 }),
                 issueCredis(c) => mutate(&storage, c, caller, |sender, c| {

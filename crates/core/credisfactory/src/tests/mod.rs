@@ -7,8 +7,8 @@
 
 mod call;
 mod credis_records;
+mod credis_reservation;
 mod e2e;
-mod reservation;
 mod settlement;
 
 use alloy_primitives::{address, Address, Bytes, B256, U256};
@@ -141,7 +141,8 @@ pub fn issue(
     reservation_id: U256,
     main_account: Address,
 ) -> outbe_primitives::error::Result<(U256, U256)> {
-    let reservation = crate::reservation::credis_reservation_of(storage, reservation_id).unwrap();
+    let reservation =
+        crate::credis_reservation::credis_reservation_of(storage, reservation_id).unwrap();
     let (owner, cca_coen) = (reservation.owner, reservation.collateral_minor);
     // The escrow holds the COEN of the CCA.
     storage

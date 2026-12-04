@@ -25,9 +25,9 @@ fn live_reservation(
     let r = CredisFactoryContract::new(storage.clone()).reservation(reservation_id)?;
     let now = storage.now_secs()?;
     let error = if r.owner != caller {
-        CredisFactoryError::ReservationOwnerMismatch
+        CredisFactoryError::CredisReservationOwnerMismatch
     } else if now > r.expires_at {
-        CredisFactoryError::ReservationExpired
+        CredisFactoryError::CredisReservationExpired
     } else {
         return Ok((r, now));
     };
@@ -131,7 +131,7 @@ pub(crate) fn issue_reserved(
         }
         crate::call::emit(
             &storage,
-            &ICredisFactory::CredisReservationIssued {
+            &ICredisFactory::CredisReservationRedeemed {
                 credisReservationId: reservation_id,
                 credisId: id,
                 payer,

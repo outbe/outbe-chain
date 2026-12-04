@@ -39,7 +39,9 @@ interface ICredis {
         uint256 policyRate
     );
 
-    /// @notice The owner forfeited a Credis, which deletes it. Records the amount forfeited. Unpaid fee is left out of this
+    /// @notice The one end event of a Credis that is not settled: its owner forfeited it, or
+    ///         `cleanupCredis` deleted it after the close of its call group. For a cleanup,
+    ///         `burnedCollateralMinor` is the collateral of this Credis that the close burned. Records the amount forfeited. Unpaid fee is left out of this
     ///         event and out of `settledFeeMinor`.
     event CredisForfeited(
         uint256 indexed credisId,

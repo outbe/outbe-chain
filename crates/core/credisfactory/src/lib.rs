@@ -17,10 +17,10 @@
 pub mod call;
 pub(crate) mod call_state;
 pub mod close;
+pub mod credis_reservation;
 pub mod errors;
 pub mod hooks;
 pub mod precompile;
-pub mod reservation;
 pub mod rules;
 pub mod runtime;
 pub mod schema;

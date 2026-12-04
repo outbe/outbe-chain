@@ -317,7 +317,7 @@ impl<'storage> CredisContract<'storage> {
     }
 
     /// Burns the token and deletes the record of each named Credis whose call group is
-    /// closed. It moves no value. A Credis that does not exist, or whose group is not
+    /// closed, with its `CredisForfeited` event. It moves no value. A Credis that does not exist, or whose group is not
     /// closed, changes nothing.
     pub fn cleanup_credis(&mut self, credis_ids: &[U256]) -> Result<()> {
         if credis_ids.len() > crate::constants::MAX_CLEANUP_IDS {
@@ -330,6 +330,18 @@ impl<'storage> CredisContract<'storage> {
             if self.group_closed_at.read(&self.group_of(&record)?)? == 0 {
                 continue;
             }
+            // The close burned the collateral with the sum of the group. This event ends
+            // the Credis.
+            self.emit(ICredis::CredisForfeited {
+                credisId: credis_id,
+                owner: record.owner,
+                issuanceCurrency: record.issuance_currency,
+                referenceCurrency: record.reference_currency,
+                cca: record.cca,
+                asset: record.asset,
+                unsettledAmountMinor: record.outstanding_amount_minor,
+                burnedCollateralMinor: record.outstanding_collateral_minor,
+            })?;
             self.leave_group(&record)?;
             self.take_outstanding_amount(&record, record.outstanding_amount_minor)?;
             self.delete_credis_record(credis_id)?;

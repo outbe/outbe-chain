@@ -104,7 +104,7 @@ fn rounded_returns_can_exhaust_collateral_before_repayment_or_forfeiture() {
             bootstrap(&storage, collateral);
             let reservation_id = seed_reservation(&storage, alice(), principal);
             let mut reservation =
-                crate::reservation::credis_reservation_of(&storage, reservation_id).unwrap();
+                crate::credis_reservation::credis_reservation_of(&storage, reservation_id).unwrap();
             reservation.collateral_minor = collateral;
             crate::CredisFactoryContract::new(storage.clone())
                 .reservations
@@ -945,7 +945,7 @@ fn issue_at_expires_at_passes_and_a_second_later_fails() {
         bootstrap(&storage, pledge_cost() * U256::from(2u64));
         let late = seed_reservation(&storage, bob(), pledge_stables());
         let on_time = seed_reservation(&storage, alice(), pledge_stables());
-        let expires_at = crate::reservation::credis_reservation_of(&storage, on_time)
+        let expires_at = crate::credis_reservation::credis_reservation_of(&storage, on_time)
             .unwrap()
             .expires_at;
         advance_to(&storage, expires_at);
@@ -955,7 +955,7 @@ fn issue_at_expires_at_passes_and_a_second_later_fails() {
         assert_eq!(
             err.to_string(),
             outbe_primitives::error::PrecompileError::from(
-                crate::errors::CredisFactoryError::ReservationExpired
+                crate::errors::CredisFactoryError::CredisReservationExpired
             )
             .to_string()
         );
@@ -969,10 +969,10 @@ fn issue_with_too_little_coen_changes_nothing() {
     StorageHandle::enter(&mut provider, |storage| {
         bootstrap(&storage, pledge_cost() - U256::ONE);
         let id = seed_reservation(&storage, bob(), pledge_stables());
-        let before = crate::reservation::credis_reservation_of(&storage, id).unwrap();
+        let before = crate::credis_reservation::credis_reservation_of(&storage, id).unwrap();
         issue(&storage, id, alice()).unwrap_err();
         assert_eq!(
-            crate::reservation::credis_reservation_of(&storage, id).unwrap(),
+            crate::credis_reservation::credis_reservation_of(&storage, id).unwrap(),
             before
         );
         assert_eq!(view_balance(&storage, alice()), pledge_cost() - U256::ONE);
@@ -1170,4 +1170,18 @@ fn a_cleanup_deletes_only_the_credis_of_a_closed_group() {
         assert_eq!(collateral_held(&storage), held);
         assert_eq!(view_pledged(&storage, alice()), pledge_cost());
     });
+
+    // The cleanup gives the lapsed Credis its one end event, with the collateral that the
+    // close burned. The repeated id and the live Credis give none.
+    use alloy_sol_types::SolEvent;
+    use outbe_credis::precompile::ICredis;
+    let ended: Vec<_> = provider
+        .get_events(outbe_system_common::addresses::CREDIS_ADDRESS)
+        .iter()
+        .filter_map(|log| ICredis::CredisForfeited::decode_log_data(log).ok())
+        .collect();
+    assert_eq!(ended.len(), 1);
+    assert_eq!(ended[0].owner, alice());
+    assert_eq!(ended[0].unsettledAmountMinor, pledge_stables());
+    assert_eq!(ended[0].burnedCollateralMinor, pledge_cost());
 }

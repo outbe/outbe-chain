@@ -13,7 +13,7 @@ impl CredisFactoryContract<'_> {
             .reservation_nonce
             .read()?
             .checked_add(U256::ONE)
-            .ok_or(CredisFactoryError::ReservationIdOverflow)?;
+            .ok_or(CredisFactoryError::CredisReservationIdOverflow)?;
         self.reservation_nonce.write(id)?;
         Ok(id)
     }
@@ -22,6 +22,6 @@ impl CredisFactoryContract<'_> {
     pub fn reservation(&self, id: U256) -> Result<CredisReservation> {
         self.reservations
             .get(id)?
-            .ok_or_else(|| CredisFactoryError::ReservationNotFound.into())
+            .ok_or_else(|| CredisFactoryError::CredisReservationNotFound.into())
     }
 }

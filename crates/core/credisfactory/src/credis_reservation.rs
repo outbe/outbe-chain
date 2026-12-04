@@ -109,10 +109,10 @@ pub(crate) fn fund_credis_reservation(
         let contract = CredisFactoryContract::new(storage.clone());
         let mut reservation = contract.reservation(id)?;
         if storage.now_secs()? > reservation.expires_at {
-            return Err(CredisFactoryError::ReservationExpired.into());
+            return Err(CredisFactoryError::CredisReservationExpired.into());
         }
         if !reservation.payer.is_zero() {
-            return Err(CredisFactoryError::ReservationAlreadyFunded.into());
+            return Err(CredisFactoryError::CredisReservationAlreadyFunded.into());
         }
         reservation.payer = caller;
         contract.reservations.update(&reservation)?;
@@ -127,8 +127,6 @@ pub(crate) fn fund_credis_reservation(
             &ICredisFactory::CredisReservationFunded {
                 credisReservationId: id,
                 payer: caller,
-                asset: reservation.asset,
-                amountMinor: reservation.amount_minor,
             },
         )
     })
@@ -146,7 +144,7 @@ pub(crate) fn cancel_credis_reservation(
         let contract = CredisFactoryContract::new(storage.clone());
         let reservation = contract.reservation(id)?;
         if caller != reservation.cca && storage.now_secs()? <= reservation.expires_at {
-            return Err(CredisFactoryError::NotReservationCca.into());
+            return Err(CredisFactoryError::NotCredisReservationCca.into());
         }
         contract.reservations.delete(id)?;
 
@@ -168,9 +166,6 @@ pub(crate) fn cancel_credis_reservation(
                 credisReservationId: id,
                 owner: reservation.owner,
                 cca: reservation.cca,
-                asset,
-                amountMinor: amount,
-                collateralMinor: reservation.collateral_minor,
             },
         )
     })

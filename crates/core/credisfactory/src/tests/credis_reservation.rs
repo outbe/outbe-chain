@@ -16,12 +16,12 @@ use outbe_system_common::addresses::{
 use outbe_vaultrouter::precompile::IVaultRouter;
 
 use super::*;
-use crate::errors::CredisFactoryError;
-use crate::precompile::ICredisFactory;
-use crate::reservation::{
+use crate::credis_reservation::{
     cancel_credis_reservation, create_credis_reservation, credis_reservation_of,
     fund_credis_reservation, RESERVATION_TTL_SECS,
 };
+use crate::errors::CredisFactoryError;
+use crate::precompile::ICredisFactory;
 use crate::sol_ext::IERC20;
 
 const USD: u16 = 840;
@@ -387,13 +387,13 @@ fn one_payment_goes_into_the_escrow_and_only_until_the_expiry() {
     StorageHandle::enter(&mut provider, |storage| {
         assert_error(
             fund_credis_reservation(storage.clone(), payer(), U256::from(9u64)),
-            CredisFactoryError::ReservationNotFound,
+            CredisFactoryError::CredisReservationNotFound,
         );
         fund_credis_reservation(storage.clone(), payer(), id).unwrap();
         assert_eq!(credis_reservation_of(&storage, id).unwrap().payer, payer());
         assert_error(
             fund_credis_reservation(storage.clone(), stranger(), id),
-            CredisFactoryError::ReservationAlreadyFunded,
+            CredisFactoryError::CredisReservationAlreadyFunded,
         );
     });
     // The factory took exactly the amount of the reservation from the payer.
@@ -423,7 +423,7 @@ fn one_payment_goes_into_the_escrow_and_only_until_the_expiry() {
         advance_to(&storage, CREATED_AT + RESERVATION_TTL_SECS + 1);
         assert_error(
             fund_credis_reservation(storage.clone(), payer(), short),
-            CredisFactoryError::ReservationExpired,
+            CredisFactoryError::CredisReservationExpired,
         );
     });
 }
@@ -438,11 +438,11 @@ fn a_cancel_returns_the_coen_the_amount_of_the_vault_and_the_payment() {
         storage.set_balance(cca(), U256::ZERO).unwrap();
         assert_error(
             cancel_credis_reservation(storage.clone(), stranger(), id),
-            CredisFactoryError::NotReservationCca,
+            CredisFactoryError::NotCredisReservationCca,
         );
         assert_error(
             cancel_credis_reservation(storage.clone(), cca(), U256::from(9u64)),
-            CredisFactoryError::ReservationNotFound,
+            CredisFactoryError::CredisReservationNotFound,
         );
         assert_eq!(credis_reservation_of(&storage, id).unwrap().payer, payer());
     });
@@ -456,7 +456,7 @@ fn a_cancel_returns_the_coen_the_amount_of_the_vault_and_the_payment() {
         // The reservation is gone, so a second cancel finds nothing.
         assert_error(
             cancel_credis_reservation(storage.clone(), cca(), id),
-            CredisFactoryError::ReservationNotFound,
+            CredisFactoryError::CredisReservationNotFound,
         );
     });
     let amount = U256::from(AMOUNT);
@@ -491,7 +491,7 @@ fn any_address_cancels_an_expired_reservation_and_the_coen_goes_to_its_cca() {
         advance_to(&storage, CREATED_AT + RESERVATION_TTL_SECS);
         assert_error(
             cancel_credis_reservation(storage.clone(), stranger(), id),
-            CredisFactoryError::NotReservationCca,
+            CredisFactoryError::NotCredisReservationCca,
         );
         advance_to(&storage, CREATED_AT + RESERVATION_TTL_SECS + 1);
         cancel_credis_reservation(storage.clone(), stranger(), id).unwrap();
@@ -553,7 +553,7 @@ fn the_issue_pays_from_the_escrow_and_gives_the_coen_of_the_cca_to_the_owner() {
             calls_to(&provider, settlement_asset(), before),
             [payment, transfer(omnibus())]
         );
-        let issued = factory_events::<ICredisFactory::CredisReservationIssued>(&provider);
+        let issued = factory_events::<ICredisFactory::CredisReservationRedeemed>(&provider);
         assert_eq!(issued.len(), 1);
         assert_eq!(issued[0].credisId, credis_id);
         assert_eq!(issued[0].payer, if funded { payer() } else { alice() });

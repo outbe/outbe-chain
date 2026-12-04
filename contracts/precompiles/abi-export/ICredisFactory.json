@@ -392,24 +392,6 @@
         "type": "address",
         "indexed": true,
         "internalType": "address"
-      },
-      {
-        "name": "asset",
-        "type": "address",
-        "indexed": false,
-        "internalType": "address"
-      },
-      {
-        "name": "amountMinor",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      },
-      {
-        "name": "collateralMinor",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
       }
     ],
     "anonymous": false
@@ -478,25 +460,13 @@
         "type": "address",
         "indexed": true,
         "internalType": "address"
-      },
-      {
-        "name": "asset",
-        "type": "address",
-        "indexed": false,
-        "internalType": "address"
-      },
-      {
-        "name": "amountMinor",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
       }
     ],
     "anonymous": false
   },
   {
     "type": "event",
-    "name": "CredisReservationIssued",
+    "name": "CredisReservationRedeemed",
     "inputs": [
       {
         "name": "credisReservationId",
@@ -754,6 +724,31 @@
   },
   {
     "type": "error",
+    "name": "CredisReservationAlreadyFunded",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "CredisReservationExpired",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "CredisReservationIdOverflow",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "CredisReservationNotFound",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "CredisReservationOwnerMismatch",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "ForfeitureCollateralMismatch",
     "inputs": []
   },
@@ -784,7 +779,7 @@
   },
   {
     "type": "error",
-    "name": "NotReservationCca",
+    "name": "NotCredisReservationCca",
     "inputs": []
   },
   {
@@ -810,31 +805,6 @@
   {
     "type": "error",
     "name": "ReferencePriceUnavailable",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "ReservationAlreadyFunded",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "ReservationExpired",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "ReservationIdOverflow",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "ReservationNotFound",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "ReservationOwnerMismatch",
     "inputs": []
   },
   {

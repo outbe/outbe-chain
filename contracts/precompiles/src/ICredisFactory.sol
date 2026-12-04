@@ -3,9 +3,9 @@ pragma solidity ^0.8.30;
 
 interface ICredisFactory {
     error InvalidAmount();
-    error ReservationNotFound();
-    error ReservationExpired();
-    error ReservationOwnerMismatch();
+    error CredisReservationNotFound();
+    error CredisReservationExpired();
+    error CredisReservationOwnerMismatch();
     error ZeroIssueTerm();
     error InvalidOwner();
     error CredisAlreadyExists();
@@ -37,12 +37,12 @@ interface ICredisFactory {
     error ReferencePriceUnavailable();
     error PolicyRateTooOld();
     error TimestampOverflow();
-    error ReservationIdOverflow();
+    error CredisReservationIdOverflow();
     /// The value of `createCredisReservation` is below the COEN quantity.
     error CollateralValueTooLow(uint256 required, uint256 sent);
-    error ReservationAlreadyFunded();
+    error CredisReservationAlreadyFunded();
     /// Until `expiresAt`, only the CCA of the reservation can cancel it.
-    error NotReservationCca();
+    error NotCredisReservationCca();
     error TokenCallFailed();
     error TransferAmountMismatch();
 
@@ -90,19 +90,15 @@ interface ICredisFactory {
         uint256 collateralMinor,
         uint64 expiresAt
     );
-    event CredisReservationFunded(
-        uint256 indexed credisReservationId, address indexed payer, address asset, uint256 amountMinor
-    );
+    /// `payer` paid the payment of the reservation into the escrow. `CredisReservationCreated`
+    /// gives the asset and the amount.
+    event CredisReservationFunded(uint256 indexed credisReservationId, address indexed payer);
+    /// The reservation ended with no Credis. `CredisReservationCreated` gives its amounts.
     event CredisReservationCanceled(
-        uint256 indexed credisReservationId,
-        address indexed owner,
-        address indexed cca,
-        address asset,
-        uint256 amountMinor,
-        uint256 collateralMinor
+        uint256 indexed credisReservationId, address indexed owner, address indexed cca
     );
     /// The issue of `credisId` used the reservation. `payer` paid the payment.
-    event CredisReservationIssued(
+    event CredisReservationRedeemed(
         uint256 indexed credisReservationId, uint256 indexed credisId, address indexed payer
     );
 

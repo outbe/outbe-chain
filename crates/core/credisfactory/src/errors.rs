@@ -13,11 +13,11 @@ pub enum CredisFactoryError {
     #[error("settlement amount is zero")]
     InvalidAmount,
     #[error("reservation not found")]
-    ReservationNotFound,
+    CredisReservationNotFound,
     #[error("reservation expired")]
-    ReservationExpired,
+    CredisReservationExpired,
     #[error("only the Credis owner of the reservation can issue it")]
-    ReservationOwnerMismatch,
+    CredisReservationOwnerMismatch,
     #[error("amount must be positive")]
     ZeroIssueTerm,
     #[error("Credis owner is zero")]
@@ -79,13 +79,13 @@ pub enum CredisFactoryError {
     #[error("timestamp overflow")]
     TimestampOverflow,
     #[error("reservation id overflow")]
-    ReservationIdOverflow,
+    CredisReservationIdOverflow,
     #[error("value {sent} is below the COEN quantity {required}")]
     CollateralValueTooLow { required: U256, sent: U256 },
     #[error("reservation already holds a payment")]
-    ReservationAlreadyFunded,
+    CredisReservationAlreadyFunded,
     #[error("only the CCA of the reservation can cancel it until it expires")]
-    NotReservationCca,
+    NotCredisReservationCca,
     #[error("asset token call failed")]
     TokenCallFailed,
     #[error("asset transfer amount mismatch")]
@@ -101,10 +101,14 @@ impl From<CredisFactoryError> for PrecompileError {
         use ICredisFactory as I;
         match err {
             CredisFactoryError::InvalidAmount => revert_with(I::InvalidAmount {}),
-            CredisFactoryError::ReservationNotFound => revert_with(I::ReservationNotFound {}),
-            CredisFactoryError::ReservationExpired => revert_with(I::ReservationExpired {}),
-            CredisFactoryError::ReservationOwnerMismatch => {
-                revert_with(I::ReservationOwnerMismatch {})
+            CredisFactoryError::CredisReservationNotFound => {
+                revert_with(I::CredisReservationNotFound {})
+            }
+            CredisFactoryError::CredisReservationExpired => {
+                revert_with(I::CredisReservationExpired {})
+            }
+            CredisFactoryError::CredisReservationOwnerMismatch => {
+                revert_with(I::CredisReservationOwnerMismatch {})
             }
             CredisFactoryError::ZeroIssueTerm => revert_with(I::ZeroIssueTerm {}),
             CredisFactoryError::InvalidOwner => revert_with(I::InvalidOwner {}),
@@ -164,14 +168,18 @@ impl From<CredisFactoryError> for PrecompileError {
             }
             CredisFactoryError::PolicyRateTooOld => revert_with(I::PolicyRateTooOld {}),
             CredisFactoryError::TimestampOverflow => revert_with(I::TimestampOverflow {}),
-            CredisFactoryError::ReservationIdOverflow => revert_with(I::ReservationIdOverflow {}),
+            CredisFactoryError::CredisReservationIdOverflow => {
+                revert_with(I::CredisReservationIdOverflow {})
+            }
             CredisFactoryError::CollateralValueTooLow { required, sent } => {
                 revert_with(I::CollateralValueTooLow { required, sent })
             }
-            CredisFactoryError::ReservationAlreadyFunded => {
-                revert_with(I::ReservationAlreadyFunded {})
+            CredisFactoryError::CredisReservationAlreadyFunded => {
+                revert_with(I::CredisReservationAlreadyFunded {})
             }
-            CredisFactoryError::NotReservationCca => revert_with(I::NotReservationCca {}),
+            CredisFactoryError::NotCredisReservationCca => {
+                revert_with(I::NotCredisReservationCca {})
+            }
             CredisFactoryError::TokenCallFailed => revert_with(I::TokenCallFailed {}),
             CredisFactoryError::TransferAmountMismatch => revert_with(I::TransferAmountMismatch {}),
         }

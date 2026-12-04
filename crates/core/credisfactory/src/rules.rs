@@ -89,7 +89,7 @@ pub struct Forfeit {
 
 /// The weight of a collateral for its CCA. The CCA registry counts whole protocol minors (COEN
 /// with 6 decimals), and the collateral is native COEN with 18 decimals.
-fn cca_weight(collateral_minor: U256) -> U256 {
+fn compute_cca_weight(collateral_minor: U256) -> U256 {
     collateral_minor / outbe_system_common::units::UNITS_PER_PROTOCOL_MINOR
 }
 
@@ -191,7 +191,7 @@ pub fn issue_in_series(
             &credis.storage,
             params.cca,
             reward_day(&credis.storage)?,
-            cca_weight(params.collateral_minor),
+            compute_cca_weight(params.collateral_minor),
         )?;
         let terms = CallTerms {
             call_window_seconds: params.call_window_seconds,
@@ -357,7 +357,7 @@ pub fn delete_forfeited(credis: &mut CredisContract<'_>, record: Credis) -> Resu
         &credis.storage,
         record.cca,
         reward_day(&credis.storage)?,
-        cca_weight(forfeit.forfeited_collateral_minor),
+        compute_cca_weight(forfeit.forfeited_collateral_minor),
     )?;
     credis.emit(ICredis::CredisForfeited {
         credisId: credis_id,
