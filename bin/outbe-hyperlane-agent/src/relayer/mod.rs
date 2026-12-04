@@ -256,6 +256,7 @@ impl Relayer {
             }
             Outcome::Wait => Ok(()),
             Outcome::Sent => {
+                row.sent = true;
                 row.attempts += 1;
                 match backoff(row.attempts, false, id) {
                     // Not before the end of the turn: the transaction may
@@ -452,8 +453,10 @@ impl Relayer {
         let place = turn_position(active, self.validator, id).map(|place| place as u64);
         Ok(match place {
             Some(place) if !delivered && now >= row.first_seen + place * RELAY_TURN_SECS => {
+                // A failed attempt with no send, for example when signatures
+                // are missing, does not end the first turn.
                 let turn_end = row.first_seen + RELAY_TURN_SECS;
-                ControlFlow::Continue(place == 0 && now < turn_end && row.attempts == 0)
+                ControlFlow::Continue(place == 0 && now < turn_end && !row.sent)
             }
             _ => ControlFlow::Break(Outcome::Wait),
         })

@@ -395,6 +395,7 @@ async fn a_message_goes_from_the_leaf_to_a_final_delivery() {
     no_relay.tick(&mut take_in, 9_000).await.unwrap();
     assert_eq!(seen.lock().unwrap().sent, 0);
     assert_eq!(store.relay_rows(5).unwrap()[0].1.attempts, 0);
+    assert!(!store.relay_rows(5).unwrap()[0].1.sent);
 
     // A relayer that is not an active validator never sends.
     let outsider = relayer(Address::repeat_byte(0x99));
@@ -433,6 +434,7 @@ async fn a_message_goes_from_the_leaf_to_a_final_delivery() {
     let rows = store.relay_rows(5).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].1.attempts, 1);
+    assert!(rows[0].1.sent);
     let after_turn = rows[0].1.next_attempt;
     assert!(after_turn >= before_send + RELAY_TURN_SECS);
     let status = health.status_json();

@@ -124,6 +124,8 @@ pub struct RelayRow {
     pub next_attempt: u64,
     /// The relayer stopped the attempts. The row stays for the operator.
     pub dropped: bool,
+    /// The relayer sent the message to the HyperlaneRelay at least once.
+    pub sent: bool,
     /// The `message` bytes of the `Dispatch` event.
     pub message: Vec<u8>,
 }
@@ -135,7 +137,8 @@ fn encode_relay(row: &RelayRow) -> Vec<u8> {
     v.extend_from_slice(&row.first_seen.to_be_bytes());
     v.extend_from_slice(&row.attempts.to_be_bytes());
     v.extend_from_slice(&row.next_attempt.to_be_bytes());
-    v.push(u8::from(row.dropped));
+    // One byte of flags: bit 0 is `dropped`, bit 1 is `sent`.
+    v.push(u8::from(row.dropped) | u8::from(row.sent) << 1);
     v.extend_from_slice(&row.message);
     v
 }
@@ -148,7 +151,8 @@ fn decode_relay(v: &[u8]) -> Result<RelayRow> {
         first_seen: u64::from_be_bytes(v[..8].try_into().expect("8 bytes")),
         attempts: u32::from_be_bytes(v[8..12].try_into().expect("4 bytes")),
         next_attempt: u64::from_be_bytes(v[12..20].try_into().expect("8 bytes")),
-        dropped: v[20] != 0,
+        dropped: v[20] & 1 != 0,
+        sent: v[20] & 2 != 0,
         message: v[RELAY_HEADER..].to_vec(),
     })
 }
@@ -716,6 +720,7 @@ mod tests {
             attempts: 0,
             next_attempt: 0,
             dropped: false,
+            sent: false,
             message: vec![n; 80],
         };
         store
@@ -733,6 +738,7 @@ mod tests {
             attempts: 66,
             next_attempt: 2_000,
             dropped: true,
+            sent: true,
             ..row(4)
         };
         store.put_relay(1, 4, &failed).unwrap();
