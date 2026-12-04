@@ -25,14 +25,15 @@ pub mod schema;
 pub mod sol_ext;
 
 mod complaints;
+mod domains;
 mod gas;
-mod ism;
 mod liveness;
 mod runtime;
 mod signer;
 mod targets;
 mod vote_target;
 
+pub use domains::DomainContracts;
 pub use gas::{GAS_MARKUP_BPS, TOKEN_EXCHANGE_RATE_SCALE};
 pub use lifecycle::HyperlaneModule;
 pub use liveness::{miss_reason, Report, MAX_MISSES, MAX_REPORT_ADDRESSES};

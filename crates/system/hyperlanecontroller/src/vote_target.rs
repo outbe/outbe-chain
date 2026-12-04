@@ -21,6 +21,7 @@ use outbe_system_common::vote_target::{
 };
 use serde::Deserialize;
 
+use crate::domains::DomainContracts;
 use crate::errors::HyperlaneControllerError;
 use crate::gas::TOKEN_EXCHANGE_RATE_SCALE;
 use crate::precompile::IHyperlaneController;
@@ -42,13 +43,15 @@ enum Action {
     /// Puts `chain_id` under the validator sync: the Outbe ICA router enrolls
     /// `ica_router` (the ICA router on that chain), then the owner accepts
     /// the ownership of the ISM there and starts to sync the Outbe validators
-    /// to it. `validator_announce` is the ValidatorAnnounce on that chain.
+    /// to it. `validator_announce` is the ValidatorAnnounce on that chain, and
+    /// `relay` is the HyperlaneRelay there.
     AddHyperlaneChain {
         chain_id: u32,
         ica_router: Address,
         ism: Address,
         hook: Address,
         validator_announce: Address,
+        relay: Address,
         execution_delay_blocks: u64,
     },
     /// Stops the validator sync to `chain_id`.
@@ -129,10 +132,11 @@ impl Action {
                 ism,
                 hook,
                 validator_announce,
+                relay,
                 ..
             } => {
                 remote(chain_id)
-                    && ![ica_router, ism, hook, validator_announce]
+                    && ![ica_router, ism, hook, validator_announce, relay]
                         .iter()
                         .any(|a| a.is_zero())
             }
@@ -165,10 +169,17 @@ impl Action {
                 ism,
                 hook,
                 validator_announce,
+                relay,
                 ..
             } => {
                 controller.enroll_ica_router(*chain_id, *ica_router)?;
-                controller.add_domain(*chain_id, *ism, *hook, *validator_announce, *ica_router)
+                let contracts = DomainContracts {
+                    ism: *ism,
+                    hook: *hook,
+                    validator_announce: *validator_announce,
+                    relay: *relay,
+                };
+                controller.add_domain(*chain_id, contracts, *ica_router)
             }
             Self::RemoveHyperlaneChain { chain_id, .. } => controller.remove_domain(*chain_id),
             Self::SetGasConfig {

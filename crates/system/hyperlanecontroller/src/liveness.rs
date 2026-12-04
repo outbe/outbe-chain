@@ -3,6 +3,7 @@
 use alloy_primitives::{Address, B256};
 use outbe_primitives::error::Result;
 use outbe_validatorset::contract::ValidatorSet;
+use outbe_validatorset::read_committee_snapshot_for_epoch;
 
 use crate::errors::HyperlaneControllerError;
 use crate::precompile::IHyperlaneController;
@@ -200,6 +201,12 @@ impl HyperlaneControllerContract<'_> {
     /// anchor gives no root miss. A validator with no submission yet gets a
     /// stamp, and the verdict evaluates it from the next round.
     ///
+    /// A validator that was not in the committee of the last epoch gets no
+    /// miss: the round ended before it was active. A validator that was not
+    /// in the committee of the epoch before that gets no `NOT_DELIVERED`
+    /// miss: the delivery check of the round reads messages from the time
+    /// before it was active.
+    ///
     /// Then the verdict sets the target of the next round: the
     /// `threshold`-th highest latest index among active validators. This way,
     /// one validator cannot inflate the target, and a quorum already signed
@@ -225,6 +232,13 @@ impl HyperlaneControllerContract<'_> {
         let anchors = self.anchors(&active, threshold)?;
         let references = self.reference_indexes(&active, threshold)?;
         let complaints = self.complaint_reasons(&active, threshold)?;
+        let (last, before_last) = (self.committee_before(1)?, self.committee_before(2)?);
+        // A committee that the validator set does not keep excuses nobody.
+        let was_in = |committee: &Option<Vec<Address>>, validator: &Address| {
+            committee
+                .as_ref()
+                .is_none_or(|committee| committee.contains(validator))
+        };
 
         let mut jailed = Vec::new();
         let storage = self.storage.clone();
@@ -232,8 +246,13 @@ impl HyperlaneControllerContract<'_> {
             for (validator, complained) in active.iter().zip(&complaints) {
                 let reasons = match self.window_standing(*validator, &anchors, now)? {
                     WindowStanding::Newcomer => continue,
+                    _ if !was_in(&last, validator) => continue,
                     WindowStanding::OnTime => *complained,
                     WindowStanding::Behind => miss_reason::ROOT | *complained,
+                };
+                let reasons = match was_in(&before_last, validator) {
+                    true => reasons,
+                    false => reasons & !miss_reason::NOT_DELIVERED,
                 };
                 if self.apply_reasons(&mut validator_set, *validator, reasons)? {
                     jailed.push(*validator);
@@ -284,6 +303,18 @@ impl HyperlaneControllerContract<'_> {
             self.report_round.clear(&key)?;
         }
         Ok(())
+    }
+
+    /// The validators of the consensus committee of the epoch that is `back`
+    /// epochs before the current one. `None`: there is no such epoch, or the
+    /// validator set does not keep its committee.
+    fn committee_before(&self, back: u64) -> Result<Option<Vec<Address>>> {
+        let epoch = ValidatorSet::new(self.storage.clone()).current_epoch_u64()?;
+        let Some(epoch) = epoch.checked_sub(back) else {
+            return Ok(None);
+        };
+        let snapshot = read_committee_snapshot_for_epoch(self.storage.clone(), epoch)?;
+        Ok(snapshot.map(|snapshot| snapshot.committee.iter().map(|m| m.address).collect()))
     }
 
     /// Compares the vote of `validator` with every domain anchor. A domain

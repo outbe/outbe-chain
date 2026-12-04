@@ -15,6 +15,7 @@ use outbe_primitives::storage::StorageHandle;
 use outbe_system_common::addresses::{CROSSCHAIN_BRIDGE_ADDRESS, HYPERLANE_CONTROLLER_ADDRESS};
 use outbe_validatorset::contract::ValidatorSet;
 
+use crate::domains::DomainContracts;
 use crate::errors::HyperlaneControllerError;
 use crate::precompile::{dispatch, IHyperlaneController};
 use crate::schema::HyperlaneControllerContract;
@@ -117,6 +118,22 @@ fn announce(n: u8) -> Address {
     Address::from(bytes)
 }
 
+fn relay(n: u8) -> Address {
+    let mut bytes = [0u8; 20];
+    bytes[18] = 0x0c;
+    bytes[19] = n;
+    Address::from(bytes)
+}
+
+fn contracts(ism: Address, hook: Address, validator_announce: Address) -> DomainContracts {
+    DomainContracts {
+        ism,
+        hook,
+        validator_announce,
+        relay: relay(9),
+    }
+}
+
 fn initialize_call() -> Bytes {
     IHyperlaneController::initializeCall {
         icaRouter: ica_router(),
@@ -124,6 +141,7 @@ fn initialize_call() -> Bytes {
         isms: vec![local_ism(), sepolia_ism(), bsc_ism()],
         hooks: vec![hook(1), hook(2), hook(3)],
         validatorAnnounces: vec![announce(1), announce(2), announce(3)],
+        relays: vec![relay(1), relay(2), relay(3)],
     }
     .abi_encode()
     .into()
@@ -405,6 +423,7 @@ fn initialize_is_gated_and_one_shot() {
             isms: vec![sepolia_ism()],
             hooks: vec![hook(2)],
             validatorAnnounces: vec![announce(2)],
+            relays: vec![relay(2)],
         }
         .abi_encode()
         .into();
@@ -435,6 +454,7 @@ fn initialize_is_gated_and_one_shot() {
                 isms: vec![local_ism(), sepolia_ism()],
                 hooks: vec![hook(1), hook(2)],
                 validatorAnnounces: announces,
+                relays: vec![relay(1), relay(2)],
             }
             .abi_encode()
             .into();
@@ -488,10 +508,10 @@ fn domains_can_be_added_and_removed_except_the_local_one() {
     let mut p = initialized_provider();
     StorageHandle::enter(&mut p, |storage| {
         let mut c = HyperlaneControllerContract::new(storage);
-        c.add_domain(1, v(5), hook(5), announce(5), Address::ZERO)
+        c.add_domain(1, contracts(v(5), hook(5), announce(5)), Address::ZERO)
             .unwrap();
         assert_eq!(c.domains.read_all().unwrap(), vec![LOCAL, SEPOLIA, BSC, 1]);
-        c.add_domain(1, v(6), hook(6), announce(6), Address::ZERO)
+        c.add_domain(1, contracts(v(6), hook(6), announce(6)), Address::ZERO)
             .unwrap();
         assert_eq!(c.ism_by_domain.read(&1).unwrap(), v(6));
         assert_eq!(
@@ -512,13 +532,13 @@ fn domains_can_be_added_and_removed_except_the_local_one() {
         assert!(c.remove_domain(SEPOLIA).is_err());
         assert!(c.remove_domain(LOCAL).is_err());
         assert!(c
-            .add_domain(LOCAL, v(7), hook(7), announce(7), Address::ZERO)
+            .add_domain(LOCAL, contracts(v(7), hook(7), announce(7)), Address::ZERO)
             .is_err());
         assert!(c
-            .add_domain(0, v(7), hook(7), announce(7), Address::ZERO)
+            .add_domain(0, contracts(v(7), hook(7), announce(7)), Address::ZERO)
             .is_err());
         assert!(c
-            .add_domain(2, v(7), hook(7), Address::ZERO, Address::ZERO)
+            .add_domain(2, contracts(v(7), hook(7), Address::ZERO), Address::ZERO)
             .is_err());
     });
 }
@@ -532,7 +552,7 @@ fn add_domain_sends_ownership_and_the_local_set_in_one_message() {
     let start = p.sub_call_inputs().len();
     StorageHandle::enter(&mut p, |storage| {
         let mut c = HyperlaneControllerContract::new(storage);
-        c.add_domain(1, v(5), hook(5), announce(5), Address::ZERO)
+        c.add_domain(1, contracts(v(5), hook(5), announce(5)), Address::ZERO)
             .unwrap();
     });
     let messages = p.sub_call_inputs()[start..]
@@ -565,7 +585,11 @@ fn operations_require_initialization() {
             Err(outbe_primitives::error::PrecompileError::RevertBytes(_))
         ));
         assert!(c
-            .add_domain(SEPOLIA, v(1), hook(1), announce(1), Address::ZERO)
+            .add_domain(
+                SEPOLIA,
+                contracts(v(1), hook(1), announce(1)),
+                Address::ZERO
+            )
             .is_err());
     });
 }
@@ -736,6 +760,7 @@ mod liveness {
                 isms: vec![local_ism(), sepolia_ism()],
                 hooks: vec![FIXTURE_HOOK, hook(2)],
                 validatorAnnounces: vec![announce(1), announce(2)],
+                relays: vec![relay(1), relay(2)],
             }
             .abi_encode()
             .into();
@@ -1512,6 +1537,71 @@ mod liveness {
     }
 
     #[test]
+    fn a_validator_that_was_not_active_gets_no_miss_for_the_time_before() {
+        use crate::miss_reason::{NOT_DELIVERED, NOT_SERVING};
+        use outbe_validatorset::{write_committee_snapshot, CommitteeEntry, CommitteeSnapshot};
+
+        let mut p = liveness_provider();
+        p.set_block_number(1_000);
+        StorageHandle::enter(&mut p, |storage| {
+            four_validators(storage.clone());
+            let mut c = HyperlaneControllerContract::new(storage.clone());
+            voted_at_the_target(&c);
+            // In each round a quorum names v(4) in both lists.
+            let both = Report {
+                latest_index: 0,
+                not_serving: &[v(4)],
+                not_delivered: &[v(4)],
+            };
+            // v(4) is not in the committee of epoch 2, for example it was in jail.
+            let committee = |epoch: u64| CommitteeSnapshot {
+                committee: four()
+                    .into_iter()
+                    .filter(|addr| *addr != v(4) || epoch != 2)
+                    .map(|address| CommitteeEntry {
+                        address,
+                        consensus_pubkey: [address[0]; 48],
+                    })
+                    .collect(),
+                vrf_material_version: 1,
+                vrf_group_public_key_bytes: Vec::new(),
+                vrf_public_polynomial_hash: B256::ZERO,
+            };
+            // The first block of `epoch`: the boundary step, then the verdict.
+            let mut verdict = |epoch: u64, root, misses: u32| {
+                start_epoch(storage.clone(), 1_000 * epoch);
+                write_committee_snapshot(storage.clone(), epoch, &committee(epoch)).unwrap();
+                for addr in four() {
+                    c.record_submission(addr, LOCAL, 500, root, &both).unwrap();
+                }
+                c.check_liveness().unwrap();
+                assert_eq!(c.miss_count.read(&v(4)).unwrap(), misses, "epoch {epoch}");
+            };
+            // No committee of epoch 0: the verdict of epoch 1 excuses nobody.
+            verdict(1, ROOT_B, 1);
+            verdict(2, ROOT_A, 2);
+            // The jail is not a part of this test: the count starts again.
+            let reset = HyperlaneControllerContract::new(storage.clone());
+            reset.miss_count.write(&v(4), 0).unwrap();
+            // v(4) was not in the committee of epoch 2: no miss.
+            verdict(3, ROOT_B, 0);
+            // It was not in the committee of epoch 2: no miss for the delivery.
+            verdict(4, ROOT_A, 1);
+            verdict(5, ROOT_B, 2);
+        });
+        let both = NOT_SERVING | NOT_DELIVERED;
+        assert_eq!(
+            miss_events(&p),
+            [
+                (v(4), both),
+                (v(4), both),
+                (v(4), NOT_SERVING),
+                (v(4), both)
+            ]
+        );
+    }
+
+    #[test]
     fn the_delivery_index_is_in_the_indexes_that_the_target_moved_over() {
         let mut p = liveness_provider();
         p.set_block_number(1_000);
@@ -1637,11 +1727,12 @@ mod vote_target {
 
     fn add_arbitrum() -> String {
         format!(
-            r#"{{"operation":"addHyperlaneChain","executionDelayBlocks":{DELAY},"chainId":{ARBITRUM},"icaRouter":"{:#x}","ism":"{:#x}","hook":"{:#x}","validatorAnnounce":"{:#x}"}}"#,
+            r#"{{"operation":"addHyperlaneChain","executionDelayBlocks":{DELAY},"chainId":{ARBITRUM},"icaRouter":"{:#x}","ism":"{:#x}","hook":"{:#x}","validatorAnnounce":"{:#x}","relay":"{:#x}"}}"#,
             v(0xe1),
             v(0xd1),
             hook(9),
-            announce(9)
+            announce(9),
+            relay(9)
         )
     }
 
@@ -1928,6 +2019,54 @@ mod vote_target {
             .find_map(|log| IHyperlaneController::GasMarkupSet::decode_log_data(log).ok())
             .unwrap();
         assert_eq!(markup.markupBps, 5_000);
+    }
+
+    #[test]
+    fn a_chain_gets_its_relay_when_it_is_added_and_loses_it_when_removed() {
+        let mut p = initialized_provider();
+        let relay_of = |p: &mut HashMapStorageProvider, domain: u32| {
+            StorageHandle::enter(p, |storage| {
+                HyperlaneControllerContract::new(storage)
+                    .relay_by_domain
+                    .read(&domain)
+                    .unwrap()
+            })
+        };
+        // `initialize` writes the relay of each domain, also of Outbe.
+        assert_eq!(relay_of(&mut p, LOCAL), relay(1));
+        assert_eq!(relay_of(&mut p, SEPOLIA), relay(2));
+        let set: Vec<(u32, Address)> = p
+            .get_events(HYPERLANE_CONTROLLER_ADDRESS)
+            .iter()
+            .filter_map(|log| IHyperlaneController::HyperlaneRelaySet::decode_log_data(log).ok())
+            .map(|event| (event.chainId, event.relay))
+            .collect();
+        assert_eq!(
+            set,
+            [(LOCAL, relay(1)), (SEPOLIA, relay(2)), (BSC, relay(3))]
+        );
+
+        StorageHandle::enter(&mut p, |storage| {
+            let mut c = HyperlaneControllerContract::new(storage);
+            c.add_domain(
+                ARBITRUM,
+                contracts(v(5), hook(5), announce(5)),
+                Address::ZERO,
+            )
+            .unwrap();
+        });
+        assert_eq!(relay_of(&mut p, ARBITRUM), relay(9));
+        // A chain without a relay is not added.
+        StorageHandle::enter(&mut p, |storage| {
+            let mut c = HyperlaneControllerContract::new(storage);
+            let no_relay = DomainContracts {
+                relay: Address::ZERO,
+                ..contracts(v(6), hook(6), announce(6))
+            };
+            assert!(c.add_domain(1, no_relay, Address::ZERO).is_err());
+            c.remove_domain(ARBITRUM).unwrap();
+        });
+        assert_eq!(relay_of(&mut p, ARBITRUM), Address::ZERO);
     }
 }
 
