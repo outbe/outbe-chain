@@ -129,29 +129,6 @@ pub fn transfer_complete_proof(
         .unwrap()
 }
 
-/// See [`client::transfer_redeem_proof`].
-pub fn transfer_redeem_proof(
-    chain_id: u64,
-    tree: &PayNoteTree,
-    leaf_index: u32,
-    locked: &LockedNote,
-    (auth_key, not_before): (u64, u64),
-    spend: (B256, U256),
-    change_key: u64,
-) -> (Vec<u8>, Option<Note>) {
-    let auth = (Field::from(auth_key), not_before);
-    client::transfer_redeem_proof(
-        chain_id,
-        tree,
-        leaf_index,
-        locked,
-        auth,
-        spend,
-        Field::from(change_key),
-    )
-    .unwrap()
-}
-
 /// Seed an initialized pool holding exactly `leaves`, mirroring what a
 /// sequence of deposits would have produced. Bypasses `deposit` because its
 /// ERC20/VaultRouter sub-calls cannot be served in-memory.

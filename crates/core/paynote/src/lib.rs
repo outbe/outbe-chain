@@ -28,11 +28,8 @@
 //! recipient through [`api::withdraw_context`]. The pool pays the spent amount
 //! to that recipient, as the ERC20 of the note or as native COEN.
 //!
-//! A spend or a withdrawal also takes an `outbe.paynote.transfer_redeem` proof,
-//! which spends a locked transfer note directly. Thus the recipient of a
-//! transfer pays with one proof and no `IPayNote.completePayNoteTransfer` first.
-//! The rest of the locked note becomes an ordinary change note under a serial
-//! the prover picks.
+//! A spend or a withdrawal takes only an ordinary note. The recipient of a
+//! transfer calls `IPayNote.completePayNoteTransfer` first.
 //!
 //! A **transfer** pays another party without sharing a key. `IPayNote.transferPayNote`
 //! turns part of a note into a locked note for the recipient's public key,
@@ -63,9 +60,7 @@
 //! - The recipient knows the locked commitment. They see the sender of the
 //!   `transfer` that created it.
 //! - The sender chose `rho`, so they know the nullifier of the locked note.
-//!   They see the sender of the transaction that resolves it. With an
-//!   `outbe.paynote.transfer_redeem` proof they also see the recipient of the
-//!   withdrawal, or the caller of the settlement.
+//!   They see the sender of the transaction that resolves it.
 //!
 //! A wallet that hides both addresses follows these rules:
 //! - The recipient publishes a [`client::ReceiverBundle`], never an address.
