@@ -14,7 +14,7 @@ use outbe_primitives::dispatch::{
 use outbe_primitives::error::Result;
 use outbe_primitives::storage::StorageHandle;
 use outbe_system_common::addresses::{
-    GEM_FACTORY_ADDRESS, INTEX_FACTORY_ADDRESS, NOD_FACTORY_ADDRESS,
+    CREDIS_FACTORY_ADDRESS, GEM_FACTORY_ADDRESS, INTEX_FACTORY_ADDRESS, NOD_FACTORY_ADDRESS,
 };
 
 use crate::errors::PayNoteError;
@@ -36,8 +36,9 @@ pub const PAYNOTE_DEPOSIT_BASE_GAS: u64 = 850_000;
 pub const PAYNOTE_MERGE_BASE_GAS: u64 =
     PAYNOTE_DEPOSIT_BASE_GAS + outbe_primitives::storage::gas::ZK_VERIFY_GAS;
 
-/// The modules that may spend a note. Each one checks the claim against the
-/// settlement it performs.
+/// The modules that may spend a note into a reserve vault. Each one checks the
+/// claim against the settlement it performs. CredisFactory also spends, but a
+/// native note into the collateral of a Credis.
 const SPENDERS: [Address; 3] = [
     NOD_FACTORY_ADDRESS,
     GEM_FACTORY_ADDRESS,
@@ -127,10 +128,14 @@ pub fn dispatch(
                 runtime::merge_pay_notes(&storage, &c.proof)
             }),
             consume(c) => mutate(&storage, c, caller, |caller, c| {
-                if !SPENDERS.contains(&caller) {
+                // The caller fixes where the value goes, so no input can redirect it.
+                let claim = if caller == CREDIS_FACTORY_ADDRESS {
+                    runtime::consume_credis_collateral(&storage, &c.proof)?
+                } else if SPENDERS.contains(&caller) {
+                    runtime::consume(&storage, &c.proof)?
+                } else {
                     return Err(PayNoteError::UnauthorizedSpender.into());
-                }
-                let claim = runtime::consume(&storage, &c.proof)?;
+                };
                 Ok(IPayNote::consumeReturn {
                     asset: claim.asset,
                     spendAmount: claim.spend_amount,

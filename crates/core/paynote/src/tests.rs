@@ -865,6 +865,67 @@ fn client_witnesses_match_runtime_roots() {
 }
 
 #[test]
+fn credis_factory_spends_only_a_native_note_into_the_credis_collateral() {
+    use outbe_system_common::addresses::{CREDIS_ADDRESS, CREDIS_FACTORY_ADDRESS, PAYNOTE_ADDRESS};
+
+    let context = crate::context::credis_collateral_context(U256::from(7), U256::from(40)).unwrap();
+    let consume = |proof: &[u8]| {
+        IPayNote::consumeCall {
+            proof: proof.to_vec().into(),
+        }
+        .abi_encode()
+    };
+    let fixture =
+        |asset| note_and_spend_proof(CHAIN_ID, asset, context, U256::from(100), U256::from(40));
+
+    // An ERC20 note is no collateral, even with the context of a reservation.
+    let erc20 = fixture(USDC);
+    let mut provider = HashMapStorageProvider::new(CHAIN_ID);
+    seed_pool(&mut provider, CHAIN_ID, &[erc20.commitment]);
+    let before = provider.storage.clone();
+    provider.enter(|storage| {
+        assert_revert(
+            dispatch(
+                storage,
+                &consume(&erc20.proof),
+                CREDIS_FACTORY_ADDRESS,
+                U256::ZERO,
+            ),
+            "PayNote asset must be native COEN",
+        )
+    });
+    assert_eq!(provider.storage, before);
+
+    let native = fixture(Address::ZERO);
+    let mut provider = HashMapStorageProvider::new(CHAIN_ID);
+    seed_pool(&mut provider, CHAIN_ID, &[native.commitment]);
+    provider.set_balance(PAYNOTE_ADDRESS, U256::from(100));
+    provider.enter(|storage| {
+        let ret = dispatch(
+            storage.clone(),
+            &consume(&native.proof),
+            CREDIS_FACTORY_ADDRESS,
+            U256::ZERO,
+        )
+        .unwrap();
+        let ret = IPayNote::consumeCall::abi_decode_returns(&ret).unwrap();
+        assert_eq!(ret.asset, Address::ZERO);
+        assert_eq!(ret.spendAmount, U256::from(40));
+        assert_eq!(ret.context, context);
+        let paynote: PayNoteContract<'_> = storage.contract();
+        assert!(paynote
+            .commitments
+            .read(&b256(native.public.change_commitment))
+            .unwrap());
+    });
+    // The spent COEN is in the Credis module, the change stays in the pool, and
+    // no token or vault call ran.
+    assert_eq!(provider.get_balance(CREDIS_ADDRESS), U256::from(40));
+    assert_eq!(provider.get_balance(PAYNOTE_ADDRESS), U256::from(60));
+    assert!(provider.sub_call_inputs().is_empty());
+}
+
+#[test]
 fn only_a_settlement_factory_may_consume_through_the_abi() {
     use outbe_system_common::addresses::NOD_FACTORY_ADDRESS;
 

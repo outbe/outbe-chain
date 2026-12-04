@@ -73,6 +73,22 @@ pub fn withdraw_context(recipient: Address) -> Result<B256> {
     )
 }
 
+/// Domain byte of the collateral of a Credis. It is no [`SettlementDomain`], so
+/// no settlement accepts such a proof.
+const CREDIS_COLLATERAL_DOMAIN: u8 = 6;
+
+/// Canonical context word for the collateral of the Credis of one reservation:
+/// domain 6, the reservation id as the target, the collateral as the units and
+/// a zero snapshot. A proof for one reservation backs no other.
+pub fn credis_collateral_context(reservation_id: U256, collateral_minor: U256) -> Result<B256> {
+    context_word(
+        CREDIS_COLLATERAL_DOMAIN,
+        B256::from(reservation_id),
+        collateral_minor,
+        U256::ZERO,
+    )
+}
+
 /// Domain byte of a transfer announcement, distinct from every spend domain.
 const TRANSFER_DOMAIN: u8 = 5;
 

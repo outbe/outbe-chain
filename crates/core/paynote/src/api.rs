@@ -23,7 +23,8 @@ use crate::schema::PayNoteContract;
 pub use crate::runtime::PayNoteClaim;
 
 pub use crate::context::{
-    intex_holding_target, settlement_context, transfer_context, withdraw_context, SettlementDomain,
+    credis_collateral_context, intex_holding_target, settlement_context, transfer_context,
+    withdraw_context, SettlementDomain,
 };
 
 /// Verify a `outbe.paynote` spend proof and return the validated claim.
@@ -105,6 +106,39 @@ pub fn settle(
         .into());
     }
     Ok((claim, quote))
+}
+
+/// Back the Credis of `reservation_id` with a native COEN note: [`consume`] the
+/// proof as CredisFactory, which moves the spent COEN from the pool to the
+/// Credis module, and require the proof to bind this reservation and to spend
+/// exactly `collateral_minor`.
+///
+/// Run it inside the checkpoint of the issue, so a failure here rolls the whole
+/// issue back and leaves the note unspent.
+pub fn take_credis_collateral(
+    storage: &StorageHandle<'_>,
+    proof: &[u8],
+    reservation_id: U256,
+    collateral_minor: U256,
+) -> Result<PayNoteClaim> {
+    let claim = consume(storage, proof)?;
+    let expected = credis_collateral_context(reservation_id, collateral_minor)?;
+    if claim.context != expected {
+        return Err(PayNoteError::ContextMismatch {
+            expected,
+            actual: claim.context,
+        }
+        .into());
+    }
+    // The pool pays only native COEN on this path, so the asset needs no check here.
+    if claim.spend_amount != collateral_minor {
+        return Err(PayNoteError::CostMismatch {
+            covered: claim.spend_amount,
+            required: collateral_minor,
+        }
+        .into());
+    }
+    Ok(claim)
 }
 
 /// Whether `root` is inside the acceptance window. Useful for pre-flighting a
