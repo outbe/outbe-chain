@@ -3,11 +3,10 @@ pragma solidity ^0.8.30;
 
 interface ICredisFactory {
     error InvalidAmount();
-    error ReservationNotFound();
-    error ReservationExpired();
-    error ReservationOwnerMismatch();
+    error CredisReservationNotFound();
+    error CredisReservationExpired();
+    error CredisReservationOwnerMismatch();
     error ZeroIssueTerm();
-    error InvalidPledgeAccount();
     error InvalidOwner();
     error CredisAlreadyExists();
     error CredisClosed();
@@ -31,6 +30,77 @@ interface ICredisFactory {
     error CannotForfeitInIssueBlock();
     error CannotFullySettleInIssueBlock();
     error SettlementAssetNotAllowed();
+    error ZeroAddress();
+    error InvalidAsset();
+    error UnsupportedAssetDecimals();
+    error CollateralPriceUnavailable();
+    error ReferencePriceUnavailable();
+    error PolicyRateTooOld();
+    error TimestampOverflow();
+    error CredisReservationIdOverflow();
+    /// The value of `createCredisReservation` is below the COEN quantity.
+    error CollateralValueTooLow(uint256 required, uint256 sent);
+    /// The value of `issueCredis` is not exactly the collateral of the reservation.
+    error CollateralValueMismatch(uint256 required, uint256 sent);
+    error CredisReservationAlreadyFunded();
+    /// Until `expiresAt`, only the CCA of the reservation can cancel it.
+    error NotCredisReservationCca();
+    error TokenCallFailed();
+    error TransferAmountMismatch();
+
+    /// One Credis reservation. It fixes every term of its Credis. This factory holds its
+    /// escrow: `amountMinor` of `asset` from the vault, `collateralMinor` of native COEN
+    /// from the CCA and, once `payer` is set, the payment of `amountMinor` of `asset`.
+    struct CredisReservation {
+        /// The account that made the reservation.
+        address cca;
+        /// The main account. It becomes the owner of the Credis.
+        address owner;
+        address asset;
+        /// In the minor units of `asset`.
+        uint256 amountMinor;
+        /// The COEN quantity in native units (18 decimals): the COEN of the CCA, and the
+        /// collateral of the Credis at the issue.
+        uint256 collateralMinor;
+        uint16 issuanceCurrency;
+        uint16 referenceCurrency;
+        /// VWAP of COEN in `referenceCurrency` at the reservation, scale 1e6.
+        uint256 entryPriceMinor;
+        /// The call price of the series, scale 1e6.
+        uint256 callPriceMinor;
+        uint256 policyRate;
+        uint8 assetDecimals;
+        uint256 snapshotId;
+        bytes14 seriesId;
+        /// The UTC hour of the reservation, 0-23.
+        uint8 subSeries;
+        /// The account of the CCA that gets the payment.
+        address ccaReceiver;
+        /// The account of the card issuer that gets the amount of the vault.
+        address omnibus;
+        uint64 expiresAt;
+        /// The sender of `fundCredisReservation`. Zero while the escrow holds no payment.
+        address payer;
+    }
+
+    event CredisReservationCreated(
+        uint256 indexed credisReservationId,
+        address indexed owner,
+        address indexed cca,
+        address asset,
+        uint256 amountMinor,
+        uint256 collateralMinor,
+        uint64 expiresAt
+    );
+    /// `payer` paid the payment of the reservation into the escrow. `CredisReservationCreated`
+    /// gives the asset and the amount.
+    event CredisReservationFunded(uint256 indexed credisReservationId, address indexed payer);
+    /// The reservation ended with no Credis. `CredisReservationCreated` gives its amounts.
+    event CredisReservationCanceled(uint256 indexed credisReservationId, address indexed owner, address indexed cca);
+    /// The issue of `credisId` used the reservation.
+    event CredisReservationRedeemed(
+        uint256 indexed credisReservationId, address indexed owner, uint256 indexed credisId
+    );
 
     event CredisSeriesOpened(
         bytes14 indexed seriesId,
@@ -62,20 +132,59 @@ interface ICredisFactory {
         uint256 forfeitedAmountMinor
     );
 
-    /// Issue the Credis of the reservation with every term it fixed, the call terms included.
-    /// The caller must be its Credis owner and must have approved the amount of the asset to
-    /// the VaultRouter. `pledge` is the authorization of the main account, sealed to the
-    /// offer key: the main account and its MAC over the account, the Gratis quantity, the
-    /// reservation id and the chain id.
-    function issueCredis(uint256 credisReservationId, bytes calldata pledge)
+    /// An active CCA fixes the terms of one Credis for `owner`, for 900 seconds. The value of
+    /// the command is the COEN of the CCA, as a maximum: this factory takes exactly the COEN
+    /// quantity of the quote and returns the rest to the sender. A value below the quantity
+    /// reverts. The reserve vault of `asset` gives `amountMinor` into the escrow. The quote
+    /// fixes the COEN quantity, the entry price and the call price in `referenceCurrency`,
+    /// and the policy rate of the currency of `asset`.
+    function createCredisReservation(
+        address owner,
+        address asset,
+        uint256 amountMinor,
+        uint16 referenceCurrency,
+        address ccaReceiver,
+        address omnibus
+    ) external payable returns (uint256 credisReservationId);
+    /// The sender pays the payment of the reservation into the escrow, ahead of the issue:
+    /// exactly its `amountMinor` of its asset. The sender must have approved this factory.
+    /// One reservation takes one payment. Reverts after `expiresAt`.
+    function fundCredisReservation(uint256 credisReservationId) external;
+    /// End an unused reservation: its CCA at any time, any address after `expiresAt`. The
+    /// COEN goes back to the CCA, the amount of the vault to the vault and the payment to
+    /// its payer, all or none.
+    function cancelCredisReservation(uint256 credisReservationId) external;
+    /// The reservation held under `credisReservationId`, or a zeroed struct if none.
+    function getCredisReservation(uint256 credisReservationId)
         external
-        returns (uint256 credisId, uint256 amountMinor);
-    /// Any payer may repay. Freed collateral goes back to the free Gratis of the main account.
+        view
+        returns (CredisReservation memory reservation);
+
+    /// Issue the Credis of the reservation with every term it fixed, the call terms included.
+    /// The caller must be the owner that the reservation names. If the reservation holds no
+    /// payment, the caller pays it and must have approved the amount of the asset to this
+    /// factory. The payment goes to the receiving account of the CCA, the COEN of the CCA to
+    /// the caller and the amount of the vault to the omnibus account. The value of the
+    /// command is the collateral, as native COEN: it must be exactly `collateralMinor` of
+    /// the reservation. The Credis module holds it as the collateral of the Credis.
+    function issueCredis(uint256 credisReservationId) external payable returns (uint256 credisId, uint256 amountMinor);
+    /// Any payer may repay. Freed collateral goes to the owner as native COEN.
     /// The payer approves the VaultRouter for the repayment first. `asset` zero pays in the
     /// asset of the Credis. Another registered asset of the issuance currency is allowed only
     /// while the asset of the Credis has no vault, at par. `amountCapMinor` is in the units of
     /// the Credis asset. The full settlement deletes the Credis and fails in its issue block.
     function settleCredis(uint256 credisId, address asset, uint256 amountCapMinor)
+        external
+        returns (uint256 settledAmountMinor, uint256 settledFeeMinor);
+    /// Settle a Credis with a PayNote. Any address may relay the proof. `payNoteProof` is an
+    /// `outbe.paynote` spend proof of a note in the asset of the Credis. Its context must be
+    /// the canonical BN254 element of
+    /// `keccak256(0x06 || bytes32(credisId) || bytes32(1) || bytes32(0))`. The pool routes
+    /// the spent amount into the reserve vault of the asset. The spent amount must be exactly
+    /// what the settlement takes: the accrued fee plus a part of the outstanding amount, or
+    /// `payoffMinor` of `quoteSettlement` for the full settlement. Freed collateral goes to
+    /// the owner as native COEN.
+    function settleCredisWithPayNote(uint256 credisId, bytes calldata payNoteProof)
         external
         returns (uint256 settledAmountMinor, uint256 settledFeeMinor);
     /// What paying the Credis off now takes: `payoffMinor` is its outstanding amount plus
@@ -108,9 +217,9 @@ interface ICredisFactory {
     ///         `CredisNotIssued` once it is Called, Settled or Forfeited.
     function getCallState(uint256 credisId) external view returns (CallState memory);
     /// The owner gives up an Issued or Called Credis before its settlement deadline: its remaining
-    /// Gratis burns, the amount is forfeited and the Credis is deleted.
+    /// collateral burns, the amount is forfeited and the Credis is deleted.
     function forfeitCredis(uint256 credisId)
         external
-        returns (uint256 forfeitedGratisMinor, uint256 forfeitedAmountMinor);
+        returns (uint256 forfeitedCollateralMinor, uint256 forfeitedAmountMinor);
     function supportsInterface(bytes4 interfaceId) external view returns (bool);
 }

@@ -361,7 +361,7 @@ fn end_block_cursor_rejects_wrong_order_duplicate_or_mismatched_gas_limit() {
 #[test]
 fn end_block_order_executes_interleaved_factory_passes_and_gem_expire_through_before_intex_and_credis(
 ) {
-    use outbe_credis::{CredisContract, ForfeitQueue as CredisForfeitQueue};
+    use outbe_credis::{CloseQueue as CredisCloseQueue, CredisContract};
     use outbe_gemfactory::{schema::GemFactoryPosition, GemFactoryContract};
     use outbe_intex::SeriesId;
     use outbe_intexfactory::IntexFactoryContract;
@@ -417,13 +417,13 @@ fn end_block_order_executes_interleaved_factory_passes_and_gem_expire_through_be
                     outbe_intexfactory::call_notice::pack_call_notice(stale_series, expires_at),
                 )
                 .unwrap();
-            // Seed CredisFactory forfeit queue in phase 2 for OSCR (forfeit_through).
+            // Seed the CredisFactory close queue in its close phase for OSCR (close_through).
             let credis = CredisContract::new(storage.clone());
             credis.call_sweep_day.write(expires_day).unwrap();
             credis.call_latest_day.write(expires_day).unwrap();
-            credis.daily_phase.write(2).unwrap();
+            credis.daily_phase.write(1).unwrap();
             outbe_core_common::deadline_queue::push(
-                &CredisForfeitQueue(&credis),
+                &CredisCloseQueue(&credis),
                 stale_group,
                 expires_at,
             )
@@ -561,12 +561,12 @@ fn end_block_order_executes_interleaved_factory_passes_and_gem_expire_through_be
             assert_eq!(
                 credis.call_sweep_day.read().unwrap(),
                 0,
-                "OSCR (CredisFactory) must run forfeit_through and finish the pinned sweep day"
+                "OSCR (CredisFactory) must run close_through and finish the pinned sweep day"
             );
             assert_eq!(
-                credis.forfeit_group_slot.read(&stale_group).unwrap(),
+                credis.called_group_slot.read(&stale_group).unwrap(),
                 0,
-                "OSCR (CredisFactory) forfeit_through must drop due forfeit queue entry"
+                "OSCR (CredisFactory) close_through must drop the due close queue entry"
             );
             let gf = GemFactoryContract::new(storage);
             assert!(

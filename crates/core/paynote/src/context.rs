@@ -20,6 +20,8 @@ pub enum SettlementDomain {
     Nod = 1,
     Gem = 2,
     Intex = 3,
+    /// 4 and 5 are the withdrawal and the transfer.
+    Credis = 6,
 }
 
 /// One owner's units of an Intex series, `keccak256(abi.encodePacked(bytes14 seriesId,
@@ -40,6 +42,7 @@ fn domain_byte(domain: SettlementDomain) -> u8 {
         SettlementDomain::Nod => 1,
         SettlementDomain::Gem => 2,
         SettlementDomain::Intex => 3,
+        SettlementDomain::Credis => 6,
     }
 }
 

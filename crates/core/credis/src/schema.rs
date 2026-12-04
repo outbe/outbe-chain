@@ -46,7 +46,7 @@ impl CredisState {
 /// Credis record. Keyed by `keccak256(series_id || owner || block_number)`.
 ///
 /// Every term, both currency codes included, is sealed at issuance and never
-/// changes afterwards. Only `outstanding_amount_minor`, `outstanding_gratis_minor`,
+/// changes afterwards. Only `outstanding_amount_minor`, `outstanding_collateral_minor`,
 /// `settled_fee_minor` and `last_settled_at` move over the Credis's life. The call
 /// terms and the call time are the group's: see [`CredisView`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,23 +64,23 @@ pub struct Credis {
     #[attribute(order = 1)]
     pub outstanding_amount_minor: U256,
 
-    /// `G` - pledged Gratis: amount priced at the reservation hour's 24-hour
-    /// COEN/`issuance_currency` VWAP. Fixed.
+    /// `G` - the collateral: native COEN (18 decimals) that the Credis module holds for this
+    /// Credis. The reservation fixes the quantity. Fixed.
     #[attribute(order = 2)]
-    pub gratis_minor: U256,
+    pub collateral_minor: U256,
 
-    /// The share of `G` still locked. Released amount-proportionally. Past its
-    /// deadline it is the Gratis burned.
+    /// The share of `G` that no settlement freed. Freed amount-proportionally. Past its
+    /// deadline it is the COEN burned.
     #[attribute(order = 3)]
-    pub outstanding_gratis_minor: U256,
+    pub outstanding_collateral_minor: U256,
 
     /// `r` - the currency's annual official policy rate (scale `1e6`), fixed by the
     /// reservation for the Credis's life.
     #[attribute(order = 4)]
     pub policy_rate: U256,
 
-    /// Entry price of the sub-series: the 24-hour COEN/`reference_currency` VWAP at the
-    /// reservation hour (scale `1e6`).
+    /// Entry price of this Credis: the COEN/`reference_currency` VWAP at its reservation
+    /// (scale `1e6`).
     #[attribute(order = 5)]
     pub entry_price_minor: U256,
 
@@ -121,11 +121,6 @@ pub struct Credis {
     /// The stablecoin the Credis is denominated and disbursed in.
     #[attribute(order = 12)]
     pub asset: Address,
-
-    /// Main account whose pledged Gratis backs the Credis. Settlements free its Gratis and a
-    /// forfeit burns it. No read, event or `tokenURI` shows it.
-    #[attribute(order = 13)]
-    pub pledge_account: Address,
 
     /// ISO 4217 numeric code of `asset` (e.g. 840 = USD), read at issuance.
     /// Denominates the Credis and keys its policy rate.
@@ -176,6 +171,10 @@ pub struct CredisView {
     pub terms: CallTerms,
     /// When the group was called, 0 while it is not.
     pub called_at: u64,
+    /// When the group was closed, 0 while it is not.
+    pub closed_at: u64,
+    /// The call group of the series of the Credis.
+    pub call_group: B256,
 }
 
 impl std::ops::Deref for CredisView {
@@ -314,28 +313,6 @@ pub struct CredisContract {
     pub group_sub_series:
         outbe_primitives::storage::dsl::Map<B256, outbe_primitives::storage::dsl::List<B256>>,
 
-    // The queue orders closed groups by deadline day while their Credis await deletion.
-    #[attribute(order = 43)]
-    pub forfeit_tree_root: outbe_primitives::storage::dsl::Value<U256>,
-    #[attribute(order = 44)]
-    pub forfeit_tree_mid: outbe_primitives::storage::dsl::Map<u32, U256>,
-    #[attribute(order = 45)]
-    pub forfeit_tree_leaf: outbe_primitives::storage::dsl::Map<u32, U256>,
-    #[attribute(order = 46)]
-    pub forfeit_day_len: outbe_primitives::storage::dsl::Map<u32, u32>,
-    #[attribute(order = 47)]
-    pub forfeit_day_live: outbe_primitives::storage::dsl::Map<u32, u32>,
-    #[attribute(order = 48)]
-    pub forfeit_day_at: outbe_primitives::storage::dsl::Map<B256, B256>,
-    #[attribute(order = 49)]
-    pub forfeit_group_slot: outbe_primitives::storage::dsl::Map<B256, u64>,
-    #[attribute(order = 50)]
-    pub forfeit_deadline: outbe_primitives::storage::dsl::Map<B256, u64>,
-    #[attribute(order = 51)]
-    pub forfeit_sweep_day: outbe_primitives::storage::dsl::Value<u32>,
-    #[attribute(order = 52)]
-    pub forfeit_cursor: outbe_primitives::storage::dsl::Value<u64>,
-
     #[attribute(order = 55)]
     pub daily_phase: outbe_primitives::storage::dsl::Value<u8>,
     #[attribute(order = 56)]
@@ -351,8 +328,6 @@ pub struct CredisContract {
     pub sub_series_number: outbe_primitives::storage::dsl::Map<B256, u8>,
     #[attribute(order = 60)]
     pub sub_series_issuance_currency: outbe_primitives::storage::dsl::Map<B256, u16>,
-    #[attribute(order = 61)]
-    pub sub_series_entry_price_minor: outbe_primitives::storage::dsl::Map<B256, U256>,
     #[attribute(order = 62)]
     pub sub_series_call_price_minor: outbe_primitives::storage::dsl::Map<B256, U256>,
     #[attribute(order = 63)]
@@ -360,6 +335,14 @@ pub struct CredisContract {
     /// Outstanding amount of the sub-series's unsettled Credis.
     #[attribute(order = 64)]
     pub sub_series_outstanding_amount_minor: outbe_primitives::storage::dsl::Map<B256, U256>,
+
+    /// Outstanding collateral of the Credis of each call group. The native COEN of the Credis
+    /// module is the sum of these sums, plus the burn rest of the Promis Limit.
+    #[attribute(order = 65)]
+    pub group_outstanding_collateral_minor: outbe_primitives::storage::dsl::Map<B256, U256>,
+    /// Block timestamp of the close of the group. `0` until then.
+    #[attribute(order = 66)]
+    pub group_closed_at: outbe_primitives::storage::dsl::Map<B256, u64>,
 }
 
 /// One sub-series of a call group, as the call and close events report it.

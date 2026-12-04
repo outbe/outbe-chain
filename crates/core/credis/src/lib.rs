@@ -16,7 +16,7 @@ pub mod state;
 
 pub use runtime::{outcome, settlement_deadline, Outcome};
 pub use schema::{CallTerms, Credis, CredisContract, CredisState, CredisView, SubSeriesSummary};
-pub use state::{CallBins, CloseQueue, ForfeitQueue};
+pub use state::{CallBins, CloseQueue};
 
 #[cfg(test)]
 mod tests;

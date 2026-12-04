@@ -4,65 +4,49 @@ use alloy_primitives::{Address, U256};
 use outbe_credis::CredisContract;
 use outbe_primitives::storage::StorageHandle;
 use outbe_promislimit::PromisLimitContract;
-use outbe_vaultrouter::VaultRouterContract;
 
 fn expect_issue_error(
     storage: &StorageHandle<'_>,
     caller: Address,
     id: U256,
-    pledge: &[u8],
     expected: outbe_primitives::error::PrecompileError,
 ) {
-    let err = runtime::issue_credis(storage.clone(), caller, id, pledge).unwrap_err();
+    let value = crate::credis_reservation::credis_reservation_of(storage, id)
+        .unwrap()
+        .collateral_minor;
+    let err = issue_with_value(storage, caller, id, alice(), value).unwrap_err();
     assert_eq!(err.to_string(), expected.to_string());
 }
 
 #[test]
-fn cash_account_issues_the_credis_with_one_command() {
+fn the_owner_issues_the_credis_with_one_command() {
     let mut provider = env();
     StorageHandle::enter(&mut provider, |storage| {
         bootstrap(&storage, pledge_cost() * U256::from(2));
         let id = seed_reservation(&storage, alice(), pledge_stables());
-        let pledge = sealed_pledge(&storage, alice(), id);
         expect_issue_error(
             &storage,
             alice(),
             U256::from(999),
-            &pledge,
-            CredisFactoryError::ReservationNotFound.into(),
+            CredisFactoryError::CredisReservationNotFound.into(),
         );
         expect_issue_error(
             &storage,
             cca(),
             id,
-            &pledge,
-            CredisFactoryError::ReservationOwnerMismatch.into(),
-        );
-        let other = seed_reservation(&storage, alice(), pledge_stables());
-        expect_issue_error(
-            &storage,
-            alice(),
-            other,
-            &pledge,
-            outbe_gratis::errors::GratisError::Rejected("invalid pledge authorization".into())
-                .into(),
+            CredisFactoryError::CredisReservationOwnerMismatch.into(),
         );
         assert_eq!(view_pledged(&storage, alice()), U256::ZERO);
 
-        let reservation = outbe_vaultrouter::api::credis_reservation_of(&storage, id).unwrap();
-        let (credis_id, amount) =
-            runtime::issue_credis(storage.clone(), alice(), id, &pledge).unwrap();
+        let reservation = crate::credis_reservation::credis_reservation_of(&storage, id).unwrap();
+        let (credis_id, amount) = issue(&storage, id, alice()).unwrap();
         assert_eq!(amount, reservation.amount_minor);
         assert_eq!(view_balance(&storage, alice()), pledge_cost());
         assert_eq!(view_pledged(&storage, alice()), pledge_cost());
-        assert_eq!(
-            outbe_gratis::api::pledged_total_supply(storage.clone()).unwrap(),
-            pledge_cost()
-        );
+        assert_eq!(collateral_held(&storage), pledge_cost());
         let record = CredisContract::new(storage.clone())
             .get_credis(credis_id)
             .unwrap();
-        assert_eq!(record.pledge_account, alice());
         assert_eq!(record.cca, cca());
         assert_eq!(record.reference_currency, REFERENCE_ISO);
         assert_eq!(record.policy_rate, policy_rate());
@@ -77,11 +61,10 @@ fn cash_account_issues_the_credis_with_one_command() {
             outbe_credis::constants::CALL_NOTICE_PERIOD
         );
     });
-    teardown();
 }
 
 #[test]
-fn a_main_account_backs_another_owner_and_settlements_free_its_gratis() {
+fn settlements_send_the_freed_collateral_to_the_owner() {
     let mut provider = env();
     let credis_id = StorageHandle::enter(&mut provider, |storage| {
         bootstrap(&storage, pledge_cost());
@@ -90,16 +73,15 @@ fn a_main_account_backs_another_owner_and_settlements_free_its_gratis() {
         let record = CredisContract::new(storage.clone())
             .get_credis(credis_id)
             .unwrap();
-        assert_eq!((record.owner, record.pledge_account), (bob(), alice()));
+        assert_eq!(record.owner, bob());
         credis_id
     });
     settle_principal(&mut provider, bob(), credis_id, pledge_stables());
     StorageHandle::enter(&mut provider, |storage| {
-        assert_eq!(view_balance(&storage, alice()), pledge_cost());
-        assert_eq!(view_pledged(&storage, alice()), U256::ZERO);
-        assert_eq!(view_balance(&storage, bob()), U256::ZERO);
+        assert_eq!(view_balance(&storage, bob()), pledge_cost());
+        assert_eq!(view_balance(&storage, alice()), U256::ZERO);
+        assert_eq!(collateral_held(&storage), U256::ZERO);
     });
-    teardown();
 }
 
 #[test]
@@ -134,10 +116,7 @@ fn repayments_return_collateral_to_the_source_and_interest_only_returns_nothing(
     StorageHandle::enter(&mut provider, |storage| {
         assert_eq!(view_balance(&storage, alice()), half);
         assert_eq!(view_pledged(&storage, alice()), pledge_cost() - half);
-        assert_eq!(
-            outbe_gratis::api::pledged_total_supply(storage.clone()).unwrap(),
-            pledge_cost() - half
-        );
+        assert_eq!(collateral_held(&storage), pledge_cost() - half);
     });
     settle_principal(
         &mut provider,
@@ -149,10 +128,7 @@ fn repayments_return_collateral_to_the_source_and_interest_only_returns_nothing(
         assert_eq!(view_balance(&storage, alice()), pledge_cost());
         assert_eq!(view_pledged(&storage, alice()), U256::ZERO);
         assert_eq!(view_balance(&storage, bob()), U256::ZERO);
-        assert_eq!(
-            outbe_gratis::api::pledged_total_supply(storage.clone()).unwrap(),
-            U256::ZERO
-        );
+        assert_eq!(collateral_held(&storage), U256::ZERO);
         assert_eq!(
             view_balance(&storage, alice()) + view_pledged(&storage, alice()),
             pledge_cost()
@@ -161,7 +137,6 @@ fn repayments_return_collateral_to_the_source_and_interest_only_returns_nothing(
             .credis_exists(credis_id)
             .unwrap());
     });
-    teardown();
 }
 
 /// The router takes the repayment directly from the caller. A payment that the router
@@ -174,8 +149,8 @@ fn a_payment_the_router_refuses_rolls_back_credis_and_pledged_collateral() {
         bootstrap(&storage, pledge_cost());
         let id = open(&storage);
         let record = CredisContract::new(storage.clone()).get_credis(id).unwrap();
-        let pledged = outbe_gratis::api::pledged_ct(storage.clone(), alice()).unwrap();
-        let liquid = outbe_gratis::api::balance_ct(storage, alice()).unwrap();
+        let pledged = collateral_held(&storage);
+        let liquid = view_balance(&storage, alice());
         (id, record, pledged, liquid)
     });
     provider.set_block_number(BLOCK_NUMBER + 1);
@@ -191,29 +166,22 @@ fn a_payment_the_router_refuses_rolls_back_credis_and_pledged_collateral() {
             CredisContract::new(storage.clone()).get_credis(id).unwrap(),
             record
         );
-        assert_eq!(
-            outbe_gratis::api::pledged_ct(storage.clone(), alice()).unwrap(),
-            pledged
-        );
-        assert_eq!(
-            outbe_gratis::api::balance_ct(storage, alice()).unwrap(),
-            liquid
-        );
+        assert_eq!(collateral_held(&storage), pledged);
+        assert_eq!(view_balance(&storage, alice()), liquid);
     });
     let pull = outbe_vaultrouter::test_support::last_deposit_from(&provider).unwrap();
     assert_eq!((pull.payer, pull.asset), (bob(), settlement_asset()));
-    teardown();
 }
 
 #[test]
-fn forfeit_burns_the_pledged_gratis_of_the_unsettled_part() {
+fn a_close_burns_the_collateral_of_the_unsettled_part() {
     let mut provider = env();
     StorageHandle::enter(&mut provider, |storage| {
         bootstrap(&storage, pledge_cost());
         bootstrap_for(&storage, bob(), pledge_cost());
         let id = open(&storage);
         let other = open_for(&storage, bob());
-        let liquid = outbe_gratis::api::balance_ct(storage.clone(), alice()).unwrap();
+        let liquid = view_balance(&storage, alice());
         let reserve = PromisLimitContract::new(storage.clone())
             .promis_limit()
             .unwrap();
@@ -226,7 +194,7 @@ fn forfeit_burns_the_pledged_gratis_of_the_unsettled_part() {
             CredisContract::new(storage.clone())
                 .get_credis(other)
                 .unwrap()
-                .outstanding_gratis_minor,
+                .outstanding_collateral_minor,
             pledge_cost()
         );
         assert_eq!(
@@ -236,22 +204,15 @@ fn forfeit_burns_the_pledged_gratis_of_the_unsettled_part() {
                 + view_pledged(&storage, bob()),
             pledge_cost()
         );
-        assert_eq!(
-            outbe_gratis::api::pledged_total_supply(storage.clone()).unwrap(),
-            pledge_cost()
-        );
+        assert_eq!(collateral_held(&storage), pledge_cost());
         assert_eq!(
             PromisLimitContract::new(storage.clone())
                 .promis_limit()
                 .unwrap(),
-            reserve + pledge_cost()
+            reserve + limit_minors(pledge_cost())
         );
-        assert_eq!(
-            outbe_gratis::api::balance_ct(storage.clone(), alice()).unwrap(),
-            liquid
-        );
+        assert_eq!(view_balance(&storage, alice()), liquid);
     });
-    teardown();
 }
 
 /// The reservation fixes every Credis term: neither midnight, an unfinalized day that
@@ -264,9 +225,10 @@ fn issuance_uses_reserved_terms_across_midnight_and_oracle_changes() {
         let midnight = (CREATED_AT / DAY + 1) * DAY;
         advance_to(&storage, midnight - 300);
         let id = seed_reservation(&storage, alice(), pledge_stables());
-        let mut reservation = outbe_vaultrouter::api::credis_reservation_of(&storage, id).unwrap();
-        reservation.entry_price_minor = U256::from(2_500_000u64);
-        VaultRouterContract::new(storage.clone())
+        let mut reservation =
+            crate::credis_reservation::credis_reservation_of(&storage, id).unwrap();
+        reprice(&storage, &mut reservation, U256::from(2_500_000u64));
+        crate::CredisFactoryContract::new(storage.clone())
             .reservations
             .update(&reservation)
             .unwrap();
@@ -280,7 +242,7 @@ fn issuance_uses_reserved_terms_across_midnight_and_oracle_changes() {
         let (credis_id, principal) = issue(&storage, id, alice()).unwrap();
         let record = CredisContract::new(storage).get_credis(credis_id).unwrap();
         assert_eq!(principal, reservation.amount_minor);
-        assert_eq!(record.gratis_minor, reservation.gratis_minor);
+        assert_eq!(record.collateral_minor, reservation.collateral_minor);
         assert_eq!(record.entry_price_minor, reservation.entry_price_minor);
         assert_eq!(record.reference_currency, reservation.reference_currency);
         assert_eq!(record.policy_rate, reservation.policy_rate);
@@ -298,7 +260,6 @@ fn issuance_uses_reserved_terms_across_midnight_and_oracle_changes() {
         assert_eq!(record.sub_series, reservation.sub_series);
         assert_eq!(record.sub_series, 23);
     });
-    teardown();
 }
 
 #[test]
@@ -315,11 +276,11 @@ fn credis_series_lifecycle_emits_open_issue_settle_call_close_and_forfeit_events
      -> (U256, outbe_core_common::series_id::SeriesId) {
         let reservation_id = seed_reservation(storage, who, pledge_stables());
         let mut reservation =
-            outbe_vaultrouter::api::credis_reservation_of(storage, reservation_id).unwrap();
+            crate::credis_reservation::credis_reservation_of(storage, reservation_id).unwrap();
         if let Some(series_id) = shared_series {
             reservation.series_id = series_id;
-            reservation.entry_price_minor = oracle_rate();
-            VaultRouterContract::new(storage.clone())
+            reprice(storage, &mut reservation, oracle_rate());
+            crate::CredisFactoryContract::new(storage.clone())
                 .reservations
                 .update(&reservation)
                 .unwrap();
@@ -403,7 +364,7 @@ fn credis_series_lifecycle_emits_open_issue_settle_call_close_and_forfeit_events
     assert_eq!(
         settled
             .iter()
-            .map(|ev| ev.unpledgedGratisMinor)
+            .map(|ev| ev.freedCollateralMinor)
             .sum::<U256>(),
         pledge_cost()
     );
@@ -435,13 +396,13 @@ fn credis_series_lifecycle_emits_open_issue_settle_call_close_and_forfeit_events
         .iter()
         .filter_map(|log| ICredis::CredisForfeited::decode_log_data(log).ok())
         .collect();
-    assert_eq!(credis_forfeited.len(), 2);
+    // A close emits no event of a Credis: only the owner forfeit does.
     assert_eq!(
         credis_forfeited
             .iter()
             .map(|ev| ev.credisId)
             .collect::<Vec<_>>(),
-        vec![id_owner_forfeited, id_swept]
+        vec![id_owner_forfeited]
     );
 
     // The full settlement deleted the settled Credis and emitted its burn.
@@ -457,8 +418,6 @@ fn credis_series_lifecycle_emits_open_issue_settle_call_close_and_forfeit_events
         .collect();
     assert_eq!(burned.len(), 1);
     assert_eq!(burned[0].credisId, id_settled);
-
-    teardown();
 }
 
 #[test]
@@ -533,8 +492,6 @@ fn reservation_snapshots_call_profile_terms_and_a_called_full_settlement_deletes
         assert_eq!(credis.group_member_count(group).unwrap(), 0);
         assert_ne!(credis.group_settlement_deadline.read(&group).unwrap(), 0);
     });
-
-    teardown();
 }
 
 #[test]
@@ -592,7 +549,7 @@ fn a_called_series_settled_before_its_deadline_closes_with_zero_forfeit() {
         finalize_through(&storage, past);
         daily_pass(&storage, past).unwrap();
         assert_eq!(credis.called_group_slot.read(&group).unwrap(), 0);
-        assert_eq!(credis.forfeit_group_slot.read(&group).unwrap(), 0);
+        assert_ne!(credis.group_closed_at.read(&group).unwrap(), 0);
     });
 
     let closed: Vec<_> = provider
@@ -618,8 +575,6 @@ fn a_called_series_settled_before_its_deadline_closes_with_zero_forfeit() {
         .unwrap(),
         series_id
     );
-
-    teardown();
 }
 
 #[test]
@@ -682,5 +637,4 @@ fn credis_series_opened_once_per_sub_series() {
         [4, 4, 7],
         "each Credis carries the hour of its reservation"
     );
-    teardown();
 }

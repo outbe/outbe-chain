@@ -34,8 +34,6 @@ pub(crate) fn date_step_error(
 pub struct IssueCredisParams {
     pub owner: Address,
     pub cca: Address,
-    /// Main account whose pledged Gratis backs the Credis.
-    pub pledge_account: Address,
     pub asset: Address,
     /// Decimals of `asset` at the reservation.
     pub asset_decimals: u8,
@@ -50,22 +48,23 @@ pub struct IssueCredisParams {
     pub amount_minor: U256,
     /// 24-hour COEN/`reference_currency` VWAP at the reservation hour, scale 1e6.
     pub entry_price_minor: U256,
-    /// `G` - pledged Gratis collateral.
-    pub gratis_minor: U256,
+    /// `G` - the collateral, in native COEN units.
+    pub collateral_minor: U256,
     pub issued_at: u64,
     pub series_id: SeriesId,
     /// UTC hour of the reservation, 0-23.
     pub sub_series: u8,
     pub call_start_day: u32,
-    pub call_rate: u16,
+    /// The call price of the series, scale 1e6.
+    pub call_price_minor: U256,
     pub call_window_seconds: u32,
     pub call_threshold_seconds: u32,
     pub call_notice_period_seconds: u32,
 }
 
 /// Outcome of [`CredisContract::settle`]. The caller moves the money. It pulls
-/// `amount_minor` from the payer into the vault. It releases `unpledged_gratis_minor` to
-/// the pledger, never to the payer.
+/// `amount_minor` from the payer into the vault. It sends `freed_collateral_minor` to
+/// the owner, never to the payer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repayment {
     /// Fee collected, in full, before any of the amount.
@@ -74,18 +73,24 @@ pub struct Repayment {
     pub settled_amount_minor: U256,
     /// `settled_fee_minor + settled_amount_minor` - what the payer owes for this repayment.
     pub amount_minor: U256,
-    /// Collateral freed and owed back to the pledger.
-    pub unpledged_gratis_minor: U256,
+    /// Collateral freed and owed to the owner.
+    pub freed_collateral_minor: U256,
     /// True when this repayment drove the outstanding amount to zero.
     pub closed: bool,
 }
 
-/// What a forfeit writes off. `forfeited_gratis_minor` is the unpaid share of the collateral.
+/// What a forfeit writes off. `forfeited_collateral_minor` is the unpaid share of the collateral.
 /// Amount written off is never collected. Unpaid fee is not booked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Forfeit {
-    pub forfeited_gratis_minor: U256,
+    pub forfeited_collateral_minor: U256,
     pub forfeited_amount_minor: U256,
+}
+
+/// The weight of a collateral for its CCA. The CCA registry counts whole protocol minors (COEN
+/// with 6 decimals), and the collateral is native COEN with 18 decimals.
+fn compute_cca_weight(collateral_minor: U256) -> U256 {
+    collateral_minor / outbe_system_common::units::UNITS_PER_PROTOCOL_MINOR
 }
 
 /// The entry price marked up by `rate_pct` percentage points.
@@ -112,10 +117,13 @@ pub fn issue(credis: &mut CredisContract<'_>, mut params: IssueCredisParams) -> 
     }
     if params.call_window_seconds == 0 {
         let call_terms = outbe_credis::config::read(&credis.storage)?;
-        params.call_rate = call_terms.call_rate;
         params.call_window_seconds = call_terms.call_window_seconds;
         params.call_threshold_seconds = call_terms.call_threshold_seconds;
         params.call_notice_period_seconds = call_terms.call_notice_period_seconds;
+    }
+    if params.call_price_minor.is_zero() {
+        let call_rate = outbe_credis::config::read(&credis.storage)?.call_rate;
+        params.call_price_minor = compute_call_price(params.entry_price_minor, call_rate)?;
     }
     let (id, _) = issue_in_series(credis, params)?;
     Ok(id)
@@ -131,14 +139,12 @@ pub fn issue_in_series(
     storage.with_checkpoint(|| {
         let terms = [
             params.amount_minor,
-            params.gratis_minor,
+            params.collateral_minor,
             params.entry_price_minor,
+            params.call_price_minor,
         ];
         if terms.iter().any(U256::is_zero) {
             return Err(CredisFactoryError::ZeroIssueTerm.into());
-        }
-        if params.pledge_account.is_zero() {
-            return Err(CredisFactoryError::InvalidPledgeAccount.into());
         }
         if params.owner.is_zero() {
             return Err(CredisFactoryError::InvalidOwner.into());
@@ -146,15 +152,12 @@ pub fn issue_in_series(
 
         let series_id = params.series_id;
         let call_start_day = params.call_start_day;
-        // An open sub-series keeps the prices its first Credis sealed.
-        let (entry_price_minor, call_price_minor) =
-            match credis.sub_series_prices(series_id, params.sub_series)? {
-                Some(prices) => prices,
-                None => (
-                    params.entry_price_minor,
-                    compute_call_price(params.entry_price_minor, params.call_rate)?,
-                ),
-            };
+        // Each Credis keeps its own entry price. An open sub-series keeps the call price
+        // that its first Credis sealed.
+        let entry_price_minor = params.entry_price_minor;
+        let call_price_minor = credis
+            .sub_series_call_price(series_id, params.sub_series)?
+            .unwrap_or(params.call_price_minor);
 
         let credis_id =
             CredisContract::generate_credis_id(series_id, params.owner, storage.block_number()?);
@@ -171,11 +174,10 @@ pub fn issue_in_series(
             asset_decimals: params.asset_decimals,
             issuance_currency: params.issuance_currency,
             reference_currency: params.reference_currency,
-            pledge_account: params.pledge_account,
             amount_minor: params.amount_minor,
             outstanding_amount_minor: params.amount_minor,
-            gratis_minor: params.gratis_minor,
-            outstanding_gratis_minor: params.gratis_minor,
+            collateral_minor: params.collateral_minor,
+            outstanding_collateral_minor: params.collateral_minor,
             policy_rate: params.policy_rate,
             entry_price_minor,
             call_price_minor,
@@ -189,7 +191,7 @@ pub fn issue_in_series(
             &credis.storage,
             params.cca,
             reward_day(&credis.storage)?,
-            params.gratis_minor,
+            compute_cca_weight(params.collateral_minor),
         )?;
         let terms = CallTerms {
             call_window_seconds: params.call_window_seconds,
@@ -205,7 +207,7 @@ pub fn issue_in_series(
 /// Applies a settlement of `amount`: fee first, amount second.
 ///
 /// Any payer may settle any Issued or Called Credis. The released collateral
-/// is owed to the pledger recorded on the Credis. Thus a payer can never
+/// is owed to the owner of the Credis. Thus a payer can never
 /// redirect value to themselves.
 ///
 /// - Called Credis accept repayment through deadline equality.
@@ -238,24 +240,24 @@ pub fn settle(
 
     // C34 favors the user on each partial. Repeated ceilings can exhaust
     // collateral before the amount, so cap every return at the remainder.
-    let unpledged_gratis_minor = if amount_paid == record.outstanding_amount_minor {
-        record.outstanding_gratis_minor
+    let freed_collateral_minor = if amount_paid == record.outstanding_amount_minor {
+        record.outstanding_collateral_minor
     } else {
         record
-            .gratis_minor
+            .collateral_minor
             .checked_mul(amount_paid)
             .ok_or(CredisError::ArithmeticOverflow)?
             .div_ceil(record.amount_minor)
-            .min(record.outstanding_gratis_minor)
+            .min(record.outstanding_collateral_minor)
     };
 
     record.outstanding_amount_minor = record
         .outstanding_amount_minor
         .checked_sub(amount_paid)
         .ok_or(CredisError::ArithmeticOverflow)?;
-    record.outstanding_gratis_minor = record
-        .outstanding_gratis_minor
-        .checked_sub(unpledged_gratis_minor)
+    record.outstanding_collateral_minor = record
+        .outstanding_collateral_minor
+        .checked_sub(freed_collateral_minor)
         .ok_or(CredisError::ArithmeticOverflow)?;
     // Accrual restarts on the reduced amount. No unpaid fee ever
     // carries between settlements. The anchor advances by the whole days
@@ -274,6 +276,7 @@ pub fn settle(
     let closed = record.is_settled();
     credis.update_credis_record(&record)?;
     credis.take_outstanding_amount(&record, amount_paid)?;
+    credis.take_group_collateral(&record, freed_collateral_minor)?;
 
     let total_paid = fee
         .checked_add(amount_paid)
@@ -286,7 +289,7 @@ pub fn settle(
         asset: paid_asset,
         amountMinor: total_paid,
         feeMinor: fee,
-        unpledgedGratisMinor: unpledged_gratis_minor,
+        freedCollateralMinor: freed_collateral_minor,
     })?;
     if closed {
         credis.leave_group(&record)?;
@@ -301,7 +304,7 @@ pub fn settle(
         settled_fee_minor: fee,
         settled_amount_minor: amount_paid,
         amount_minor: total_paid,
-        unpledged_gratis_minor,
+        freed_collateral_minor,
         closed,
     })
 }
@@ -347,14 +350,14 @@ pub fn delete_forfeited(credis: &mut CredisContract<'_>, record: Credis) -> Resu
     }
     let credis_id = record.credis_id;
     let forfeit = Forfeit {
-        forfeited_gratis_minor: record.outstanding_gratis_minor,
+        forfeited_collateral_minor: record.outstanding_collateral_minor,
         forfeited_amount_minor: record.outstanding_amount_minor,
     };
     outbe_ccaregistry::api::credis_forfeited(
         &credis.storage,
         record.cca,
         reward_day(&credis.storage)?,
-        forfeit.forfeited_gratis_minor,
+        compute_cca_weight(forfeit.forfeited_collateral_minor),
     )?;
     credis.emit(ICredis::CredisForfeited {
         credisId: credis_id,
@@ -364,10 +367,11 @@ pub fn delete_forfeited(credis: &mut CredisContract<'_>, record: Credis) -> Resu
         cca: record.cca,
         asset: record.asset,
         unsettledAmountMinor: forfeit.forfeited_amount_minor,
-        burnedGratisMinor: forfeit.forfeited_gratis_minor,
+        burnedCollateralMinor: forfeit.forfeited_collateral_minor,
     })?;
     credis.leave_group(&record)?;
     credis.take_outstanding_amount(&record, forfeit.forfeited_amount_minor)?;
+    credis.take_group_collateral(&record, forfeit.forfeited_collateral_minor)?;
     credis.delete_credis_record(credis_id)?;
     Ok(forfeit)
 }

@@ -4,7 +4,7 @@ use alloy_sol_types::SolInterface;
 use outbe_core_common::erc::{
     ERC165_INTERFACE_ID, ERC4906_INTERFACE_ID, ERC721_INTERFACE_ID, ERC721_METADATA_INTERFACE_ID,
 };
-use outbe_primitives::dispatch::{dispatch_call, metadata, view};
+use outbe_primitives::dispatch::{dispatch_call, metadata, mutate_void, view};
 use outbe_primitives::error::Result;
 
 use crate::constants::{TOKEN_NAME, TOKEN_SYMBOL};
@@ -32,7 +32,7 @@ pub use abi::ICredis;
 pub fn dispatch(
     storage: outbe_primitives::storage::StorageHandle,
     data: &[u8],
-    _caller: Address,
+    caller: Address,
     value: U256,
 ) -> Result<Bytes> {
     outbe_primitives::dispatch::reject_value(&value)?;
@@ -50,6 +50,9 @@ pub fn dispatch(
             getCredis(c) => view(c, |c| {
                 let record = contract.get_credis(c.credisId)?;
                 abi_credis(&record, contract.storage.now_secs()?)
+            }),
+            cleanupCredis(c) => mutate_void(&storage, c, caller, |_, c| {
+                CredisContract::new(storage.clone()).cleanup_credis(&c.credisIds)
             }),
             ownerOf(c) => view(c, |c| {
                 let record = contract.get_credis(c.credisId)?;
@@ -82,8 +85,8 @@ fn abi_credis(p: &crate::schema::CredisView, now: u64) -> Result<ICredis::Credis
         referenceCurrency: p.reference_currency,
         amountMinor: p.amount_minor,
         outstandingAmountMinor: outcome.outstanding_amount_minor,
-        gratisMinor: p.gratis_minor,
-        outstandingGratisMinor: outcome.outstanding_gratis_minor,
+        collateralMinor: p.collateral_minor,
+        outstandingCollateralMinor: outcome.outstanding_collateral_minor,
         policyRate: p.policy_rate,
         entryPriceMinor: p.entry_price_minor,
         issuedAt: p.issued_at,
@@ -101,14 +104,16 @@ fn abi_credis(p: &crate::schema::CredisView, now: u64) -> Result<ICredis::Credis
             } else {
                 crate::runtime::settlement_deadline(p)
             },
+            closedAt: p.closed_at,
         },
         outcome: ICredis::Outcome {
             settledAmountMinor: outcome.settled_amount_minor,
             forfeitedAmountMinor: outcome.forfeited_amount_minor,
-            unpledgedGratisMinor: outcome.unpledged_gratis_minor,
-            forfeitedGratisMinor: outcome.forfeited_gratis_minor,
+            freedCollateralMinor: outcome.freed_collateral_minor,
+            forfeitedCollateralMinor: outcome.forfeited_collateral_minor,
         },
         seriesId: p.series_id.into(),
         subSeries: p.sub_series,
+        callGroupId: p.call_group,
     })
 }

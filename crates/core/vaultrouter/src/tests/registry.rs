@@ -1,7 +1,6 @@
 //! Vault registration records, paged asset enumeration, and declared-error reverts.
 
 use outbe_primitives::storage::SubCallInput;
-use outbe_system_common::addresses::CREDIS_FACTORY_ADDRESS;
 
 use super::*;
 use crate::errors::SettlementError;
@@ -311,27 +310,6 @@ fn declared_error_reserve_vault_owner_not_renounced() {
 }
 
 #[test]
-fn declared_error_reservation_not_found() {
-    with_reservable_vault(U256::from(100u64), |storage| {
-        runtime::add_stablecoin_target(storage.clone(), CREDIS_FACTORY_ADDRESS, 1).unwrap();
-        let id = U256::from(42);
-        let err = dispatch(
-            storage.clone(),
-            &IVaultRouter::redeemCredisReservationCall {
-                credisReservationId: id,
-                credisId: U256::ONE,
-            }
-            .abi_encode(),
-            CREDIS_FACTORY_ADDRESS,
-            U256::ZERO,
-        )
-        .unwrap_err();
-        let revert: IVaultRouter::ReservationNotFound = decode_revert(err);
-        assert_eq!(revert.id, id);
-    });
-}
-
-#[test]
 fn declared_error_covers_settlement_token_failure_only() {
     let _: IVaultRouter::TokenOperationFailed =
         decode_revert(VaultRouterError::TokenOperationFailed.into());
@@ -341,6 +319,4 @@ fn declared_error_covers_settlement_token_failure_only() {
 #[test]
 fn declared_error_absent_keeps_the_string_revert() {
     let _: IVaultRouter::ZeroAddress = decode_revert(VaultRouterError::ZeroAddress.into());
-    let _: IVaultRouter::UnsupportedAssetDecimalsSimple =
-        decode_revert(VaultRouterError::UnsupportedAssetDecimalsSimple.into());
 }

@@ -8,10 +8,11 @@ publish.workspace = true
 [dependencies]
 outbe-system-common.workspace = true
 outbe-core-common.workspace = true
+outbe-macros.workspace = true
 outbe-primitives = { workspace = true, features = ["test-utils"] }
 outbe-ccaregistry.workspace = true
 outbe-credis.workspace = true
-outbe-gratis.workspace = true
+outbe-paynote.workspace = true
 outbe-promislimit.workspace = true
 outbe-vaultrouter.workspace = true
 outbe-oracle.workspace = true
@@ -22,9 +23,6 @@ tracing.workspace = true
 
 [dev-dependencies]
 outbe-primitives = { workspace = true, features = ["bench-utils"] }
-# Drive the confidential Gratis path in the e2e tests via the in-process enclave
-# engine; `test-enclave` is unioned into the dep for tests.
-outbe-gratis = { workspace = true, features = ["test-enclave"] }
 base64.workspace = true
 serde_json.workspace = true
 outbe-vaultrouter = { workspace = true, features = ["test-utils"] }

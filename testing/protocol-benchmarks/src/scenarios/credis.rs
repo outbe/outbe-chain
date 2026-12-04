@@ -1,20 +1,17 @@
 use std::time::Instant;
 
-use alloy_primitives::{Address, Bytes, B256, U256};
+use alloy_primitives::{Address, Bytes, U256};
 use alloy_sol_types::{sol, SolCall};
 use outbe_credis::CredisContract;
 use outbe_credisfactory::precompile::ICredisFactory;
-use outbe_gratis::enclave_client::test_enclave as gratis_enclave;
-use outbe_gratis::{decrypt_pledged, derive_account_keys, derive_view_key, modify_mac};
-use outbe_gratis::{GratisOp, ModifyAuth};
+use outbe_credisfactory::{CredisFactoryContract, CredisReservation};
 use outbe_oracle::schema::OracleContract;
 use outbe_primitives::storage::{
     gas::PRECOMPILE_BASE_GAS, hashmap::HashMapStorageProvider, StorageHandle,
 };
-use outbe_system_common::addresses::VAULT_ROUTER_ADDRESS;
+use outbe_system_common::addresses::CREDIS_FACTORY_ADDRESS;
 use outbe_system_common::time::timestamp_to_date_key;
 use outbe_system_common::units::{checked_protocol_to_native, SCALE_1E6_U256};
-use outbe_vaultrouter::{CredisReservation, VaultRouterContract};
 
 use super::support::{capture_execution, elapsed_ns};
 use crate::{
@@ -38,6 +35,8 @@ const ASSET: Address = Address::new([
 sol! {
     interface IERC20Metadata {
         function decimals() external view returns (uint8);
+        function transfer(address to, uint256 amount) external returns (bool);
+        function transferFrom(address from, address to, uint256 amount) external returns (bool);
     }
 }
 
@@ -53,7 +52,6 @@ impl CredisScenario {
 pub struct PreparedCredis {
     provider: HashMapStorageProvider,
     reservation_id: U256,
-    pledge: Vec<u8>,
 }
 
 fn pledge_stables() -> U256 {
@@ -70,28 +68,6 @@ fn wcoen_minor() -> U256 {
 
 fn oracle_rate() -> U256 {
     U256::from(2) * SCALE_1E6_U256
-}
-
-fn chain_identity() -> B256 {
-    B256::from(U256::from(CHAIN_ID))
-}
-
-fn auth(op: GratisOp, amount: U256, nonce: u64) -> ModifyAuth {
-    let modify_key = derive_account_keys(&gratis_enclave::state_key(), ALICE)
-        .expect("benchmark Gratis modify key derives");
-    ModifyAuth {
-        mac: modify_mac(
-            &modify_key,
-            &outbe_gratis::ModifyOperation {
-                account: ALICE,
-                op,
-                amount,
-                op_nonce: nonce,
-                chain_id: chain_identity(),
-            },
-        ),
-        op_nonce: nonce,
-    }
 }
 
 fn iso_word(iso: u16) -> Bytes {
@@ -112,13 +88,6 @@ fn seed_world(storage: StorageHandle<'_>) -> Result<U256, String> {
         CCA,
         outbe_ccaregistry::constants::BOND_REQUIREMENT,
         "Test CCA".into(),
-    )
-    .map_err(|error| error.to_string())?;
-    outbe_gratis::api::mint(
-        storage.clone(),
-        ALICE,
-        pledge_cost(),
-        auth(GratisOp::Mint, pledge_cost(), 0),
     )
     .map_err(|error| error.to_string())?;
     outbe_oracle::api::register_pair(storage.clone(), outbe_oracle::api::DAY_TYPE_PAIR)
@@ -146,21 +115,26 @@ fn seed_world(storage: StorageHandle<'_>) -> Result<U256, String> {
         .map_err(|error| error.to_string())?;
     let reservation_day = timestamp_to_date_key(CREATED_AT);
 
-    let contract = VaultRouterContract::new(storage.clone());
+    let contract = CredisFactoryContract::new(storage.clone());
     let profile = outbe_credis::config::read(&storage).map_err(|error| error.to_string())?;
     let reservation_id = U256::from(1);
     contract
-        .hold_credis_reservation(&CredisReservation {
+        .reservations
+        .create(&CredisReservation {
             id: reservation_id,
             asset: ASSET,
             amount_minor: pledge_stables(),
-            credis_owner: ALICE,
+            owner: ALICE,
             cca: CCA,
-            vault: Address::repeat_byte(0x77),
             expires_at: CREATED_AT + 15 * 60,
-            gratis_minor: pledge_cost(),
+            collateral_minor: wcoen_minor(),
             snapshot_id: U256::from(17),
             entry_price_minor: oracle_rate(),
+            call_price_minor: outbe_credisfactory::rules::compute_call_price(
+                oracle_rate(),
+                profile.call_rate,
+            )
+            .map_err(|error| error.to_string())?,
             policy_rate: U256::from(43_000),
             issuance_currency: ISSUANCE_ISO,
             asset_decimals: 6,
@@ -174,13 +148,12 @@ fn seed_world(storage: StorageHandle<'_>) -> Result<U256, String> {
             sub_series: outbe_credis::CredisContract::sub_series_of(CREATED_AT),
             call_start_day: outbe_system_common::time::first_full_day(CREATED_AT)
                 .expect("date step"),
-            call_rate: profile.call_rate,
             call_window_seconds: profile.call_window_seconds,
             call_threshold_seconds: profile.call_threshold_seconds,
             call_notice_period_seconds: profile.call_notice_period_seconds,
-            wcoen_minor: wcoen_minor(),
             cca_receiver: CCA,
             omnibus: Address::repeat_byte(0x0b),
+            payer: Address::ZERO,
         })
         .map_err(|error| error.to_string())?;
     Ok(reservation_id)
@@ -192,35 +165,38 @@ impl BenchmarkScenario for CredisScenario {
     fn metadata(&self) -> ScenarioMetadata {
         ScenarioMetadata::new(
             "credis/create/request/marginal",
-            "Credis issue (real confidential state, marginal child calls)",
+            "Credis issue (collateral as the value, marginal child calls)",
             ExecutionClass::UserTransaction,
             Profile::Single,
         )
-        .with_crypto_mode(CryptoMode::PortableInProcess)
+        .with_crypto_mode(CryptoMode::None)
     }
 
     fn prepare(&self, _profile: Profile) -> Result<Self::Prepared, String> {
-        gratis_enclave::install();
         let mut provider = HashMapStorageProvider::new(CHAIN_ID);
         provider.set_timestamp(U256::from(CREATED_AT));
         provider.set_block_number(BLOCK_NUMBER);
         provider.enable_sub_call_stub();
-        provider.stub_sub_call_at(
-            VAULT_ROUTER_ADDRESS,
-            Bytes::from(pledge_stables().to_be_bytes::<32>()),
-        );
         provider.stub_sub_call_at(ASSET, iso_word(ISSUANCE_ISO));
+        // The transfers of the payment and of the amount of the vault succeed.
+        for selector in [
+            IERC20Metadata::transferCall::SELECTOR,
+            IERC20Metadata::transferFromCall::SELECTOR,
+        ] {
+            provider.stub_sub_call_at_selector(ASSET, selector, iso_word(1));
+        }
         provider.stub_sub_call_at_selector(
             ASSET,
             IERC20Metadata::decimalsCall::SELECTOR,
             iso_word(6),
         );
         let reservation_id = StorageHandle::enter(&mut provider, seed_world)?;
-        let pledge = gratis_enclave::sealed_pledge(ALICE, pledge_cost(), reservation_id, CHAIN_ID);
+        // The escrow holds the COEN of the CCA, and the payable route has put the value of
+        // the command, the collateral, into the factory.
+        provider.set_balance(CREDIS_FACTORY_ADDRESS, wcoen_minor() + wcoen_minor());
         Ok(PreparedCredis {
             provider,
             reservation_id,
-            pledge,
         })
     }
 
@@ -232,13 +208,12 @@ impl BenchmarkScenario for CredisScenario {
         let event_offset = provider.get_ordered_events().len();
         let calldata = ICredisFactory::issueCredisCall {
             credisReservationId: prepared.reservation_id,
-            pledge: prepared.pledge.clone().into(),
         }
         .abi_encode();
 
         let started = Instant::now();
         let output = StorageHandle::enter(&mut provider, |storage| {
-            outbe_credisfactory::precompile::dispatch(storage, &calldata, ALICE, U256::ZERO)
+            outbe_credisfactory::precompile::dispatch(storage, &calldata, ALICE, wcoen_minor())
                 .map_err(|error| error.to_string())
         })?;
         let latency_ns = elapsed_ns(started);
@@ -255,24 +230,16 @@ impl BenchmarkScenario for CredisScenario {
             "credis_factory",
         )?;
 
-        let (record, pledged) = StorageHandle::enter(&mut provider, |storage| {
-            let record = CredisContract::new(storage.clone())
+        let record = StorageHandle::enter(&mut provider, |storage| {
+            CredisContract::new(storage)
                 .get_credis(decoded.credisId)
-                .map_err(|error| error.to_string())?;
-            let view_key = derive_view_key(&gratis_enclave::state_key(), ALICE)
-                .map_err(|error| error.to_string())?;
-            let blob =
-                outbe_gratis::api::pledged_ct(storage, ALICE).map_err(|error| error.to_string())?;
-            let pledged =
-                decrypt_pledged(&view_key, ALICE, &blob).map_err(|error| error.to_string())?;
-            Ok::<_, String>((record, pledged))
+                .map_err(|error| error.to_string())
         })?;
         if record.owner != ALICE
-            || record.pledge_account != ALICE
-            || pledged != pledge_cost()
+            || record.outstanding_collateral_minor != wcoen_minor()
             || decoded.amountMinor != pledge_stables()
         {
-            return Err("Credis request postcondition does not match the sealed pledge".to_owned());
+            return Err("Credis request postcondition does not match the reservation".to_owned());
         }
 
         let calldata_stats = CalldataStats::ethereum(&calldata);
@@ -313,8 +280,7 @@ impl BenchmarkScenario for CredisScenario {
                 .with_latency("chain.credis.request_marginal", latency_ns)
                 .with_calldata(calldata_stats)
                 .with_postcondition("credis.created", "true")
-                .with_postcondition("credis.source_recorded", "true")
-                .with_postcondition("credis.collateral_pledged", "true")
+                .with_postcondition("credis.collateral_recorded", "true")
                 .with_postcondition("credis.child_frame_gas_included", "false")
                 .with_postcondition("credis.credis_id", decoded.credisId.to_string());
         observation.storage = captured.storage;

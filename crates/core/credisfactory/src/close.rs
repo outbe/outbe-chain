@@ -1,5 +1,5 @@
-//! Closes the called groups whose settlement window lapsed, earliest deadline first,
-//! and hands their Credis to the forfeit pass.
+//! Closes the called groups whose settlement window lapsed, earliest deadline first. A close
+//! burns the sum of the outstanding collateral of its group into the Promis Limit, one time.
 
 use alloy_primitives::B256;
 use outbe_core_common::deadline_queue::{self, DeadlineHandler, Due};
@@ -57,16 +57,19 @@ impl DeadlineHandler<B256> for CredisClose<'_> {
         Ok(group)
     }
 
-    /// Forfeits the group's Credis at once. Each one's Gratis burns and returns to the
-    /// Promis reserve together, in the forfeit pass.
+    /// Forfeits the Credis of the group at once: burns the sum of their outstanding
+    /// collateral from the Credis module and adds it to the Promis Limit. The records stay
+    /// until `cleanupCredis`.
+    ///
+    /// NB: a close has no CCA of each Credis, so it does not report the forfeit to the CCA
+    /// registry. Only an owner forfeit does.
     fn handle_member(&mut self, group: B256, _member: B256) -> Result<()> {
         let sub_series = self.credis.group_sub_series(group)?;
         let reference_currency = self.credis.group_currency.read(&group)?;
-        if self.credis.group_member_count(group)? == 0 {
-            self.credis.remove_called(group)?;
-        } else {
-            self.credis.hand_to_forfeit(group)?;
-        }
+        let now = self.credis.storage.now_secs()?;
+        let collateral = self.credis.close_group(group, now)?;
+        outbe_promislimit::PromisLimitContract::new(self.credis.storage.clone())
+            .burn(outbe_promislimit::BurnSource::CredisCollateral, collateral)?;
         for sub in sub_series {
             emit(
                 &self.credis.storage,

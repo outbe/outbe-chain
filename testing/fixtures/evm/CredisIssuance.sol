@@ -40,6 +40,13 @@ contract CredisIssuance {
         balanceOf[to] += amount;
         return true;
     }
+    function previewWithdraw(uint256 assets) external pure returns (uint256) { return assets; }
+    function withdraw(uint256 assets, address receiver, address onBehalf) external returns (uint256) {
+        require(mode != 3, "VAULT_FAILED");
+        balanceOf[onBehalf] -= assets;
+        require(CredisIssuance(ASSET).transfer(receiver, assets));
+        return assets;
+    }
     function deposit(uint256 amount, address onBehalf) external returns (uint256) {
         require(mode != 3, "VAULT_FAILED");
         require(CredisIssuance(ASSET).transferFrom(msg.sender, address(this), amount));

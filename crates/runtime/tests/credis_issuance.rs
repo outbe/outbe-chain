@@ -1,32 +1,25 @@
-//! Real issue by the cash account with stateful ERC-20/vault calls and a sealed pledge.
-use alloy_primitives::{Address, Bytes, B256, U256};
-use alloy_sol_types::{sol, SolCall, SolEvent};
-use evm2::evm::{CacheDB, EmptyDB};
-use outbe_core_common::addresses::WCOEN_ADDRESS;
+//! Real reservation, payment, issue and cancel of a Credis, with stateful ERC-20 and vault
+//! calls. The COEN of the CCA is the value of `createCredisReservation`, and the collateral
+//! is the value of `issueCredis`. A real PayNote proof settles a Credis.
+use alloy_primitives::{Address, Bytes, U256};
+use alloy_sol_types::{sol, SolCall};
+use evm2::evm::{AccountInfo, CacheDB, EmptyDB};
 use outbe_credisfactory::precompile::ICredisFactory;
 use outbe_evm::test_support::{install_code, runtime_code, seed_storage, EvmWorld};
-use outbe_gratis::enclave_client::test_enclave;
-use outbe_gratis::precompile::IGratis;
-use outbe_gratis::{
-    decrypt_balance, decrypt_pledged, derive_account_keys, derive_view_key, modify_mac,
-};
-use outbe_gratis::{GratisOp, ModifyAuth};
-use outbe_oracle::{
-    schema::OracleContract,
-    test_support::{publish_day_type_rate, record_finalized_day_vwap},
-};
-use outbe_primitives::{
-    chain::CHAIN_ID,
-    storage::{StorageHandle, SubCallInput, SubCallStatus},
-};
+use outbe_oracle::{api::AddressPair, schema::OracleContract};
+use outbe_paynote::api::{settlement_context, withdraw_context, SettlementDomain};
+use outbe_paynote::precompile::IPayNote;
+use outbe_paynote::test_support::{change_note, deposit_call, spend_proof};
+use outbe_primitives::chain::CHAIN_ID;
+use outbe_primitives::storage::{StorageHandle, SubCallInput, SubCallOutput, SubCallStatus};
 use outbe_system_common::addresses::{
-    CCA_REGISTRY_ADDRESS, CREDIS_FACTORY_ADDRESS, GRATIS_ADDRESS, VAULT_ROUTER_ADDRESS,
+    CCA_REGISTRY_ADDRESS, CREDIS_ADDRESS, CREDIS_FACTORY_ADDRESS, PAYNOTE_ADDRESS,
+    VAULT_ROUTER_ADDRESS,
 };
-use outbe_system_common::time::{previous_date_key, timestamp_to_date_key};
 use outbe_vaultrouter::{
     precompile::IVaultRouter,
     test_support::{register_source, register_target},
-    CredisReservation, VaultRouterContract,
+    VaultRouterContract,
 };
 
 sol! {
@@ -38,14 +31,23 @@ sol! {
         function balanceOf(address account) external view returns (uint256);
     }
 }
+/// The account that sets the fixtures up.
 const OWNER: Address = Address::new([0x11; 20]);
+/// The CCA. It is also its own receiving account.
 const CCA: Address = Address::new([0x22; 20]);
 const ASSET: Address = Address::new([0x33; 20]);
+/// The owner of the reservation and of the Credis.
 const ACCOUNT: Address = Address::new([0x44; 20]);
 const VAULT: Address = Address::new([0x55; 20]);
 const OMNIBUS: Address = Address::new([0x66; 20]);
+/// A payer that is not the owner.
+const PAYER: Address = Address::new([0x77; 20]);
 const AMOUNT: u64 = 2_000_000;
 const NOW: u64 = 1_700_000_000;
+/// COEN in USD, scale 1e6. The amount of 2 USD costs one COEN.
+const PRICE: u64 = 2_000_000;
+/// What the CCA sends above the COEN quantity.
+const EXTRA: u64 = 5;
 
 macro_rules! call {
     ($evm:expr, $caller:expr, $target:expr, $value:expr, $call:expr) => {{
@@ -67,68 +69,309 @@ struct PaymentObservation {
     credis_id: U256,
     credis_call: outbe_credis::precompile::ICredis::getCredisCall,
     before: Bytes,
-    pledged: Bytes,
+    collateral: U256,
 }
 
-/// Each failure mode of the issue: 0 succeeds; 1 and 2 fail a token transfer; 5 brings a pledge
-/// sealed for another reservation; 6 and 7 change the asset metadata; 8 issues after expiry;
-/// 9 fails the WCOEN transfer to the Credis owner.
+/// The COEN quantity of the reservation: `AMOUNT * 10^24 / (10^6 * PRICE)`, one COEN.
+fn coen() -> U256 {
+    U256::from(10u64).pow(U256::from(18u64))
+}
+
+/// The owner holds the collateral and one unit more, for a value above the collateral.
+fn owner_coen() -> U256 {
+    coen() + U256::ONE
+}
+
+/// Each failure mode of the issue: 0 succeeds; 1 and 2 fail a token transfer; 5 sends a value
+/// one unit below the collateral; 6 and 7 change the asset metadata; 8 issues after expiry;
+/// 10 sends a value one unit above the collateral. Mode 0 runs with the payment in the
+/// escrow and with the payment from the owner.
 #[test]
 fn issue_reverts_as_a_whole_at_each_fault() {
-    for failure in [0, 1, 2, 5, 6, 7, 8, 9] {
-        test_enclave::install();
-        let key = derive_account_keys(&test_enclave::state_key(), OWNER).unwrap();
-        let mut db = issuance_database();
-        seed_storage(&mut db, NOW, OWNER, |storage| {
-            seed_issuance_liquidity(storage.clone())
-                .expect("seed issuance liquidity fixture succeeds");
-            seed_issuance_oracle(storage.clone()).expect("seed issuance oracle fixture succeeds");
-            mint_source_gratis(storage, &key).expect("mint source gratis fixture succeeds");
-        });
-        let mut evm =
-            EvmWorld::new(db, std::sync::Arc::new(outbe_runtime::OutbeRuntime::new())).at(NOW);
-        prepare_issuance_counterparties(&mut evm, failure)
-            .expect("prepare issuance counterparties fixture succeeds");
-        if failure == 8 {
-            let mut block = *evm.evm.block();
-            block.timestamp = U256::from(NOW + 901);
-            evm.evm.set_block(block);
+    let cases = [0, 1, 2, 5, 6, 7, 8, 10]
+        .map(|failure| (failure, false))
+        .into_iter()
+        .chain([(0, true)]);
+    for (failure, funded) in cases {
+        let mut evm = world().expect("world fixture succeeds");
+        reserve(&mut evm).expect("reservation fixture succeeds");
+        if funded {
+            fund(&mut evm).expect("payment fixture succeeds");
         }
-        let pledge = sealed(if failure == 5 { 2 } else { 1 });
-        let out = issue(&mut evm, &pledge, failure == 0).expect("issue fixture succeeds");
-        assert_issuance_state(&mut evm, failure == 0).expect("issue state fixture succeeds");
+        match failure {
+            1 | 2 | 6 | 7 => fixture_call(
+                &mut evm,
+                OWNER,
+                ASSET,
+                IFixture::configureCall {
+                    mode: U256::from(failure),
+                },
+            )
+            .expect("configure fixture succeeds"),
+            8 => {
+                let mut block = *evm.evm.block();
+                block.timestamp = U256::from(NOW + 901);
+                evm.evm.set_block(block);
+            }
+            _ => {}
+        }
+        let value = match failure {
+            5 => coen() - U256::ONE,
+            10 => coen() + U256::ONE,
+            _ => coen(),
+        };
+        let out = issue(&mut evm, value, failure == 0).expect("issue fixture succeeds");
+        assert_issuance_state(&mut evm, failure == 0, funded)
+            .expect("issue state fixture succeeds");
         reset_counterparties(&mut evm).expect("reset counterparties fixture succeeds");
         if failure == 0 {
-            // The reservation is gone, so the same pledge cannot issue twice.
-            issue(&mut evm, &pledge, false).expect("replayed issue fixture succeeds");
+            // The reservation is gone, so the same command cannot issue twice.
+            issue(&mut evm, value, false).expect("replayed issue fixture succeeds");
             settle_successful_issuance(&mut evm, &out)
                 .expect("settle successful issuance fixture succeeds");
         } else if failure != 8 {
             // A failed issue moved nothing, so the same reservation issues on retry.
-            issue(&mut evm, &sealed(1), true).expect("retried issue fixture succeeds");
-            assert_issuance_state(&mut evm, true).expect("retried issue state fixture succeeds");
+            issue(&mut evm, coen(), true).expect("retried issue fixture succeeds");
+            assert_issuance_state(&mut evm, true, funded)
+                .expect("retried issue state fixture succeeds");
         }
-        test_enclave::uninstall();
     }
 }
 
-fn issuance_database() -> CacheDB<EmptyDB> {
+/// A cancel returns the COEN to the CCA, the amount of the vault to the vault and the payment
+/// to its payer. Until the expiry, only the CCA can cancel.
+#[test]
+fn cancel_returns_the_whole_escrow() -> eyre::Result<()> {
+    let mut evm = world()?;
+    reserve(&mut evm)?;
+    fund(&mut evm)?;
+    assert_eq!(
+        token_balance(&mut evm, ASSET, CREDIS_FACTORY_ADDRESS)?,
+        U256::from(2 * AMOUNT)
+    );
+
+    let cancel = ICredisFactory::cancelCredisReservationCall {
+        credisReservationId: U256::ONE,
+    };
+    let refused = call!(
+        evm,
+        ACCOUNT,
+        CREDIS_FACTORY_ADDRESS,
+        U256::ZERO,
+        cancel.clone()
+    );
+    assert!(!succeeded(&refused));
+    let out = call!(evm, CCA, CREDIS_FACTORY_ADDRESS, U256::ZERO, cancel.clone());
+    assert!(succeeded(&out), "{:?}", out.returndata);
+
+    assert_eq!(native_balance(&mut evm, CCA), coen() + U256::from(EXTRA));
+    assert_eq!(native_balance(&mut evm, CREDIS_FACTORY_ADDRESS), U256::ZERO);
+    for (token, account, expected) in [
+        (ASSET, CREDIS_FACTORY_ADDRESS, 0),
+        (ASSET, PAYER, AMOUNT),
+        (ASSET, VAULT, AMOUNT),
+        // The shares of the router in the vault.
+        (VAULT, VAULT_ROUTER_ADDRESS, AMOUNT),
+    ] {
+        assert_eq!(
+            token_balance(&mut evm, token, account)?,
+            U256::from(expected)
+        );
+    }
+    assert!(reservation(&mut evm).asset.is_zero());
+    // The reservation is gone: a second cancel and an issue find nothing.
+    let again = call!(evm, CCA, CREDIS_FACTORY_ADDRESS, U256::ZERO, cancel);
+    assert!(!succeeded(&again));
+    issue(&mut evm, coen(), false)?;
+    assert_eq!(native_balance(&mut evm, ACCOUNT), owner_coen());
+    Ok(())
+}
+
+/// A PayNote settles half of a Credis. Any address relays the proof. The pool routes the
+/// spent amount into the vault and keeps the change as a note, and the Credis module sends
+/// half of the collateral to the owner. A proof for another Credis, a replay, a direct
+/// `redeemPayNote` and a `withdraw` of the same proof fail and spend no note.
+#[test]
+fn a_paynote_settles_half_of_a_credis() -> eyre::Result<()> {
+    let mut evm = world()?;
+    reserve(&mut evm)?;
+    let out = issue(&mut evm, coen(), true)?;
+    let credis_id = ICredisFactory::issueCredisCall::abi_decode_returns(&out.returndata)?.credisId;
+
+    // `PAYER` holds the amount of the asset and puts it into a note.
+    let (amount, half) = (U256::from(AMOUNT), U256::from(AMOUNT / 2));
+    let approve = IFixture::approveCall {
+        spender: PAYNOTE_ADDRESS,
+        amount,
+    };
+    fixture_call(&mut evm, PAYER, ASSET, approve)?;
+    let (deposit, note) = deposit_call(CHAIN_ID, 23, ASSET, amount);
+    let deposited = call!(evm, PAYER, PAYNOTE_ADDRESS, U256::ZERO, deposit);
+    assert!(succeeded(&deposited), "{:?}", deposited.returndata);
+    let mut tree = outbe_paynote::client::new_tree(CHAIN_ID).unwrap();
+    tree.append(note.commitment).unwrap();
+    let nullifier = outbe_zk::codec::field_to_b256(&note.nullifier).unwrap();
+    let bound = |id: U256| {
+        settlement_context(SettlementDomain::Credis, id.into(), U256::ONE, U256::ZERO).unwrap()
+    };
+    let prove = |context| -> Bytes { spend_proof(CHAIN_ID, &tree, 0, &note, context, half).into() };
+    let settle = |proof: Bytes| ICredisFactory::settleCredisWithPayNoteCall {
+        credisId: credis_id,
+        payNoteProof: proof,
+    };
+    let proof = prove(bound(credis_id));
+
+    // None of these moves value or spends the note.
+    let refused = [
+        call!(
+            evm,
+            OWNER,
+            CREDIS_FACTORY_ADDRESS,
+            U256::ZERO,
+            settle(prove(bound(credis_id + U256::ONE)))
+        ),
+        call!(
+            evm,
+            OWNER,
+            CREDIS_FACTORY_ADDRESS,
+            U256::ZERO,
+            settle(prove(withdraw_context(PAYER).unwrap()))
+        ),
+        call!(
+            evm,
+            PAYER,
+            PAYNOTE_ADDRESS,
+            U256::ZERO,
+            IPayNote::redeemPayNoteCall {
+                proof: proof.clone()
+            }
+        ),
+        call!(
+            evm,
+            PAYER,
+            PAYNOTE_ADDRESS,
+            U256::ZERO,
+            IPayNote::withdrawCall {
+                proof: proof.clone(),
+                recipient: PAYER
+            }
+        ),
+    ];
+    for out in &refused {
+        assert!(!succeeded(out));
+    }
+    assert!(!evm.view(OWNER, PAYNOTE_ADDRESS, IPayNote::isSpentCall { nullifier }));
+    assert_eq!(token_balance(&mut evm, ASSET, PAYNOTE_ADDRESS)?, amount);
+    assert_eq!(token_balance(&mut evm, ASSET, VAULT)?, U256::ZERO);
+    assert_eq!(native_balance(&mut evm, CREDIS_ADDRESS), coen());
+
+    // `OWNER` is neither the owner of the Credis nor the holder of the note.
+    let paid = call!(
+        evm,
+        OWNER,
+        CREDIS_FACTORY_ADDRESS,
+        U256::ZERO,
+        settle(proof.clone())
+    );
+    assert!(succeeded(&paid), "{:?}", paid.returndata);
+    let settled =
+        ICredisFactory::settleCredisWithPayNoteCall::abi_decode_returns(&paid.returndata)?;
+    assert_eq!(
+        (settled.settledAmountMinor, settled.settledFeeMinor),
+        (half, U256::ZERO)
+    );
+    assert!(evm.view(OWNER, PAYNOTE_ADDRESS, IPayNote::isSpentCall { nullifier }));
+    let change = change_note(CHAIN_ID, &note, half).unwrap();
+    let commitment = outbe_zk::codec::field_to_b256(&change.commitment).unwrap();
+    assert!(evm.view(
+        OWNER,
+        PAYNOTE_ADDRESS,
+        IPayNote::hasCommitmentCall { commitment }
+    ));
+    // The spend is in the vault, and the change stays in the pool.
+    assert_eq!(token_balance(&mut evm, ASSET, VAULT)?, half);
+    assert_eq!(
+        token_balance(&mut evm, ASSET, PAYNOTE_ADDRESS)?,
+        amount - half
+    );
+    // Half of the collateral is with the owner. The sender of the command got none.
+    let freed = coen() / U256::from(2);
+    assert_eq!(native_balance(&mut evm, CREDIS_ADDRESS), freed);
+    assert_eq!(native_balance(&mut evm, ACCOUNT), owner_coen() + freed);
+    assert_eq!(native_balance(&mut evm, OWNER), U256::ZERO);
+
+    let replay = call!(
+        evm,
+        OWNER,
+        CREDIS_FACTORY_ADDRESS,
+        U256::ZERO,
+        settle(proof)
+    );
+    assert!(!succeeded(&replay));
+    assert_eq!(native_balance(&mut evm, CREDIS_ADDRESS), freed);
+    Ok(())
+}
+
+/// A world where the vault can give the amount, the oracle prices COEN in USD, and each
+/// account holds what its step needs.
+fn world() -> eyre::Result<EvmWorld> {
     let mut db = CacheDB::new(EmptyDB::default());
     let code = runtime_code(include_str!(
         "../../../testing/fixtures/evm/CredisIssuance.hex"
     ));
-    for addr in [ASSET, VAULT, WCOEN_ADDRESS] {
+    for addr in [ASSET, VAULT] {
         install_code(&mut db, addr, &code);
     }
-    db
+    for (account, balance) in [(ACCOUNT, owner_coen()), (CCA, coen() + U256::from(EXTRA))] {
+        db.insert_account_info(
+            &account,
+            AccountInfo {
+                balance,
+                ..Default::default()
+            },
+        );
+    }
+    seed_storage(&mut db, NOW, OWNER, |storage| {
+        seed_liquidity(storage.clone()).expect("seed liquidity fixture succeeds");
+        seed_oracle(storage).expect("seed oracle fixture succeeds");
+    });
+    let mut evm =
+        EvmWorld::new(db, std::sync::Arc::new(outbe_runtime::OutbeRuntime::new())).at(NOW);
+
+    // The vault holds the amount, and the router holds the shares of the vault.
+    for (token, account) in [
+        (ASSET, VAULT),
+        (VAULT, VAULT_ROUTER_ADDRESS),
+        (ASSET, ACCOUNT),
+        (ASSET, PAYER),
+    ] {
+        let amount = U256::from(AMOUNT);
+        fixture_call(
+            &mut evm,
+            OWNER,
+            token,
+            IFixture::mintCall { account, amount },
+        )?;
+    }
+    // A payer approves the factory for the payment. The router approves its vault, as the
+    // registration of a vault does.
+    for (owner, spender) in [
+        (ACCOUNT, CREDIS_FACTORY_ADDRESS),
+        (PAYER, CREDIS_FACTORY_ADDRESS),
+        (VAULT_ROUTER_ADDRESS, VAULT),
+    ] {
+        let amount = U256::MAX;
+        fixture_call(
+            &mut evm,
+            owner,
+            ASSET,
+            IFixture::approveCall { spender, amount },
+        )?;
+    }
+    Ok(evm)
 }
 
-fn wcoen() -> U256 {
-    outbe_system_common::units::checked_protocol_to_native(U256::from(GRATIS))
-        .expect("WCOEN of the fixture fits")
-}
-
-fn seed_issuance_liquidity(storage: StorageHandle<'_>) -> eyre::Result<()> {
+fn seed_liquidity(storage: StorageHandle<'_>) -> eyre::Result<()> {
     storage.increase_balance(
         CCA_REGISTRY_ADDRESS,
         outbe_ccaregistry::constants::BOND_REQUIREMENT,
@@ -151,131 +394,115 @@ fn seed_issuance_liquidity(storage: StorageHandle<'_>) -> eyre::Result<()> {
         CREDIS_FACTORY_ADDRESS,
         IVaultRouter::StablecoinTarget::Credis,
     )?;
-    // The escrow and the WCOEN of the reservation are funded through real ERC20 calls below.
-    let reservation_day = timestamp_to_date_key(NOW);
-    let call_terms = outbe_credis::config::read(&storage)?;
-    router.hold_credis_reservation(&CredisReservation {
-        id: U256::ONE,
-        asset: ASSET,
-        amount_minor: U256::from(AMOUNT),
-        credis_owner: ACCOUNT,
-        cca: CCA,
-        vault: VAULT,
-        expires_at: NOW + 900,
-        gratis_minor: U256::from(GRATIS),
-        snapshot_id: U256::from(17),
-        entry_price_minor: U256::from(2_000_000),
-        policy_rate: U256::from(43_000),
-        issuance_currency: 840,
-        asset_decimals: 6,
-        reference_currency: 840,
-        series_id: outbe_core_common::series_id::SeriesId::for_pair(reservation_day, 840, 840)
-            .expect("series id"),
-        sub_series: outbe_credis::CredisContract::sub_series_of(NOW),
-        call_start_day: outbe_system_common::time::first_full_day(NOW).expect("date step"),
-        call_rate: call_terms.call_rate,
-        call_window_seconds: call_terms.call_window_seconds,
-        call_threshold_seconds: call_terms.call_threshold_seconds,
-        call_notice_period_seconds: call_terms.call_notice_period_seconds,
-        wcoen_minor: wcoen(),
-        cca_receiver: CCA,
-        omnibus: OMNIBUS,
-    })?;
-
+    // The pool routes a spent note into the vault.
+    register_source(
+        &storage,
+        PAYNOTE_ADDRESS,
+        IVaultRouter::StablecoinSource::PayNoteDeposit,
+    )?;
     Ok(())
 }
 
-fn seed_issuance_oracle(storage: StorageHandle<'_>) -> eyre::Result<()> {
-    let price = U256::from(2_000_000);
-    publish_day_type_rate(&storage, price, 1, NOW)?;
+fn seed_oracle(storage: StorageHandle<'_>) -> eyre::Result<()> {
+    let pair = AddressPair::new_coen_to(840);
+    outbe_oracle::api::register_pair(storage.clone(), pair)?;
+    outbe_oracle::test_support::seed_covered_trailing_window(
+        &storage,
+        pair,
+        U256::from(PRICE),
+        U256::ONE,
+    )?;
     let oracle = OracleContract::new(storage.clone());
     oracle.policy_rate.write(&840, U256::from(43_000))?;
-    // A publication time marks the rate as closed.
-    oracle.policy_rate_published_at.write(&840, 1)?;
-    let day = previous_date_key(timestamp_to_date_key(NOW)).expect("date step");
-    record_finalized_day_vwap(&storage, 840, day, price)?;
-
+    oracle.policy_rate_published_at.write(&840, NOW)?;
     Ok(())
 }
 
-const GRATIS: u64 = 1_000_000;
-
-fn source_auth(
-    key: &outbe_tee::resident::AccountKeysHandle,
-    op: GratisOp,
-    op_nonce: u64,
-) -> ModifyAuth {
-    ModifyAuth {
-        mac: modify_mac(
-            key,
-            &outbe_gratis::ModifyOperation {
-                account: OWNER,
-                op,
-                amount: U256::from(GRATIS),
-                op_nonce,
-                chain_id: B256::from(U256::from(CHAIN_ID)),
-            },
-        ),
-        op_nonce,
-    }
+fn succeeded(out: &SubCallOutput) -> bool {
+    matches!(out.status, SubCallStatus::Success)
 }
 
-fn mint_source_gratis(
-    storage: StorageHandle<'_>,
-    key: &outbe_tee::resident::AccountKeysHandle,
-) -> eyre::Result<()> {
-    outbe_gratis::api::mint(
-        storage,
-        OWNER,
-        U256::from(GRATIS),
-        source_auth(key, GratisOp::Mint, 0),
-    )?;
-
-    Ok(())
-}
-
-/// The pledge of the main account for `credis_reservation_id`, sealed as a wallet seals it.
-fn sealed(credis_reservation_id: u64) -> Bytes {
-    test_enclave::sealed_pledge(
-        OWNER,
-        U256::from(GRATIS),
-        U256::from(credis_reservation_id),
-        CHAIN_ID,
-    )
-    .into()
-}
-
-fn pledged_blob(evm: &mut EvmWorld) -> eyre::Result<Bytes> {
-    Ok(call!(
+/// The CCA makes reservation 1 for `ACCOUNT` with more value than the COEN quantity. The
+/// factory keeps exactly the quantity and the amount of the vault.
+fn reserve(evm: &mut EvmWorld) -> eyre::Result<()> {
+    let create = ICredisFactory::createCredisReservationCall {
+        owner: ACCOUNT,
+        asset: ASSET,
+        amountMinor: U256::from(AMOUNT),
+        referenceCurrency: 840,
+        ccaReceiver: CCA,
+        omnibus: OMNIBUS,
+    };
+    // A value below the COEN quantity reverts and keeps nothing.
+    let short = call!(
         evm,
-        OWNER,
-        GRATIS_ADDRESS,
-        U256::ZERO,
-        IGratis::pledgedOfCall { account: OWNER }
-    )
-    .returndata)
-}
-
-/// The main account's decrypted liquid and pledged Gratis.
-fn source_gratis(evm: &mut EvmWorld) -> eyre::Result<(U256, U256)> {
-    let view_key = derive_view_key(&test_enclave::state_key(), OWNER)?;
-    let liquid = call!(
-        evm,
-        OWNER,
-        GRATIS_ADDRESS,
-        U256::ZERO,
-        IGratis::balanceOfCall { account: OWNER }
+        CCA,
+        CREDIS_FACTORY_ADDRESS,
+        coen() - U256::ONE,
+        create.clone()
     );
-    let liquid = IGratis::balanceOfCall::abi_decode_returns(&liquid.returndata)?;
-    let pledged = IGratis::pledgedOfCall::abi_decode_returns(&pledged_blob(evm)?)?;
-    Ok((
-        decrypt_balance(&view_key, OWNER, &liquid)?,
-        if pledged.is_empty() {
-            U256::ZERO
-        } else {
-            decrypt_pledged(&view_key, OWNER, &pledged)?
+    assert!(!succeeded(&short));
+    assert_eq!(native_balance(evm, CCA), coen() + U256::from(EXTRA));
+    assert_eq!(token_balance(evm, ASSET, VAULT)?, U256::from(AMOUNT));
+
+    let out = call!(
+        evm,
+        CCA,
+        CREDIS_FACTORY_ADDRESS,
+        coen() + U256::from(EXTRA),
+        create
+    );
+    assert!(succeeded(&out), "{:?}", out.returndata);
+    assert_eq!(
+        ICredisFactory::createCredisReservationCall::abi_decode_returns(&out.returndata)?,
+        U256::ONE
+    );
+    // The rest of the value is back with the CCA.
+    assert_eq!(native_balance(evm, CCA), U256::from(EXTRA));
+    assert_eq!(native_balance(evm, CREDIS_FACTORY_ADDRESS), coen());
+    assert_eq!(
+        token_balance(evm, ASSET, CREDIS_FACTORY_ADDRESS)?,
+        U256::from(AMOUNT)
+    );
+    assert_eq!(token_balance(evm, ASSET, VAULT)?, U256::ZERO);
+    let held = reservation(evm);
+    assert_eq!((held.owner, held.cca), (ACCOUNT, CCA));
+    assert_eq!(held.collateralMinor, coen());
+    assert_eq!(held.entryPriceMinor, U256::from(PRICE));
+    assert_eq!(held.expiresAt, NOW + 900);
+    assert!(held.payer.is_zero());
+    Ok(())
+}
+
+/// `PAYER` pays the payment of reservation 1 into the escrow. One reservation takes one
+/// payment.
+fn fund(evm: &mut EvmWorld) -> eyre::Result<()> {
+    let fund = ICredisFactory::fundCredisReservationCall {
+        credisReservationId: U256::ONE,
+    };
+    let out = call!(evm, PAYER, CREDIS_FACTORY_ADDRESS, U256::ZERO, fund.clone());
+    assert!(succeeded(&out), "{:?}", out.returndata);
+    assert_eq!(reservation(evm).payer, PAYER);
+    let again = call!(evm, ACCOUNT, CREDIS_FACTORY_ADDRESS, U256::ZERO, fund);
+    assert!(!succeeded(&again));
+    Ok(())
+}
+
+fn reservation(evm: &mut EvmWorld) -> ICredisFactory::CredisReservation {
+    evm.view(
+        OWNER,
+        CREDIS_FACTORY_ADDRESS,
+        ICredisFactory::getCredisReservationCall {
+            credisReservationId: U256::ONE,
         },
-    ))
+    )
+}
+
+fn native_balance(evm: &mut EvmWorld, account: Address) -> U256 {
+    evm.evm
+        .state_mut()
+        .account(&account)
+        .map_or(U256::ZERO, |account| account.balance())
 }
 
 fn fixture_call(
@@ -285,73 +512,12 @@ fn fixture_call(
     call: impl SolCall,
 ) -> eyre::Result<()> {
     let out = call!(evm, caller, target, U256::ZERO, call);
-    assert!(matches!(out.status, SubCallStatus::Success));
-    Ok(())
-}
-
-fn prepare_issuance_counterparties(evm: &mut EvmWorld, failure: u64) -> eyre::Result<()> {
-    for (account, amount) in [(ACCOUNT, AMOUNT), (VAULT_ROUTER_ADDRESS, AMOUNT)] {
-        fixture_call(
-            evm,
-            OWNER,
-            ASSET,
-            IFixture::mintCall {
-                account,
-                amount: U256::from(amount),
-            },
-        )?;
-    }
-    fixture_call(
-        evm,
-        OWNER,
-        WCOEN_ADDRESS,
-        IFixture::mintCall {
-            account: VAULT_ROUTER_ADDRESS,
-            amount: wcoen(),
-        },
-    )?;
-    fixture_call(
-        evm,
-        ACCOUNT,
-        ASSET,
-        IFixture::approveCall {
-            spender: VAULT_ROUTER_ADDRESS,
-            amount: U256::MAX,
-        },
-    )?;
-    fixture_call(
-        evm,
-        VAULT_ROUTER_ADDRESS,
-        ASSET,
-        IFixture::approveCall {
-            spender: VAULT,
-            amount: U256::MAX,
-        },
-    )?;
-    if failure == 9 {
-        fixture_call(
-            evm,
-            OWNER,
-            WCOEN_ADDRESS,
-            IFixture::configureCall { mode: U256::ONE },
-        )?;
-    }
-    if [1, 2, 6, 7].contains(&failure) {
-        fixture_call(
-            evm,
-            OWNER,
-            ASSET,
-            IFixture::configureCall {
-                mode: U256::from(failure),
-            },
-        )?;
-    }
-
+    assert!(succeeded(&out));
     Ok(())
 }
 
 fn reset_counterparties(evm: &mut EvmWorld) -> eyre::Result<()> {
-    for target in [ASSET, VAULT, WCOEN_ADDRESS] {
+    for target in [ASSET, VAULT] {
         call!(
             evm,
             OWNER,
@@ -364,22 +530,17 @@ fn reset_counterparties(evm: &mut EvmWorld) -> eyre::Result<()> {
     Ok(())
 }
 
-fn issue(
-    evm: &mut EvmWorld,
-    pledge: &Bytes,
-    succeeds: bool,
-) -> eyre::Result<outbe_primitives::storage::SubCallOutput> {
+/// `ACCOUNT` sends `issueCredis` for reservation 1 with `value` as the collateral.
+fn issue(evm: &mut EvmWorld, value: U256, succeeds: bool) -> eyre::Result<SubCallOutput> {
     let issue = ICredisFactory::issueCredisCall {
         credisReservationId: U256::ONE,
-        pledge: pledge.clone(),
     };
-    assert!(!matches!(
-        call!(evm, CCA, CREDIS_FACTORY_ADDRESS, U256::ZERO, issue.clone()).status,
-        SubCallStatus::Success
-    ));
-    let out = call!(evm, ACCOUNT, CREDIS_FACTORY_ADDRESS, U256::ZERO, issue);
+    // Only the owner that the reservation names can issue.
+    let refused = call!(evm, CCA, CREDIS_FACTORY_ADDRESS, U256::ZERO, issue.clone());
+    assert!(!succeeded(&refused));
+    let out = call!(evm, ACCOUNT, CREDIS_FACTORY_ADDRESS, value, issue);
     assert_eq!(
-        matches!(out.status, SubCallStatus::Success),
+        succeeded(&out),
         succeeds,
         "{:?} {}",
         out.status,
@@ -402,46 +563,47 @@ fn token_balance(evm: &mut EvmWorld, token: Address, account: Address) -> eyre::
     )?)
 }
 
-fn assert_issuance_state(evm: &mut EvmWorld, issued: bool) -> eyre::Result<()> {
+/// The four amounts of the issue. An issue that failed moved none of them.
+fn assert_issuance_state(evm: &mut EvmWorld, issued: bool, funded: bool) -> eyre::Result<()> {
     let moved = |amount: u64| if issued { amount } else { 0 };
-    for (account, expected) in [
-        (ACCOUNT, AMOUNT - moved(AMOUNT)),
+    // The escrow of an open reservation: the amount of the vault, and the payment if funded.
+    let escrow = match (issued, funded) {
+        (true, _) => 0,
+        (false, true) => 2 * AMOUNT,
+        (false, false) => AMOUNT,
+    };
+    // The payment comes from the escrow of a funded reservation, else from the owner.
+    let (account, payer) = if funded {
+        (AMOUNT, 0)
+    } else {
+        (AMOUNT - moved(AMOUNT), AMOUNT)
+    };
+    for (holder, expected) in [
+        (ACCOUNT, account),
+        (PAYER, payer),
         (CCA, moved(AMOUNT)),
         (OMNIBUS, moved(AMOUNT)),
-        (VAULT_ROUTER_ADDRESS, AMOUNT - moved(AMOUNT)),
+        (CREDIS_FACTORY_ADDRESS, escrow),
+        (VAULT_ROUTER_ADDRESS, 0),
         (VAULT, 0),
     ] {
-        assert_eq!(token_balance(evm, ASSET, account)?, U256::from(expected));
+        assert_eq!(
+            token_balance(evm, ASSET, holder)?,
+            U256::from(expected),
+            "{holder}"
+        );
     }
-    let wcoen_moved = if issued { wcoen() } else { U256::ZERO };
-    assert_eq!(token_balance(evm, WCOEN_ADDRESS, ACCOUNT)?, wcoen_moved);
+    let coen_moved = if issued { coen() } else { U256::ZERO };
+    // The owner sent the collateral and got the COEN of the CCA from the escrow: the same
+    // quantity. A command that failed returned its value.
+    assert_eq!(native_balance(evm, ACCOUNT), owner_coen());
     assert_eq!(
-        token_balance(evm, WCOEN_ADDRESS, VAULT_ROUTER_ADDRESS)?,
-        wcoen() - wcoen_moved
+        native_balance(evm, CREDIS_FACTORY_ADDRESS),
+        coen() - coen_moved
     );
-    let reservation = call!(
-        evm,
-        OWNER,
-        VAULT_ROUTER_ADDRESS,
-        U256::ZERO,
-        IVaultRouter::getCredisReservationCall {
-            credisReservationId: U256::ONE
-        }
-    );
-    let held = IVaultRouter::getCredisReservationCall::abi_decode_returns(&reservation.returndata)?;
-    assert_eq!(held.amountMinor.is_zero(), issued);
-    let pledged = if issued {
-        U256::from(GRATIS)
-    } else {
-        U256::ZERO
-    };
-    assert_eq!(source_gratis(evm)?, (U256::from(GRATIS) - pledged, pledged));
-    let redeemed = evm
-        .logs()
-        .iter()
-        .filter(|log| IVaultRouter::CredisReservationRedeemed::decode_log_data(&log.data).is_ok())
-        .count();
-    assert_eq!(redeemed, usize::from(issued));
+    assert_eq!(reservation(evm).asset.is_zero(), issued);
+    // The Credis module holds the collateral.
+    assert_eq!(native_balance(evm, CREDIS_ADDRESS), coen_moved);
 
     Ok(())
 }
@@ -473,10 +635,7 @@ fn assert_payment_rollback(
             amountCapMinor: U256::from(1_000_000)
         }
     );
-    assert!(
-        !matches!(payment.status, SubCallStatus::Success),
-        "payment mode {mode} must roll back"
-    );
+    assert!(!succeeded(&payment), "payment mode {mode} must roll back");
     if mode == 9 {
         assert!(
             String::from_utf8_lossy(&payment.returndata)
@@ -486,7 +645,7 @@ fn assert_payment_rollback(
         );
     }
     assert_eq!(evm.logs().len(), logs);
-    assert_payment_credis_and_pledge_unchanged(evm, observation)?;
+    assert_payment_credis_and_collateral_unchanged(evm, observation)?;
     assert_payment_token_balances(evm)?;
     call!(
         evm,
@@ -499,12 +658,8 @@ fn assert_payment_rollback(
     Ok(())
 }
 
-fn settle_successful_issuance(
-    evm: &mut EvmWorld,
-    out: &outbe_primitives::storage::SubCallOutput,
-) -> eyre::Result<()> {
+fn settle_successful_issuance(evm: &mut EvmWorld, out: &SubCallOutput) -> eyre::Result<()> {
     use outbe_credis::precompile::ICredis;
-    use outbe_system_common::addresses::CREDIS_ADDRESS;
     let credis_id = ICredisFactory::issueCredisCall::abi_decode_returns(&out.returndata)?.credisId;
     call!(
         evm,
@@ -527,12 +682,13 @@ fn settle_successful_issuance(
         credisId: credis_id,
     };
     let before = call!(evm, OWNER, CREDIS_ADDRESS, U256::ZERO, credis_call.clone()).returndata;
-    let pledged = pledged_blob(evm)?;
+    let collateral = native_balance(evm, CREDIS_ADDRESS);
+    let owner_coen = native_balance(evm, ACCOUNT);
     let payment = PaymentObservation {
         credis_id,
         credis_call,
         before,
-        pledged,
+        collateral,
     };
     for mode in [1, 2, 3, 9] {
         assert_payment_rollback(evm, mode, &payment)?;
@@ -548,22 +704,20 @@ fn settle_successful_issuance(
             amountCapMinor: U256::from(1_000_000)
         }
     );
-    assert!(
-        matches!(paid.status, SubCallStatus::Success),
-        "{:?}",
-        paid.returndata
-    );
-    let half = U256::from(GRATIS / 2);
-    assert_eq!(source_gratis(evm)?, (half, half));
+    assert!(succeeded(&paid), "{:?}", paid.returndata);
+    // Half of the amount is settled, so half of the collateral is free: the Credis module
+    // sent it to the owner as native COEN. The payer got none of it.
+    let half = coen() / U256::from(2);
+    assert_eq!(native_balance(evm, CREDIS_ADDRESS), half);
+    assert_eq!(native_balance(evm, ACCOUNT), owner_coen + half);
 
     Ok(())
 }
 
-fn assert_payment_credis_and_pledge_unchanged(
+fn assert_payment_credis_and_collateral_unchanged(
     evm: &mut EvmWorld,
     observation: &PaymentObservation,
 ) -> eyre::Result<()> {
-    use outbe_system_common::addresses::CREDIS_ADDRESS;
     assert_eq!(
         call!(
             evm,
@@ -575,7 +729,7 @@ fn assert_payment_credis_and_pledge_unchanged(
         .returndata,
         observation.before
     );
-    assert_eq!(pledged_blob(evm)?, observation.pledged);
+    assert_eq!(native_balance(evm, CREDIS_ADDRESS), observation.collateral);
 
     Ok(())
 }

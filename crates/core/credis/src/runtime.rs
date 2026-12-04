@@ -28,7 +28,7 @@ pub fn settlement_deadline(credis: &CredisView) -> u64 {
 }
 
 /// The state a reader sees at `now`: a Called Credis past its deadline reads Forfeited
-/// until the forfeit pass deletes it.
+/// until its cleanup deletes it.
 pub fn effective_state(record: &CredisView, now: u64) -> Result<CredisState> {
     use outbe_core_common::settlement::RightState;
     Ok(
@@ -46,7 +46,7 @@ pub fn effective_state(record: &CredisView, now: u64) -> Result<CredisState> {
     )
 }
 
-/// Where a Credis's amount and Gratis went, as a reader sees it at `now`.
+/// Where a Credis's amount and collateral went, as a reader sees it at `now`.
 /// Past the deadline its remainders are what is written off and burned, and nothing is
 /// outstanding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,9 +54,9 @@ pub struct Outcome {
     pub outstanding_amount_minor: U256,
     pub settled_amount_minor: U256,
     pub forfeited_amount_minor: U256,
-    pub outstanding_gratis_minor: U256,
-    pub unpledged_gratis_minor: U256,
-    pub forfeited_gratis_minor: U256,
+    pub outstanding_collateral_minor: U256,
+    pub freed_collateral_minor: U256,
+    pub forfeited_collateral_minor: U256,
 }
 
 pub fn outcome(record: &CredisView, now: u64) -> Result<Outcome> {
@@ -64,26 +64,26 @@ pub fn outcome(record: &CredisView, now: u64) -> Result<Outcome> {
         .amount_minor
         .checked_sub(record.outstanding_amount_minor)
         .ok_or(CredisError::ArithmeticOverflow)?;
-    let unpledged_gratis_minor = record
-        .gratis_minor
-        .checked_sub(record.outstanding_gratis_minor)
+    let freed_collateral_minor = record
+        .collateral_minor
+        .checked_sub(record.outstanding_collateral_minor)
         .ok_or(CredisError::ArithmeticOverflow)?;
     let forfeited = effective_state(record, now)? == CredisState::Forfeited;
     let (outstanding_amount, forfeited_amount_minor) = match forfeited {
         true => (U256::ZERO, record.outstanding_amount_minor),
         false => (record.outstanding_amount_minor, U256::ZERO),
     };
-    let (outstanding_gratis, forfeited_gratis_minor) = match forfeited {
-        true => (U256::ZERO, record.outstanding_gratis_minor),
-        false => (record.outstanding_gratis_minor, U256::ZERO),
+    let (outstanding_collateral, forfeited_collateral_minor) = match forfeited {
+        true => (U256::ZERO, record.outstanding_collateral_minor),
+        false => (record.outstanding_collateral_minor, U256::ZERO),
     };
     Ok(Outcome {
         outstanding_amount_minor: outstanding_amount,
         settled_amount_minor,
         forfeited_amount_minor,
-        outstanding_gratis_minor: outstanding_gratis,
-        unpledged_gratis_minor,
-        forfeited_gratis_minor,
+        outstanding_collateral_minor: outstanding_collateral,
+        freed_collateral_minor,
+        forfeited_collateral_minor,
     })
 }
 

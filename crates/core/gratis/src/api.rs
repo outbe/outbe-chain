@@ -57,6 +57,10 @@ pub fn burn(
 
 /// Open the sealed pledge of `credis_reservation_id` and pledge `amount` from the main account
 /// it names. Returns that account.
+///
+/// TODO: a Credis is now backed by native COEN from a PayNote, so no module calls
+/// `pledge_sealed`, `release_pledged` or `burn_pledged`. Remove them with their enclave
+/// operations and `pledged_total_supply`.
 pub fn pledge_sealed(
     storage: &StorageHandle<'_>,
     sealed: &[u8],

@@ -65,7 +65,6 @@ fn each_add_and_subtract_emits_its_code_from_the_promis_limit() {
         LimitSource::Nod,
         LimitSource::Intex,
         LimitSource::Gem,
-        LimitSource::Credis,
         LimitSource::GemFactoryPosition,
         LimitSource::AgentReward,
     ];
@@ -78,7 +77,7 @@ fn each_add_and_subtract_emits_its_code_from_the_promis_limit() {
         assert!(contract
             .subtract(LimitTarget::DesisLimit, U256::from(10u64))
             .unwrap());
-        assert_eq!(contract.promis_limit().unwrap(), U256::from(35u64));
+        assert_eq!(contract.promis_limit().unwrap(), U256::from(26u64));
     });
 
     let mut expected: Vec<_> = sources
@@ -198,7 +197,8 @@ fn two_slashes_burn_whole_minors_and_keep_the_rest_on_staking() {
 fn each_burn_code_keeps_its_own_rest_on_its_own_account() {
     use outbe_primitives::addresses::REWARDS_ADDRESS;
     use outbe_system_common::addresses::{
-        GRATIS_FACTORY_ADDRESS, INTEX_FACTORY_ADDRESS, STAKING_ADDRESS, VOTE_ADDRESS,
+        CREDIS_ADDRESS, GRATIS_FACTORY_ADDRESS, INTEX_FACTORY_ADDRESS, STAKING_ADDRESS,
+        VOTE_ADDRESS,
     };
 
     use crate::runtime::BurnSource;
@@ -209,6 +209,7 @@ fn each_burn_code_keeps_its_own_rest_on_its_own_account() {
         (BurnSource::ValidatorStake, STAKING_ADDRESS),
         (BurnSource::ProposalBond, VOTE_ADDRESS),
         (BurnSource::GratisMint, GRATIS_FACTORY_ADDRESS),
+        (BurnSource::CredisCollateral, CREDIS_ADDRESS),
     ];
     let mut storage = HashMapStorageProvider::new(CHAIN_ID);
     for (_, account) in sources {
@@ -231,7 +232,7 @@ fn each_burn_code_keeps_its_own_rest_on_its_own_account() {
             assert_eq!(c.burn_rest(source).unwrap(), U256::from(i));
             assert_eq!(handle.balance(account).unwrap(), U256::ZERO);
         }
-        assert_eq!(c.promis_limit().unwrap(), U256::from(5));
+        assert_eq!(c.promis_limit().unwrap(), U256::from(6));
     });
     assert_eq!(
         promis_limit_logs(&storage),
@@ -240,7 +241,8 @@ fn each_burn_code_keeps_its_own_rest_on_its_own_account() {
             (43, true, U256::ONE),
             (44, true, U256::ONE),
             (45, true, U256::ONE),
-            (47, true, U256::ONE)
+            (47, true, U256::ONE),
+            (24, true, U256::ONE),
         ]
     );
 }

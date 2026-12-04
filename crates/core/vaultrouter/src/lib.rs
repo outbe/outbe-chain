@@ -3,7 +3,6 @@
 //! Registers ERC-4626 vaults per asset and moves funds in and out.
 
 pub mod api;
-pub mod constants;
 pub mod errors;
 pub mod precompile;
 pub mod runtime;
@@ -15,7 +14,7 @@ pub(crate) mod state;
 pub mod test_support;
 pub mod vote_target;
 
-pub use schema::{CredisReservation, VaultRouterContract};
+pub use schema::VaultRouterContract;
 pub use vote_target::VaultRouterVoteTarget;
 
 #[cfg(test)]
