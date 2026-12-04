@@ -4,6 +4,7 @@ use std::{
     collections::BTreeSet,
     fs::{self, File},
     io::{self, Read, Write},
+    os::unix::fs::PermissionsExt,
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -192,6 +193,8 @@ pub fn pack_flavor_archive(
         inner_file.sync_all()?;
     }
 
+    fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o644))
+        .wrap_err_with(|| format!("set archive permissions on {}", tmp_path.display()))?;
     let archive_sha256 = sha256_file_streaming(&tmp_path)?;
     tmp.persist_noclobber(output_archive)
         .map_err(|err| err.error)
