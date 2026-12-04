@@ -46,7 +46,7 @@ fn derive(secret: &B256, label: &str, index: u64) -> Field {
     field_from_be32(&keccak256(preimage).0)
 }
 
-/// The refund key, the `rho` and the ephemeral scalar of the transfer that
+/// The return key, the `rho` and the ephemeral scalar of the transfer that
 /// spends the note under `spend_key`.
 ///
 /// A note is spent once, so each transfer gets its own values, and the sender
@@ -54,7 +54,7 @@ fn derive(secret: &B256, label: &str, index: u64) -> Field {
 pub fn transfer_secrets(spend_key: &Field) -> Result<(Field, Field, Scalar)> {
     let key = word(spend_key)?;
     Ok((
-        derive(&key, "refund", 0),
+        derive(&key, "return", 0),
         derive(&key, "rho", 0),
         base_to_scalar(&derive(&key, "ephemeral", 0)),
     ))

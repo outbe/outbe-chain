@@ -16,7 +16,7 @@ pragma solidity ^0.8.0;
 /// an address that nothing links to them, or let another party send it.
 ///
 /// The signature is over the EIP-712 message
-/// `SetReceiver(string handle,bytes32 recipientPk,bytes32 viewX,bytes32 viewY,address newOwner,uint64 nonce)`
+/// `SetPayNoteReceiver(string handle,bytes32 recipientPk,bytes32 viewX,bytes32 viewY,address newOwner,uint64 nonce)`
 /// with the domain `{name: "PayNoteRegistry", version: "1", chainId, verifyingContract: this pool}`.
 /// `nonce` is the current nonce of the handle, which `getPayNoteReceiver` returns.
 ///

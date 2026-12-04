@@ -1,5 +1,5 @@
 [package]
-name = "paynote_claim"
+name = "paynote_transfer_redeem"
 type = "bin"
 authors = ["outbe"]
 compiler_version = ">=1.0.0"

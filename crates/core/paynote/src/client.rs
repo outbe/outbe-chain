@@ -107,7 +107,7 @@ impl core::fmt::Display for ReceiverBundle {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TransferDetails {
     pub amount: U256,
-    /// The sender's refund serial. The recipient declines into it.
+    /// The sender's return serial. The recipient declines into it.
     pub sender_serial: Field,
     /// The sender's nonce. It blinds the lock and keys the nullifier.
     pub rho: Field,
@@ -458,7 +458,7 @@ pub struct LockedNote {
 }
 
 impl LockedNote {
-    /// The note of `amount` locked to `recipient_pk`, refundable to
+    /// The note of `amount` locked to `recipient_pk`, returnable to
     /// `sender_serial` after `deadline`. `rho` is the sender's fresh nonce.
     pub fn new(
         chain_id: u64,
@@ -622,7 +622,7 @@ pub fn transfer_proof(
 /// Prove that the holder of `auth_key` resolves `locked`, at `leaf_index` of
 /// `tree`, into an ordinary note under `output_serial`. The recipient may act
 /// at any time, the sender once `locked.deadline <= not_before`.
-pub fn claim_proof(
+pub fn transfer_complete_proof(
     chain_id: u64,
     tree: &PayNoteTree,
     leaf_index: u32,
@@ -630,7 +630,9 @@ pub fn claim_proof(
     (auth_key, not_before): (Field, u64),
     output_serial: Field,
 ) -> Result<Vec<u8>, PayNoteError> {
-    use outbe_zk::paynote_claim::{alloy, encode_combined_proof, PaynoteClaim};
+    use outbe_zk::paynote_transfer_complete::{
+        alloy, encode_combined_proof, PaynoteTransferComplete,
+    };
     let output = note_commitment(chain_id, output_serial, locked.asset, locked.amount)
         .map_err(|_| PayNoteError::Hash)?;
     let public = alloy::PublicInputs {
@@ -653,14 +655,14 @@ pub fn claim_proof(
         auth_path: auth_path(tree, leaf_index)?,
     };
     let public = public.try_into().map_err(invalid)?;
-    let proof = prove::<PaynoteClaim>(&witness.try_into().map_err(invalid)?, &public)?;
+    let proof = prove::<PaynoteTransferComplete>(&witness.try_into().map_err(invalid)?, &public)?;
     encode_combined_proof(public, proof).map_err(invalid)
 }
 
 /// Prove that the holder of `auth_key` spends `spend_amount` of `locked`, at
 /// `leaf_index` of `tree`, bound to `context`. Returns the proof and the change
 /// note under `change_key`, which is `None` for a full spend.
-pub fn claim_spend_proof(
+pub fn transfer_redeem_proof(
     chain_id: u64,
     tree: &PayNoteTree,
     leaf_index: u32,
@@ -669,7 +671,7 @@ pub fn claim_spend_proof(
     (context, spend_amount): (B256, U256),
     change_key: Field,
 ) -> Result<(Vec<u8>, Option<Note>), PayNoteError> {
-    use outbe_zk::paynote_claim_spend::{alloy, encode_combined_proof, PaynoteClaimSpend};
+    use outbe_zk::paynote_transfer_redeem::{alloy, encode_combined_proof, PaynoteTransferRedeem};
     let change = match locked.amount.checked_sub(spend_amount) {
         Some(remaining) if !remaining.is_zero() => {
             Some(Note::new(chain_id, change_key, locked.asset, remaining)?)
@@ -701,7 +703,7 @@ pub fn claim_spend_proof(
         auth_path: auth_path(tree, leaf_index)?,
     };
     let public = public.try_into().map_err(invalid)?;
-    let proof = prove::<PaynoteClaimSpend>(&witness.try_into().map_err(invalid)?, &public)?;
+    let proof = prove::<PaynoteTransferRedeem>(&witness.try_into().map_err(invalid)?, &public)?;
     Ok((
         encode_combined_proof(public, proof).map_err(invalid)?,
         change,

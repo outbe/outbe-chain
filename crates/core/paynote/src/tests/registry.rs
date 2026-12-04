@@ -1,6 +1,6 @@
 use super::*;
 use crate::precompile::{IPayNoteRegistry, PAYNOTE_SET_RECEIVER_BASE_GAS};
-use crate::registry::{owner_address, set_receiver_digest, sign};
+use crate::registry::{owner_address, set_pay_note_receiver_digest, sign};
 use alloy_sol_types::SolEvent;
 use outbe_primitives::storage::StorageHandle;
 use outbe_system_common::addresses::PAYNOTE_ADDRESS;
@@ -32,7 +32,7 @@ fn signed(
     new_owner: Address,
     (owner_key, nonce): (B256, u64),
 ) -> Vec<u8> {
-    let digest = set_receiver_digest(chain_id, handle, keys, new_owner, nonce);
+    let digest = set_pay_note_receiver_digest(chain_id, handle, keys, new_owner, nonce);
     IPayNoteRegistry::setPayNoteReceiverCall {
         handle: handle.into(),
         recipientPk: keys[0],

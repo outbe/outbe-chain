@@ -12,7 +12,7 @@ use alloy_sol_types::{SolCall, SolEvent};
 use evm2::evm::{CacheDB, EmptyDB};
 use outbe_evm::test_support::EvmWorld;
 use outbe_paynote::precompile::{IPayNote, IPayNoteRegistry};
-use outbe_paynote::registry::{owner_address, set_receiver_digest, sign};
+use outbe_paynote::registry::{owner_address, set_pay_note_receiver_digest, sign};
 use outbe_primitives::chain::CHAIN_ID;
 use outbe_primitives::storage::{SubCallInput, SubCallStatus};
 use outbe_system_common::addresses::PAYNOTE_ADDRESS;
@@ -33,7 +33,7 @@ fn keys(receive_key: u64, view_secret: u64) -> [B256; 3] {
 
 fn set_pay_note_receiver(keys: [B256; 3], nonce: u64) -> IPayNoteRegistry::setPayNoteReceiverCall {
     let owner = owner_address(&BOB_OWNER_KEY).unwrap();
-    let digest = set_receiver_digest(CHAIN_ID, HANDLE, keys, owner, nonce);
+    let digest = set_pay_note_receiver_digest(CHAIN_ID, HANDLE, keys, owner, nonce);
     IPayNoteRegistry::setPayNoteReceiverCall {
         handle: HANDLE.into(),
         recipientPk: keys[0],

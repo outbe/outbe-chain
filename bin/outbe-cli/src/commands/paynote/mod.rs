@@ -54,7 +54,7 @@ pub enum PaynoteCmd {
     Address,
     /// Publish the receiver bundle under a handle, so senders can transfer to the handle.
     /// Run it again to publish the wallet's current keys.
-    SetReceiver {
+    SetPayNoteReceiver {
         /// 3 to 32 characters from `a-z`, `0-9`, `.`, `-` and `_`.
         #[arg(long)]
         handle: String,
@@ -144,7 +144,7 @@ impl PaynoteArgs {
                 println!("{}", session.wallet.bundle()?);
                 Ok(())
             }
-            PaynoteCmd::SetReceiver { handle, revoke } => {
+            PaynoteCmd::SetPayNoteReceiver { handle, revoke } => {
                 session.set_receiver(private_key, &handle, revoke).await
             }
             PaynoteCmd::Notes { all } => session.notes(all).await,
@@ -285,7 +285,8 @@ impl<'a, R: Rpc + Sync> Session<'a, R> {
         } else {
             self.wallet.bundle()?.keys()?
         };
-        let digest = registry::set_receiver_digest(self.chain_id, handle, keys, owner, entry.nonce);
+        let digest =
+            registry::set_pay_note_receiver_digest(self.chain_id, handle, keys, owner, entry.nonce);
         let call = IPayNoteRegistry::setPayNoteReceiverCall {
             handle: handle.into(),
             recipientPk: keys[0],
@@ -421,10 +422,10 @@ impl<'a, R: Rpc + Sync> Session<'a, R> {
         let amount = parse_amount(amount)?;
         ensure!(amount <= note.amount, "the note holds only {}", note.amount);
 
-        // The refund key differs per transfer: the recipient sees its serial
+        // The return key differs per transfer: the recipient sees its serial
         // and must not be able to link two payments of one sender.
-        let (refund_key, rho, ephemeral) = transfer_secrets(&note.key)?;
-        let refund = Note::new(self.chain_id, refund_key, note.asset, amount)?;
+        let (return_key, rho, ephemeral) = transfer_secrets(&note.key)?;
+        let returned = Note::new(self.chain_id, return_key, note.asset, amount)?;
         let deadline = self
             .now()
             .await?
@@ -432,7 +433,7 @@ impl<'a, R: Rpc + Sync> Session<'a, R> {
             .saturating_add(DEADLINE_MARGIN_SECS);
         let mut locked = LockedNote::new(
             self.chain_id,
-            (bundle.recipient_pk, refund.serial, rho),
+            (bundle.recipient_pk, returned.serial, rho),
             deadline,
             note.asset,
             amount,
@@ -447,8 +448,8 @@ impl<'a, R: Rpc + Sync> Session<'a, R> {
             &locked.details(),
         )?;
         let change = note.change(self.chain_id, amount)?;
-        // The refund note exists on chain only if the transfer is declined or refunded.
-        let mut created = vec![Saved::locked(&locked)?, Saved::ordinary(&refund)?];
+        // The return note exists on chain only if the transfer is declined or returned.
+        let mut created = vec![Saved::locked(&locked)?, Saved::ordinary(&returned)?];
         if let Some(change) = &change {
             created.push(Saved::ordinary(change)?);
         }
@@ -483,19 +484,19 @@ impl<'a, R: Rpc + Sync> Session<'a, R> {
         key: Option<&str>,
         note: &str,
         decline: bool,
-        refund: bool,
+        return_note: bool,
     ) -> Result<()> {
         require_signer(key)?;
         let held = self.store.notes(self.chain_id)?;
         let locked = find_locked(&held, note)?.clone();
         let now = self.now().await?;
-        let (auth_key, output_serial) = if refund {
-            // The sender saved the refund note beside the locked one.
-            let refund_key = held.iter().find_map(|held| match held {
+        let (auth_key, output_serial) = if return_note {
+            // The sender saved the return note beside the locked one.
+            let return_key = held.iter().find_map(|held| match held {
                 Held::Ordinary(note) if note.serial == locked.sender_serial => Some(note.key),
                 _ => None,
             });
-            let Some(refund_key) = refund_key else {
+            let Some(return_key) = return_key else {
                 bail!("this wallet did not send that note");
             };
             ensure!(
@@ -503,7 +504,7 @@ impl<'a, R: Rpc + Sync> Session<'a, R> {
                 "the return opens at {}, the chain time is {now}",
                 locked.deadline
             );
-            (refund_key, locked.sender_serial)
+            (return_key, locked.sender_serial)
         } else {
             ensure!(
                 locked.recipient_pk == self.wallet.recipient_pk()?,
@@ -531,7 +532,7 @@ impl<'a, R: Rpc + Sync> Session<'a, R> {
         let proof = prove(move || {
             let (index, _) = client::witness(&tree, locked.commitment)?;
             let auth = (auth_key, now);
-            client::claim_proof(chain_id, &tree, index, &locked, auth, output_serial)
+            client::transfer_complete_proof(chain_id, &tree, index, &locked, auth, output_serial)
         })
         .await?;
         let call = IPayNote::completePayNoteTransferCall {

@@ -115,8 +115,8 @@ pub fn transfer_proof(
     client::transfer_proof(chain_id, tree, leaf_index, note, transfer).unwrap()
 }
 
-/// See [`client::claim_proof`]. `output` is the ordinary note the claim creates.
-pub fn claim_proof(
+/// See [`client::transfer_complete_proof`]. `output` is the ordinary note the proof creates.
+pub fn transfer_complete_proof(
     chain_id: u64,
     tree: &PayNoteTree,
     leaf_index: u32,
@@ -125,11 +125,12 @@ pub fn claim_proof(
     output: &Note,
 ) -> Vec<u8> {
     let auth = (Field::from(auth_key), not_before);
-    client::claim_proof(chain_id, tree, leaf_index, locked, auth, output.serial).unwrap()
+    client::transfer_complete_proof(chain_id, tree, leaf_index, locked, auth, output.serial)
+        .unwrap()
 }
 
-/// See [`client::claim_spend_proof`].
-pub fn claim_spend_proof(
+/// See [`client::transfer_redeem_proof`].
+pub fn transfer_redeem_proof(
     chain_id: u64,
     tree: &PayNoteTree,
     leaf_index: u32,
@@ -139,7 +140,7 @@ pub fn claim_spend_proof(
     change_key: u64,
 ) -> (Vec<u8>, Option<Note>) {
     let auth = (Field::from(auth_key), not_before);
-    client::claim_spend_proof(
+    client::transfer_redeem_proof(
         chain_id,
         tree,
         leaf_index,

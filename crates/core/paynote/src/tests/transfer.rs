@@ -1,7 +1,9 @@
 use super::*;
 use crate::client::{open_announcement, TransferDetails};
 use crate::runtime::PAYNOTE_TRANSFER_TIMELOCK_SECS;
-use crate::test_support::{announcement, change_note, claim_proof, locked_note, transfer_proof};
+use crate::test_support::{
+    announcement, change_note, locked_note, transfer_complete_proof, transfer_proof,
+};
 use alloy_primitives::Bytes;
 use alloy_sol_types::SolEvent;
 use outbe_system_common::addresses::PAYNOTE_ADDRESS;
@@ -10,14 +12,14 @@ use outbe_zk::primitive::curve::{mul_generator, Affine, Scalar};
 const NOW: u64 = 1_700_000_000;
 const DEADLINE: u64 = NOW + PAYNOTE_TRANSFER_TIMELOCK_SECS;
 const BOB_KEY: u64 = 21;
-const ALICE_REFUND_KEY: u64 = 22;
+const ALICE_RETURN_KEY: u64 = 22;
 /// Bob's view secret. Alice knows only its public key.
 const BOB_VIEW_KEY: u64 = 5;
 
 #[test]
 fn the_transfer_circuits_are_pinned() {
-    use outbe_zk::paynote_claim::PaynoteClaim;
     use outbe_zk::paynote_transfer::PaynoteTransfer;
+    use outbe_zk::paynote_transfer_complete::PaynoteTransferComplete;
     assert_eq!(PaynoteTransfer::LABEL, "outbe.paynote.transfer");
     assert_eq!(PaynoteTransfer::VERSION, "1.0.0");
     assert_eq!(
@@ -28,14 +30,17 @@ fn the_transfer_circuits_are_pinned() {
         PaynoteTransfer::VK_HASH,
         alloy_primitives::hex!("7f44d9c2b6758590dce4c47faec47303e5b5b4b93c77f0438caa6f7762de4d18")
     );
-    assert_eq!(PaynoteClaim::LABEL, "outbe.paynote.claim");
-    assert_eq!(PaynoteClaim::VERSION, "1.0.0");
     assert_eq!(
-        PaynoteClaim::CIRCUIT_HASH,
+        PaynoteTransferComplete::LABEL,
+        "outbe.paynote.transfer_complete"
+    );
+    assert_eq!(PaynoteTransferComplete::VERSION, "1.0.0");
+    assert_eq!(
+        PaynoteTransferComplete::CIRCUIT_HASH,
         alloy_primitives::hex!("4ed49f5cebfaba07a1436169f0afdfdcd25c996c07c9ffcd2dde99dd1aaec3be")
     );
     assert_eq!(
-        PaynoteClaim::VK_HASH,
+        PaynoteTransferComplete::VK_HASH,
         alloy_primitives::hex!("8aa8965c7c0861018d974c13995eb9ae4f11a9dbfdad370e138f02cba07954f1")
     );
 }
@@ -50,7 +55,7 @@ fn a_transfer_locks_a_note_that_only_a_timely_proof_resolves() {
     let bob_pk = crate::hash::note_sn(Field::from(BOB_KEY)).unwrap();
     let mut locked = locked_note(
         CHAIN_ID,
-        (bob_pk, ALICE_REFUND_KEY, 777),
+        (bob_pk, ALICE_RETURN_KEY, 777),
         DEADLINE,
         USDC,
         U256::from(40),
@@ -156,10 +161,11 @@ fn a_transfer_locks_a_note_that_only_a_timely_proof_resolves() {
     let change = change_note(CHAIN_ID, &source, locked.amount).unwrap();
     tree.append(change.commitment).unwrap();
 
-    let claimed = note(CHAIN_ID, 23, USDC, locked.amount);
-    // A claim dated one second ahead of the pool clock.
-    let early = claim_proof(CHAIN_ID, &tree, 1, &locked, (BOB_KEY, NOW + 1), &claimed);
-    let claim = claim_proof(CHAIN_ID, &tree, 1, &locked, (BOB_KEY, 0), &claimed);
+    let completed = note(CHAIN_ID, 23, USDC, locked.amount);
+    // A proof dated one second ahead of the pool clock.
+    let early =
+        transfer_complete_proof(CHAIN_ID, &tree, 1, &locked, (BOB_KEY, NOW + 1), &completed);
+    let claim = transfer_complete_proof(CHAIN_ID, &tree, 1, &locked, (BOB_KEY, 0), &completed);
     provider.enter(|storage| {
         assert_eq!(
             b256(tree.root()),
@@ -171,7 +177,7 @@ fn a_transfer_locks_a_note_that_only_a_timely_proof_resolves() {
         );
         assert_revert(
             runtime::complete_pay_note_transfer(&storage, &early),
-            "PayNote claim not_before is in the future",
+            "PayNote proof not_before is in the future",
         );
         let data = IPayNote::completePayNoteTransferCall {
             proof: claim.clone().into(),
@@ -180,7 +186,7 @@ fn a_transfer_locks_a_note_that_only_a_timely_proof_resolves() {
         dispatch(storage.clone(), &data, WBTC, U256::ZERO).unwrap();
         let c: PayNoteContract<'_> = storage.contract();
         assert!(c.spent_nullifiers.read(&b256(locked.nullifier)).unwrap());
-        assert!(c.commitments.read(&b256(claimed.commitment)).unwrap());
+        assert!(c.commitments.read(&b256(completed.commitment)).unwrap());
         assert_revert(
             runtime::complete_pay_note_transfer(&storage, &claim),
             "PayNote nullifier has already been spent",

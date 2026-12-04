@@ -2,8 +2,8 @@
 //
 // One proof shape serves three actions:
 //   * accept: the recipient moves the value to a serial of their own.
-//   * decline: the recipient moves it to the sender's refund serial.
-//   * refund: the sender moves it anywhere once the deadline has passed.
+//   * decline: the recipient moves it to the sender's return serial.
+//   * return: the sender moves it anywhere once the deadline has passed.
 //
 // The recipient may act at any time. The sender may act only when
 // `deadline <= not_before`; the pool checks `not_before` against its clock.

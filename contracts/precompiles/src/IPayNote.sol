@@ -16,7 +16,7 @@ pragma solidity ^0.8.0;
 /// may call `redeemPayNote`. An EOA settles with a note through the factory's
 /// `settle…WithPayNote` method. Any address may send a `withdraw`.
 ///
-/// A spend also accepts a frozen `outbe.paynote.claim_spend` proof, which spends
+/// A spend also accepts a frozen `outbe.paynote.transfer_redeem` proof, which spends
 /// a locked transfer note directly. Thus the recipient of a transfer withdraws
 /// or settles with one proof and no `completePayNoteTransfer` first. The
 /// recipient may do so at any time, and the sender from the deadline on. The
@@ -29,7 +29,7 @@ pragma solidity ^0.8.0;
 /// The pool hides who owns a note, not who sends a transaction. The recipient
 /// of a locked note sees the sender of the `transferPayNote` that created it. The
 /// sender of a locked note knows its nullifier, so they see who resolves it
-/// and, with a claim-spend proof, where the amount goes. To hide both
+/// and, with a transfer-redeem proof, where the amount goes. To hide both
 /// addresses, the sender deposits for themselves and uses `transferPayNote`, and
 /// the recipient calls `completePayNoteTransfer` before they spend. Any address may
 /// send `transferPayNote`, `completePayNoteTransfer`, `mergePayNotes` and `withdraw` for the
@@ -70,7 +70,7 @@ interface IPayNote {
     /// @notice Spend one note for a settlement. Only NodFactory, GemFactory and
     /// IntexFactory may call it.
     /// @dev Accepts an `outbe.paynote` proof of an ordinary note or an
-    /// `outbe.paynote.claim_spend` proof of a locked transfer note.
+    /// `outbe.paynote.transfer_redeem` proof of a locked transfer note.
     /// Verifies the proof, nullifies the note, appends the change note, if
     /// there is one, and routes `spendAmountMinor` of `asset` from the pool into the
     /// reserve vault of the asset. The caller must check `asset`, `spendAmountMinor`
@@ -88,7 +88,7 @@ interface IPayNote {
     /// `keccak256(0x04 || bytes32(recipient) || bytes32(0) || bytes32(0))`. A
     /// proof bound to another recipient or to a settlement reverts.
     /// @param proof Combined public inputs and proof of `outbe.paynote`, or of
-    /// `outbe.paynote.claim_spend` to withdraw straight from a locked transfer note.
+    /// `outbe.paynote.transfer_redeem` to withdraw straight from a locked transfer note.
     /// @param recipient Receiver of the amount. Must not be zero or this pool.
     function withdraw(bytes calldata proof, address recipient) external;
 
@@ -124,7 +124,7 @@ interface IPayNote {
 
     /// @notice Turn a locked transfer note into an ordinary note. Any address
     /// may send the proof.
-    /// @dev Accepts the active `outbe.paynote.claim` combined proof. The
+    /// @dev Accepts the active `outbe.paynote.transfer_complete` combined proof. The
     /// recipient accepts with a serial of their own, or declines with the
     /// sender's return serial. The sender takes the note back once the deadline has
     /// passed. The proof's public `not_before` must not be after the block
