@@ -131,7 +131,7 @@ impl ReportChecks {
         };
         // No message of the check is older than the block of the first one.
         let since = block_time(origin.provider(), first.block).await?;
-        let events = self.relay_events(domain, since).await?;
+        let events = self.relay_events(since).await?;
         let active: Vec<Address> = validators.iter().map(|v| v.validator).collect();
         // For each validator: the turns that it did, and all its turns.
         let mut turns: HashMap<Address, (usize, usize)> = HashMap::new();
@@ -161,16 +161,12 @@ impl ReportChecks {
     }
 
     /// The events of the HyperlaneRelay of each running chain from the time
-    /// `since` to the last final block, by message id. The chain `origin` has
-    /// no deliveries of its own messages.
-    async fn relay_events(
-        &self,
-        origin: u32,
-        since: u64,
-    ) -> Result<HashMap<B256, Vec<RelayEvent>>> {
+    /// `since` to the last final block, by message id. The origin chain is in
+    /// the read: the destination of a message can be its origin chain.
+    async fn relay_events(&self, since: u64) -> Result<HashMap<B256, Vec<RelayEvent>>> {
         let mut events: HashMap<B256, Vec<RelayEvent>> = HashMap::new();
         for chain in self.chains.all() {
-            let Some(relay) = chain.relay.filter(|_| chain.origin.domain != origin) else {
+            let Some(relay) = chain.relay else {
                 continue;
             };
             let provider = chain.provider();
