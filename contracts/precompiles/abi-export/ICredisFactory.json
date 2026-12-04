@@ -82,19 +82,6 @@
   },
   {
     "type": "function",
-    "name": "fundCredisReservation",
-    "inputs": [
-      {
-        "name": "credisReservationId",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
     "name": "getCallState",
     "inputs": [
       {
@@ -254,11 +241,6 @@
             "name": "expiresAt",
             "type": "uint64",
             "internalType": "uint64"
-          },
-          {
-            "name": "payer",
-            "type": "address",
-            "internalType": "address"
           }
         ]
       }
@@ -447,25 +429,6 @@
   },
   {
     "type": "event",
-    "name": "CredisReservationFunded",
-    "inputs": [
-      {
-        "name": "credisReservationId",
-        "type": "uint256",
-        "indexed": true,
-        "internalType": "uint256"
-      },
-      {
-        "name": "payer",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
     "name": "CredisReservationRedeemed",
     "inputs": [
       {
@@ -475,16 +438,16 @@
         "internalType": "uint256"
       },
       {
+        "name": "owner",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
         "name": "credisId",
         "type": "uint256",
         "indexed": true,
         "internalType": "uint256"
-      },
-      {
-        "name": "payer",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
       }
     ],
     "anonymous": false
@@ -724,11 +687,6 @@
   },
   {
     "type": "error",
-    "name": "CredisReservationAlreadyFunded",
-    "inputs": []
-  },
-  {
-    "type": "error",
     "name": "CredisReservationExpired",
     "inputs": []
   },
@@ -830,11 +788,6 @@
   {
     "type": "error",
     "name": "TokenCallFailed",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "TransferAmountMismatch",
     "inputs": []
   },
   {

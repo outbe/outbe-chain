@@ -217,7 +217,6 @@ pub fn seed_reservation(storage: &StorageHandle<'_>, credis_owner: Address, amou
             call_notice_period_seconds: call_terms.call_notice_period_seconds,
             cca_receiver: cca(),
             omnibus: omnibus(),
-            ..Default::default()
         })
         .unwrap();
     id

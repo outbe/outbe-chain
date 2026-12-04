@@ -2,10 +2,10 @@
 //! native COEN that the Credis module holds:
 //!
 //! - `createCredisReservation` fixes the terms of one Credis. The factory holds its escrow:
-//!   the amount of the vault, the COEN of the CCA and, after `fundCredisReservation`, the
-//!   payment. `cancelCredisReservation` returns the three.
+//!   the amount of the vault and the COEN of the CCA. `cancelCredisReservation` returns
+//!   the two.
 //! - `issueCredis` issues the Credis of a reservation. A PayNote spend moves the collateral
-//!   to the Credis module.
+//!   to the Credis module, and the owner pays the payment.
 //! - `settleCredis` applies fee-first payments and sends the freed collateral to the owner.
 //! - `forfeitCredis` lets the owner give up an Issued or Called Credis. Its outstanding
 //!   collateral burns into the Promis Limit.

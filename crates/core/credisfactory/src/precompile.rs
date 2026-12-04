@@ -1,4 +1,4 @@
-//! Credis factory ABI: make, fund and cancel a reservation, issue against it, settle
+//! Credis factory ABI: make and cancel a reservation, issue against it, settle
 //! repayments and let the owner forfeit.
 
 use alloy_primitives::{Address, Bytes, U256};
@@ -54,13 +54,6 @@ pub fn dispatch(
                         )
                     },
                 ),
-                fundCredisReservation(c) => mutate_void(&storage, c, caller, |sender, c| {
-                    credis_reservation::fund_credis_reservation(
-                        storage.clone(),
-                        sender,
-                        c.credisReservationId,
-                    )
-                }),
                 cancelCredisReservation(c) => mutate_void(&storage, c, caller, |sender, c| {
                     credis_reservation::cancel_credis_reservation(
                         storage.clone(),

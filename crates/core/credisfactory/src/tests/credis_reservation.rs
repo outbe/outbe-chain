@@ -18,7 +18,7 @@ use outbe_vaultrouter::precompile::IVaultRouter;
 use super::*;
 use crate::credis_reservation::{
     cancel_credis_reservation, create_credis_reservation, credis_reservation_of,
-    fund_credis_reservation, RESERVATION_TTL_SECS,
+    RESERVATION_TTL_SECS,
 };
 use crate::errors::CredisFactoryError;
 use crate::precompile::ICredisFactory;
@@ -33,10 +33,6 @@ const PRICE: u64 = 3_000_000;
 
 fn collateral() -> U256 {
     U256::from(333_333_333_333_333_333u64)
-}
-
-fn payer() -> Address {
-    Address::repeat_byte(0xd1)
 }
 
 fn stranger() -> Address {
@@ -146,15 +142,6 @@ fn transfer(to: Address) -> Bytes {
     IERC20::transferCall { to, amount }.abi_encode().into()
 }
 
-/// The asset reports that the escrow grew by `amount` during the next pull.
-fn answer_pull(provider: &mut HashMapStorageProvider, amount: u64) {
-    provider.stub_sub_call_sequence_at_selector(
-        settlement_asset(),
-        IERC20::balanceOfCall::SELECTOR,
-        [U256::ZERO, U256::from(amount)].map(|word| Bytes::from(word.to_be_bytes::<32>().to_vec())),
-    );
-}
-
 #[test]
 fn a_reservation_fixes_the_terms_and_takes_exactly_the_coen_quantity() {
     let mut provider = world();
@@ -194,7 +181,6 @@ fn a_reservation_fixes_the_terms_and_takes_exactly_the_coen_quantity() {
         assert_eq!(held.cca_receiver, receiver());
         assert_eq!(held.omnibus, omnibus());
         assert_eq!(held.expires_at, CREATED_AT + RESERVATION_TTL_SECS);
-        assert!(held.payer.is_zero());
     });
 
     // The vault gives the amount into the escrow of the factory.
@@ -379,62 +365,10 @@ fn the_series_is_the_utc_day_of_the_reservation_and_the_sub_series_its_hour() {
 }
 
 #[test]
-fn one_payment_goes_into_the_escrow_and_only_until_the_expiry() {
+fn a_cancel_returns_the_coen_and_the_amount_of_the_vault() {
     let mut provider = world();
     let id = StorageHandle::enter(&mut provider, |storage| reserve(&storage));
-    answer_pull(&mut provider, AMOUNT);
-    let before = provider.sub_call_inputs().len();
     StorageHandle::enter(&mut provider, |storage| {
-        assert_error(
-            fund_credis_reservation(storage.clone(), payer(), U256::from(9u64)),
-            CredisFactoryError::CredisReservationNotFound,
-        );
-        fund_credis_reservation(storage.clone(), payer(), id).unwrap();
-        assert_eq!(credis_reservation_of(&storage, id).unwrap().payer, payer());
-        assert_error(
-            fund_credis_reservation(storage.clone(), stranger(), id),
-            CredisFactoryError::CredisReservationAlreadyFunded,
-        );
-    });
-    // The factory took exactly the amount of the reservation from the payer.
-    let pull = IERC20::transferFromCall {
-        from: payer(),
-        to: CREDIS_FACTORY_ADDRESS,
-        amount: U256::from(AMOUNT),
-    };
-    assert_eq!(
-        calls_to(&provider, settlement_asset(), before),
-        [Bytes::from(pull.abi_encode())]
-    );
-
-    // A token that moves another amount leaves the reservation with no payment.
-    let short = StorageHandle::enter(&mut provider, |storage| reserve(&storage));
-    answer_pull(&mut provider, AMOUNT - 1);
-    StorageHandle::enter(&mut provider, |storage| {
-        assert_error(
-            fund_credis_reservation(storage.clone(), payer(), short),
-            CredisFactoryError::TransferAmountMismatch,
-        );
-        assert!(credis_reservation_of(&storage, short)
-            .unwrap()
-            .payer
-            .is_zero());
-
-        advance_to(&storage, CREATED_AT + RESERVATION_TTL_SECS + 1);
-        assert_error(
-            fund_credis_reservation(storage.clone(), payer(), short),
-            CredisFactoryError::CredisReservationExpired,
-        );
-    });
-}
-
-#[test]
-fn a_cancel_returns_the_coen_the_amount_of_the_vault_and_the_payment() {
-    let mut provider = world();
-    let id = StorageHandle::enter(&mut provider, |storage| reserve(&storage));
-    answer_pull(&mut provider, AMOUNT);
-    StorageHandle::enter(&mut provider, |storage| {
-        fund_credis_reservation(storage.clone(), payer(), id).unwrap();
         storage.set_balance(cca(), U256::ZERO).unwrap();
         assert_error(
             cancel_credis_reservation(storage.clone(), stranger(), id),
@@ -444,7 +378,6 @@ fn a_cancel_returns_the_coen_the_amount_of_the_vault_and_the_payment() {
             cancel_credis_reservation(storage.clone(), cca(), U256::from(9u64)),
             CredisFactoryError::CredisReservationNotFound,
         );
-        assert_eq!(credis_reservation_of(&storage, id).unwrap().payer, payer());
     });
 
     let before = provider.sub_call_inputs().len();
@@ -466,7 +399,7 @@ fn a_cancel_returns_the_coen_the_amount_of_the_vault_and_the_payment() {
     };
     assert_eq!(
         calls_to(&provider, settlement_asset(), before),
-        [Bytes::from(approve.abi_encode()), transfer(payer())]
+        [Bytes::from(approve.abi_encode())]
     );
     let back = IVaultRouter::depositFromCall {
         payer: CREDIS_FACTORY_ADDRESS,
@@ -510,54 +443,43 @@ fn issue_from_escrow(storage: &StorageHandle<'_>, id: U256) -> U256 {
 }
 
 #[test]
-fn the_issue_pays_from_the_escrow_and_gives_the_coen_of_the_cca_to_the_owner() {
-    for funded in [true, false] {
-        let mut provider = world();
-        let id = StorageHandle::enter(&mut provider, |storage| reserve(&storage));
-        if funded {
-            answer_pull(&mut provider, AMOUNT);
-            StorageHandle::enter(&mut provider, |storage| {
-                fund_credis_reservation(storage, payer(), id).unwrap();
-            });
-        }
-        let before = provider.sub_call_inputs().len();
-        let credis_id = StorageHandle::enter(&mut provider, |storage| {
-            storage.set_balance(alice(), U256::ZERO).unwrap();
-            let credis_id = issue_from_escrow(&storage, id);
-            // The COEN of the CCA is with the owner, and the collateral with the Credis module.
-            assert_eq!(storage.balance(alice()).unwrap(), collateral());
-            assert!(storage.balance(CREDIS_FACTORY_ADDRESS).unwrap().is_zero());
-            assert_eq!(collateral_held(&storage), collateral());
-            assert!(credis_reservation_of(&storage, id).unwrap().asset.is_zero());
-            let record = CredisContract::new(storage.clone())
-                .get_credis(credis_id)
-                .unwrap();
-            assert_eq!(record.collateral_minor, collateral());
-            assert_eq!(record.entry_price_minor, U256::from(PRICE));
-            credis_id
-        });
+fn the_owner_pays_at_the_issue_and_gets_the_coen_of_the_cca() {
+    let mut provider = world();
+    let id = StorageHandle::enter(&mut provider, |storage| reserve(&storage));
+    let before = provider.sub_call_inputs().len();
+    let credis_id = StorageHandle::enter(&mut provider, |storage| {
+        storage.set_balance(alice(), U256::ZERO).unwrap();
+        let credis_id = issue_from_escrow(&storage, id);
+        // The COEN of the CCA is with the owner, and the collateral with the Credis module.
+        assert_eq!(storage.balance(alice()).unwrap(), collateral());
+        assert!(storage.balance(CREDIS_FACTORY_ADDRESS).unwrap().is_zero());
+        assert_eq!(collateral_held(&storage), collateral());
+        assert!(credis_reservation_of(&storage, id).unwrap().asset.is_zero());
+        let record = CredisContract::new(storage.clone())
+            .get_credis(credis_id)
+            .unwrap();
+        assert_eq!(record.collateral_minor, collateral());
+        assert_eq!(record.entry_price_minor, U256::from(PRICE));
+        credis_id
+    });
 
-        // The payment goes to the receiving account of the CCA: from the escrow, or from the
-        // owner when the escrow holds none. The amount of the vault goes to the omnibus account.
-        let payment = if funded {
-            transfer(receiver())
-        } else {
-            let pull = IERC20::transferFromCall {
-                from: alice(),
-                to: receiver(),
-                amount: U256::from(AMOUNT),
-            };
-            pull.abi_encode().into()
-        };
-        assert_eq!(
-            calls_to(&provider, settlement_asset(), before),
-            [payment, transfer(omnibus())]
-        );
-        let issued = factory_events::<ICredisFactory::CredisReservationRedeemed>(&provider);
-        assert_eq!(issued.len(), 1);
-        assert_eq!(issued[0].credisId, credis_id);
-        assert_eq!(issued[0].payer, if funded { payer() } else { alice() });
+    // The owner pays the payment to the receiving account of the CCA. The amount of the
+    // vault goes from the escrow to the omnibus account.
+    let payment: Bytes = IERC20::transferFromCall {
+        from: alice(),
+        to: receiver(),
+        amount: U256::from(AMOUNT),
     }
+    .abi_encode()
+    .into();
+    assert_eq!(
+        calls_to(&provider, settlement_asset(), before),
+        [payment, transfer(omnibus())]
+    );
+    let issued = factory_events::<ICredisFactory::CredisReservationRedeemed>(&provider);
+    assert_eq!(issued.len(), 1);
+    assert_eq!(issued[0].credisId, credis_id);
+    assert_eq!(issued[0].owner, alice());
 }
 
 #[test]

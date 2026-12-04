@@ -82,14 +82,10 @@ pub enum CredisFactoryError {
     CredisReservationIdOverflow,
     #[error("value {sent} is below the COEN quantity {required}")]
     CollateralValueTooLow { required: U256, sent: U256 },
-    #[error("reservation already holds a payment")]
-    CredisReservationAlreadyFunded,
     #[error("only the CCA of the reservation can cancel it until it expires")]
     NotCredisReservationCca,
     #[error("asset token call failed")]
     TokenCallFailed,
-    #[error("asset transfer amount mismatch")]
-    TransferAmountMismatch,
 }
 
 fn revert_with<E: SolError>(error: E) -> PrecompileError {
@@ -174,14 +170,10 @@ impl From<CredisFactoryError> for PrecompileError {
             CredisFactoryError::CollateralValueTooLow { required, sent } => {
                 revert_with(I::CollateralValueTooLow { required, sent })
             }
-            CredisFactoryError::CredisReservationAlreadyFunded => {
-                revert_with(I::CredisReservationAlreadyFunded {})
-            }
             CredisFactoryError::NotCredisReservationCca => {
                 revert_with(I::NotCredisReservationCca {})
             }
             CredisFactoryError::TokenCallFailed => revert_with(I::TokenCallFailed {}),
-            CredisFactoryError::TransferAmountMismatch => revert_with(I::TransferAmountMismatch {}),
         }
     }
 }

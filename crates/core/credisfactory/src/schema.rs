@@ -6,9 +6,8 @@ use outbe_macros::{contract, storage_record, storage_schema};
 use outbe_system_common::addresses::CREDIS_FACTORY_ADDRESS;
 
 /// One Credis reservation of a CCA. It fixes every term of its Credis. The factory holds its
-/// escrow: `amount_minor` of `asset` from the vault, `collateral_minor` of native COEN from the
-/// CCA and, once `payer` is set, the payment of `amount_minor` of `asset`. A zero `asset` means
-/// the slot is empty.
+/// escrow: `amount_minor` of `asset` from the vault and `collateral_minor` of native COEN from
+/// the CCA. A zero `asset` means the slot is empty.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[storage_record(exists_field = asset)]
 pub struct CredisReservation {
@@ -67,9 +66,6 @@ pub struct CredisReservation {
     /// The account of the card issuer that gets the amount of the vault.
     #[attribute(order = 20)]
     pub omnibus: Address,
-    /// The sender of `fundCredisReservation`. Zero while the escrow holds no payment.
-    #[attribute(order = 21)]
-    pub payer: Address,
 }
 
 /// EVM storage layout of the CredisFactory precompile.

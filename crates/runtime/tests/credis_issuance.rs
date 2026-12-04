@@ -33,7 +33,7 @@ sol! {
         function balanceOf(address account) external view returns (uint256);
     }
 }
-/// The main account. It funds the note of the collateral.
+/// The main account. Its COEN is in the note of the collateral.
 const OWNER: Address = Address::new([0x11; 20]);
 /// The CCA. It is also its own receiving account.
 const CCA: Address = Address::new([0x22; 20]);
@@ -42,8 +42,6 @@ const ASSET: Address = Address::new([0x33; 20]);
 const ACCOUNT: Address = Address::new([0x44; 20]);
 const VAULT: Address = Address::new([0x55; 20]);
 const OMNIBUS: Address = Address::new([0x66; 20]);
-/// A payer that is not the owner.
-const PAYER: Address = Address::new([0x77; 20]);
 const AMOUNT: u64 = 2_000_000;
 const NOW: u64 = 1_700_000_000;
 /// COEN in USD, scale 1e6. The amount of 2 USD costs one COEN.
@@ -123,20 +121,12 @@ fn note_amount() -> U256 {
 
 /// Each failure mode of the issue: 0 succeeds; 1 and 2 fail a token transfer; 5 brings a proof
 /// for another reservation; 6 and 7 change the asset metadata; 8 issues after expiry; 10 brings
-/// a proof that spends less than the collateral. Mode 0 runs with the payment in the escrow and
-/// with the payment from the owner.
+/// a proof that spends less than the collateral. The owner pays the payment at the issue.
 #[test]
 fn issue_reverts_as_a_whole_at_each_fault() {
-    let cases = [0, 1, 2, 5, 6, 7, 8, 10]
-        .map(|failure| (failure, false))
-        .into_iter()
-        .chain([(0, true)]);
-    for (failure, funded) in cases {
+    for failure in [0, 1, 2, 5, 6, 7, 8, 10] {
         let mut evm = world().expect("world fixture succeeds");
         reserve(&mut evm).expect("reservation fixture succeeds");
-        if funded {
-            fund(&mut evm).expect("payment fixture succeeds");
-        }
         match failure {
             1 | 2 | 6 | 7 => fixture_call(
                 &mut evm,
@@ -161,11 +151,10 @@ fn issue_reverts_as_a_whole_at_each_fault() {
             _ => &notes.proof,
         };
         if failure == 0 {
-            assert_proof_serves_only_the_issue(&mut evm, funded).expect("relay fixture succeeds");
+            assert_proof_serves_only_the_issue(&mut evm).expect("relay fixture succeeds");
         }
         let out = issue(&mut evm, proof, failure == 0).expect("issue fixture succeeds");
-        assert_issuance_state(&mut evm, failure == 0, funded)
-            .expect("issue state fixture succeeds");
+        assert_issuance_state(&mut evm, failure == 0).expect("issue state fixture succeeds");
         reset_counterparties(&mut evm).expect("reset counterparties fixture succeeds");
         if failure == 0 {
             // The reservation is gone and the note is spent, so the same proof cannot issue twice.
@@ -176,23 +165,17 @@ fn issue_reverts_as_a_whole_at_each_fault() {
             // A failed issue moved nothing and spent no note, so the same reservation issues on
             // retry.
             issue(&mut evm, &notes.proof, true).expect("retried issue fixture succeeds");
-            assert_issuance_state(&mut evm, true, funded)
-                .expect("retried issue state fixture succeeds");
+            assert_issuance_state(&mut evm, true).expect("retried issue state fixture succeeds");
         }
     }
 }
 
-/// A cancel returns the COEN to the CCA, the amount of the vault to the vault and the payment
-/// to its payer. Until the expiry, only the CCA can cancel.
+/// A cancel returns the COEN to the CCA and the amount of the vault to the vault. Until the
+/// expiry, only the CCA can cancel.
 #[test]
 fn cancel_returns_the_whole_escrow() -> eyre::Result<()> {
     let mut evm = world()?;
     reserve(&mut evm)?;
-    fund(&mut evm)?;
-    assert_eq!(
-        token_balance(&mut evm, ASSET, CREDIS_FACTORY_ADDRESS)?,
-        U256::from(2 * AMOUNT)
-    );
 
     let cancel = ICredisFactory::cancelCredisReservationCall {
         credisReservationId: U256::ONE,
@@ -212,7 +195,8 @@ fn cancel_returns_the_whole_escrow() -> eyre::Result<()> {
     assert_eq!(native_balance(&mut evm, CREDIS_FACTORY_ADDRESS), U256::ZERO);
     for (token, account, expected) in [
         (ASSET, CREDIS_FACTORY_ADDRESS, 0),
-        (ASSET, PAYER, AMOUNT),
+        // The owner paid nothing.
+        (ASSET, ACCOUNT, AMOUNT),
         (ASSET, VAULT, AMOUNT),
         // The shares of the router in the vault.
         (VAULT, VAULT_ROUTER_ADDRESS, AMOUNT),
@@ -262,7 +246,6 @@ fn world() -> eyre::Result<EvmWorld> {
         (ASSET, VAULT),
         (VAULT, VAULT_ROUTER_ADDRESS),
         (ASSET, ACCOUNT),
-        (ASSET, PAYER),
     ] {
         let amount = U256::from(AMOUNT);
         fixture_call(
@@ -272,11 +255,10 @@ fn world() -> eyre::Result<EvmWorld> {
             IFixture::mintCall { account, amount },
         )?;
     }
-    // A payer approves the factory for the payment. The router approves its vault, as the
+    // The owner approves the factory for the payment. The router approves its vault, as the
     // registration of a vault does.
     for (owner, spender) in [
         (ACCOUNT, CREDIS_FACTORY_ADDRESS),
-        (PAYER, CREDIS_FACTORY_ADDRESS),
         (VAULT_ROUTER_ADDRESS, VAULT),
     ] {
         let amount = U256::MAX;
@@ -391,21 +373,6 @@ fn reserve(evm: &mut EvmWorld) -> eyre::Result<()> {
     assert_eq!(held.collateralMinor, coen());
     assert_eq!(held.entryPriceMinor, U256::from(PRICE));
     assert_eq!(held.expiresAt, NOW + 900);
-    assert!(held.payer.is_zero());
-    Ok(())
-}
-
-/// `PAYER` pays the payment of reservation 1 into the escrow. One reservation takes one
-/// payment.
-fn fund(evm: &mut EvmWorld) -> eyre::Result<()> {
-    let fund = ICredisFactory::fundCredisReservationCall {
-        credisReservationId: U256::ONE,
-    };
-    let out = call!(evm, PAYER, CREDIS_FACTORY_ADDRESS, U256::ZERO, fund.clone());
-    assert!(succeeded(&out), "{:?}", out.returndata);
-    assert_eq!(reservation(evm).payer, PAYER);
-    let again = call!(evm, ACCOUNT, CREDIS_FACTORY_ADDRESS, U256::ZERO, fund);
-    assert!(!succeeded(&again));
     Ok(())
 }
 
@@ -434,7 +401,7 @@ fn note_is_spent(evm: &mut EvmWorld) -> bool {
 /// A third party gets nothing from the proof of the issue: the pool refuses it as a
 /// withdrawal and from any caller but CredisFactory. A withdrawal to the Credis module is
 /// no collateral, so the factory refuses its proof.
-fn assert_proof_serves_only_the_issue(evm: &mut EvmWorld, funded: bool) -> eyre::Result<()> {
+fn assert_proof_serves_only_the_issue(evm: &mut EvmWorld) -> eyre::Result<()> {
     let notes = collateral();
     let withdraw = IPayNote::withdrawCall {
         proof: notes.proof.clone(),
@@ -450,7 +417,7 @@ fn assert_proof_serves_only_the_issue(evm: &mut EvmWorld, funded: bool) -> eyre:
         assert!(!succeeded(&refused));
     }
     issue(evm, &notes.withdrawal, false)?;
-    assert_issuance_state(evm, false, funded)
+    assert_issuance_state(evm, false)
 }
 
 fn fixture_call(
@@ -512,26 +479,15 @@ fn token_balance(evm: &mut EvmWorld, token: Address, account: Address) -> eyre::
 }
 
 /// The four amounts of the issue. An issue that failed moved none of them.
-fn assert_issuance_state(evm: &mut EvmWorld, issued: bool, funded: bool) -> eyre::Result<()> {
+fn assert_issuance_state(evm: &mut EvmWorld, issued: bool) -> eyre::Result<()> {
     let moved = |amount: u64| if issued { amount } else { 0 };
-    // The escrow of an open reservation: the amount of the vault, and the payment if funded.
-    let escrow = match (issued, funded) {
-        (true, _) => 0,
-        (false, true) => 2 * AMOUNT,
-        (false, false) => AMOUNT,
-    };
-    // The payment comes from the escrow of a funded reservation, else from the owner.
-    let (account, payer) = if funded {
-        (AMOUNT, 0)
-    } else {
-        (AMOUNT - moved(AMOUNT), AMOUNT)
-    };
+    // The owner pays the payment to the CCA. The escrow of an open reservation holds the
+    // amount of the vault, which the issue sends to the omnibus account.
     for (holder, expected) in [
-        (ACCOUNT, account),
-        (PAYER, payer),
+        (ACCOUNT, AMOUNT - moved(AMOUNT)),
         (CCA, moved(AMOUNT)),
         (OMNIBUS, moved(AMOUNT)),
-        (CREDIS_FACTORY_ADDRESS, escrow),
+        (CREDIS_FACTORY_ADDRESS, AMOUNT - moved(AMOUNT)),
         (VAULT_ROUTER_ADDRESS, 0),
         (VAULT, 0),
     ] {
