@@ -1,7 +1,7 @@
 //! Rules of the PayNote handle registry that the pool and its clients share:
 //! the handle format, the receiver key checks and the signed message.
 //!
-//! The state transition lives in [`crate::runtime::set_receiver`].
+//! The state transition lives in [`crate::runtime::set_pay_note_receiver`].
 
 use alloy_primitives::{keccak256, Address, B256, U256};
 use alloy_sol_types::{sol, Eip712Domain, SolStruct};
@@ -22,7 +22,7 @@ pub const SIGNATURE_LEN: usize = 65;
 
 sol! {
     /// The EIP-712 message the owner of a handle signs for each change.
-    struct SetReceiver {
+    struct SetPayNoteReceiver {
         string handle;
         bytes32 recipientPk;
         bytes32 viewX;
@@ -78,7 +78,7 @@ pub fn receiver_keys(
 
 /// The digest the owner signs to set `keys` (`recipientPk`, `viewX`, `viewY`)
 /// for `handle`. `nonce` is the current nonce of the handle.
-pub fn set_receiver_digest(
+pub fn set_pay_note_receiver_digest(
     chain_id: u64,
     handle: &str,
     keys: [B256; 3],
@@ -92,7 +92,7 @@ pub fn set_receiver_digest(
         Some(PAYNOTE_ADDRESS),
         None,
     );
-    SetReceiver {
+    SetPayNoteReceiver {
         handle: handle.into(),
         recipientPk: keys[0],
         viewX: keys[1],

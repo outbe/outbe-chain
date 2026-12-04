@@ -98,7 +98,7 @@ pub fn deposit_call(
     let note = note(chain_id, key, asset, amount);
     let call = IPayNote::depositCall {
         asset,
-        amount,
+        amountMinor: amount,
         noteSn: field_to_b256(&note.serial).unwrap(),
     };
     (call, note)
@@ -115,8 +115,8 @@ pub fn transfer_proof(
     client::transfer_proof(chain_id, tree, leaf_index, note, transfer).unwrap()
 }
 
-/// See [`client::claim_proof`]. `output` is the ordinary note the claim creates.
-pub fn claim_proof(
+/// See [`client::transfer_complete_proof`]. `output` is the ordinary note the proof creates.
+pub fn transfer_complete_proof(
     chain_id: u64,
     tree: &PayNoteTree,
     leaf_index: u32,
@@ -125,11 +125,12 @@ pub fn claim_proof(
     output: &Note,
 ) -> Vec<u8> {
     let auth = (Field::from(auth_key), not_before);
-    client::claim_proof(chain_id, tree, leaf_index, locked, auth, output.serial).unwrap()
+    client::transfer_complete_proof(chain_id, tree, leaf_index, locked, auth, output.serial)
+        .unwrap()
 }
 
-/// See [`client::claim_spend_proof`].
-pub fn claim_spend_proof(
+/// See [`client::transfer_redeem_proof`].
+pub fn transfer_redeem_proof(
     chain_id: u64,
     tree: &PayNoteTree,
     leaf_index: u32,
@@ -139,7 +140,7 @@ pub fn claim_spend_proof(
     change_key: u64,
 ) -> (Vec<u8>, Option<Note>) {
     let auth = (Field::from(auth_key), not_before);
-    client::claim_spend_proof(
+    client::transfer_redeem_proof(
         chain_id,
         tree,
         leaf_index,
@@ -179,11 +180,11 @@ pub fn seed_pool(provider: &mut HashMapStorageProvider, chain_id: u64, leaves: &
 }
 
 /// One deposited note plus a spend proof over it: everything a consuming
-/// module needs to exercise `api::consume` without knowing how notes are built.
+/// module needs to exercise `api::redeem_pay_note` without knowing how notes are built.
 pub struct SpendFixture {
     /// The leaf to seed into the pool via [`seed_pool`] before spending.
     pub commitment: Field,
-    /// Combined public-inputs-plus-proof bytes for [`crate::api::consume`].
+    /// Combined public-inputs-plus-proof bytes for [`crate::api::redeem_pay_note`].
     pub proof: Vec<u8>,
     /// The statement the proof carries.
     pub public: PublicInputs,

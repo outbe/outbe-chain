@@ -1,6 +1,6 @@
 // Resolves one locked transfer note and spends it in the same statement.
 //
-// The proof opens a locked transfer note as the claim circuit does, and
+// The proof opens a locked transfer note as the transfer-complete circuit does, and
 // releases `spend_amount` of it to the public `context` as the spend circuit
 // does. The rest becomes an ordinary change note under a serial the prover
 // picks. Thus a recipient withdraws or settles straight from the locked note,
@@ -67,7 +67,7 @@ fn main(
     assert((change_commitment != 0) == creates_change);
     if creates_change {
         // A locked note has no spend key to derive a change key from, so the
-        // prover names the serial, as the claim circuit's output does.
+        // prover names the serial, as the transfer-complete circuit's output does.
         assert(change_serial != 0);
         let change = note_commitment(chain_id, change_serial, asset, remaining);
         assert(change != 0);

@@ -1,7 +1,7 @@
 [
   {
     "type": "function",
-    "name": "receiverOf",
+    "name": "getPayNoteReceiver",
     "inputs": [
       {
         "name": "handle",
@@ -40,7 +40,7 @@
   },
   {
     "type": "function",
-    "name": "setReceiver",
+    "name": "setPayNoteReceiver",
     "inputs": [
       {
         "name": "handle",
@@ -78,7 +78,7 @@
   },
   {
     "type": "event",
-    "name": "ReceiverSet",
+    "name": "PayNoteReceiverSet",
     "inputs": [
       {
         "name": "handle",

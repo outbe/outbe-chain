@@ -114,7 +114,7 @@ fn deposit_with_value(
 ) -> SubCallOutput {
     let call = IPayNote::depositCall {
         asset,
-        amount,
+        amountMinor: amount,
         noteSn: field_to_b256(&serial()).unwrap(),
     };
     let input = SubCallInput {
@@ -263,7 +263,7 @@ fn native_deposit_moves_value_into_the_pool_and_appends_the_commitment() {
     let mut world = world();
     let amount = U256::from(DEPOSIT_AMOUNT);
 
-    // A mismatched value reverts and the route refunds it.
+    // A mismatched value reverts and the route returns it.
     assert_reverted(&deposit_with_value(
         &mut world,
         Address::ZERO,

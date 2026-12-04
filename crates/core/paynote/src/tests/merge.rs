@@ -52,20 +52,22 @@ fn merge_dispatch_creates_an_ordinary_private_note_and_shared_nullifiers() {
         );
     });
     let events = &provider.events[&PAYNOTE_ADDRESS];
-    let merged = IPayNote::NotesMerged::decode_log_data_validate(&events[0]).unwrap();
+    let merged = IPayNote::PayNotesMerged::decode_log_data_validate(&events[0]).unwrap();
     assert_eq!(
         merged.nullifiers,
         inputs.iter().map(|n| b256(n.nullifier)).collect::<Vec<_>>()
     );
-    let new = IPayNote::NewNote::decode_log_data_validate(&events[1]).unwrap();
-    assert_eq!(new.noteAmount, U256::ZERO);
+    let new = IPayNote::PayNoteCreated::decode_log_data_validate(&events[1]).unwrap();
+    assert_eq!(new.amountMinor, U256::ZERO);
     assert_eq!(output.amount, U256::from(25));
     tree.append(output.commitment).unwrap();
     assert_eq!(new.rootAfter, b256(tree.root()));
     let spend = spend_proof(CHAIN_ID, &tree, 3, &output, statement(), U256::from(20));
     provider.enter(|storage| {
         assert_eq!(
-            runtime::consume(&storage, &spend).unwrap().spend_amount,
+            runtime::redeem_pay_note(&storage, &spend)
+                .unwrap()
+                .spend_amount,
             U256::from(20)
         );
     });
@@ -114,10 +116,10 @@ fn merge_and_settlement_compete_in_both_orders_and_merge_competes_with_merge() {
         provider.enter(|storage| {
             if merge_first {
                 runtime::merge_pay_notes(&storage, &proof).unwrap();
-                assert!(runtime::consume(&storage, &spend).is_err());
+                assert!(runtime::redeem_pay_note(&storage, &spend).is_err());
                 assert!(runtime::merge_pay_notes(&storage, &competing).is_err());
             } else {
-                runtime::consume(&storage, &spend).unwrap();
+                runtime::redeem_pay_note(&storage, &spend).unwrap();
                 assert!(runtime::merge_pay_notes(&storage, &proof).is_err());
                 let c: PayNoteContract<'_> = storage.contract();
                 assert!(!c.spent_nullifiers.read(&b256(inputs[1].nullifier)).unwrap());

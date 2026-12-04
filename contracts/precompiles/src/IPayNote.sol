@@ -3,37 +3,37 @@ pragma solidity ^0.8.0;
 
 /// @title IPayNote
 /// @notice Shielded pool at 0x0000000000000000000000000000000000001019.
-/// A deposit pulls `amount` of `asset` from the caller into this pool. Then it
+/// A deposit pulls `amountMinor` of `asset` from the caller into this pool. Then it
 /// appends a note commitment to an incremental Merkle tree. The pool keeps the
 /// value until a spend. A settlement spend routes the spent amount through
-/// VaultRouter into the reserve vault of the asset. A withdrawal pays the spent
+/// VaultRouter into the reserve vault of the asset. A withdrawal transfers the spent
 /// amount to a recipient. The value of a change note stays in the pool. The runtime always derives the commitment from the
 /// transfer it actually performed. Opaque caller-supplied commitments are
 /// prohibited, so Merkle membership attests both the asset and the amount.
 ///
 /// Spending consumes a frozen `outbe.paynote` UltraHonkKeccak proof.
 /// Only the settlement factories (NodFactory, GemFactory, IntexFactory)
-/// may call `consume`. An EOA pays with a note through the factory's
-/// `settle…WithPayNote` method. Any address may relay a `withdraw`.
+/// may call `redeemPayNote`. An EOA settles with a note through the factory's
+/// `settle…WithPayNote` method. Any address may send a `withdraw`.
 ///
-/// A spend also accepts a frozen `outbe.paynote.claim_spend` proof, which spends
+/// A spend also accepts a frozen `outbe.paynote.transfer_redeem` proof, which spends
 /// a locked transfer note directly. Thus the recipient of a transfer withdraws
-/// or settles with one proof and no `resolveTransfer` first. The
+/// or settles with one proof and no `completePayNoteTransfer` first. The
 /// recipient may do so at any time, and the sender from the deadline on. The
 /// rest of the locked note becomes an ordinary change note.
 ///
 /// A transfer locks a note to a recipient's public key, which is the note serial
 /// of a key the recipient holds. The recipient accepts or declines it. After 30
-/// days the sender may refund it.
+/// days the sender may take it back.
 ///
 /// The pool hides who owns a note, not who sends a transaction. The recipient
-/// of a locked note sees the sender of the `transfer` that created it. The
+/// of a locked note sees the sender of the `transferPayNote` that created it. The
 /// sender of a locked note knows its nullifier, so they see who resolves it
-/// and, with a claim-spend proof, where the funds go. To hide both
-/// addresses, the sender deposits for themselves and pays with `transfer`, and
-/// the recipient calls `resolveTransfer` before they spend. Any address may
-/// send `transfer`, `resolveTransfer`, `mergePayNotes` and `withdraw` for the
-/// holder: the proof fixes the outcome, so a relayer cannot change it.
+/// and, with a transfer-redeem proof, where the amount goes. To hide both
+/// addresses, the sender deposits for themselves and uses `transferPayNote`, and
+/// the recipient calls `completePayNoteTransfer` before they spend. Any address may
+/// send `transferPayNote`, `completePayNoteTransfer`, `mergePayNotes` and `withdraw` for the
+/// holder: the proof fixes the outcome, so the sender of the transaction cannot change it.
 interface IPayNote {
     /// @notice The pool holds no vault for this asset.
     error AssetVaultMissing(address asset);
@@ -42,27 +42,27 @@ interface IPayNote {
     /// @notice An argument that must be non-zero was zero.
     error MustBeNonZero(string field);
     /// @notice This commitment is already in the tree.
-    error CommitmentExists(bytes32 commitment);
+    error PayNoteCommitmentExists(bytes32 commitment);
     /// @notice The commitment tree is at its 2^32-leaf capacity.
-    error TreeFull();
+    error PayNoteTreeFull();
 
-    /// @notice Deposit `amount` of `asset` into the pool under `noteSn`.
+    /// @notice Deposit `amountMinor` of `asset` into the pool under `noteSn`.
     /// @dev `noteSn` is the note serial number — a hiding commitment to the spend key,
     /// chosen off-chain as `P(NOTE_SN, [spendKey])`. It reveals nothing about the key.
     /// The deposit appends an ordinary note, which its holder can spend at once.
-    /// `asset == address(0)` deposits native COEN: `msg.value` must equal `amount`.
+    /// `asset == address(0)` deposits native COEN: `msg.value` must equal `amountMinor`.
     /// An ERC20 deposit must send no value. A native note can be merged and
-    /// withdrawn. It cannot settle a factory payment.
+    /// withdrawn. It cannot settle through a factory.
     /// @param asset ERC20 to deposit, which must have a registered reserve vault,
     /// or `address(0)` for native COEN.
-    /// @param amount Units to deposit. For an ERC20, the caller must approve
-    /// this pool, and the pool must receive exactly `amount`.
+    /// @param amountMinor Units to deposit. For an ERC20, the caller must approve
+    /// this pool, and the pool must receive exactly `amountMinor`.
     /// @param noteSn Caller-supplied note serial. Must be a non-zero canonical
     /// BN254 field word.
-    function deposit(address asset, uint256 amount, bytes32 noteSn) external payable;
+    function deposit(address asset, uint256 amountMinor, bytes32 noteSn) external payable;
 
     /// @notice Atomically consume 2..maxMergeInputs same-asset notes and append
-    /// one ordinary note for their exact sum. Any address may relay the proof.
+    /// one ordinary note for their exact sum. Any address may send the proof.
     /// @dev Accepts the active outbe.paynote.merge combined proof. Amounts and
     /// keys remain private. No tokens move and no settlement is performed.
     function mergePayNotes(bytes calldata proof) external;
@@ -70,17 +70,17 @@ interface IPayNote {
     /// @notice Spend one note for a settlement. Only NodFactory, GemFactory and
     /// IntexFactory may call it.
     /// @dev Accepts an `outbe.paynote` proof of an ordinary note or an
-    /// `outbe.paynote.claim_spend` proof of a locked transfer note.
+    /// `outbe.paynote.transfer_redeem` proof of a locked transfer note.
     /// Verifies the proof, nullifies the note, appends the change note, if
-    /// there is one, and routes `spendAmount` of `asset` from the pool into the
-    /// reserve vault of the asset. The caller must check `asset`, `spendAmount`
+    /// there is one, and routes `spendAmountMinor` of `asset` from the pool into the
+    /// reserve vault of the asset. The caller must check `asset`, `spendAmountMinor`
     /// and `context` against the settlement it performs.
-    function consume(bytes calldata proof)
+    function redeemPayNote(bytes calldata proof)
         external
-        returns (address asset, uint256 spendAmount, bytes32 context, bytes32 nullifier);
+        returns (address asset, uint256 spendAmountMinor, bytes32 context, bytes32 nullifier);
 
-    /// @notice Pay `spendAmount` of one note out of the pool to `recipient`, as
-    /// the note's ERC20 or, for a native note, as COEN. Any address may relay
+    /// @notice Transfer `spendAmountMinor` of one note out of the pool to `recipient`, as
+    /// the note's ERC20 or, for a native note, as COEN. Any address may send
     /// the proof.
     /// @dev Verifies the proof, nullifies the note and appends the change note,
     /// if there is one. The proof must carry the withdrawal context of
@@ -88,22 +88,22 @@ interface IPayNote {
     /// `keccak256(0x04 || bytes32(recipient) || bytes32(0) || bytes32(0))`. A
     /// proof bound to another recipient or to a settlement reverts.
     /// @param proof Combined public inputs and proof of `outbe.paynote`, or of
-    /// `outbe.paynote.claim_spend` to pay straight from a locked transfer note.
-    /// @param recipient Receiver of the funds. Must not be zero or this pool.
+    /// `outbe.paynote.transfer_redeem` to withdraw straight from a locked transfer note.
+    /// @param recipient Receiver of the amount. Must not be zero or this pool.
     function withdraw(bytes calldata proof, address recipient) external;
 
     /// @notice Lock part of one note to a recipient and announce it to them.
-    /// Any address may relay the proof.
+    /// Any address may send the proof.
     /// @dev Accepts the active `outbe.paynote.transfer` combined proof. Nullifies
     /// the note and appends a locked transfer note and, for a partial transfer,
     /// the change note. Amounts and both parties remain private. No tokens move.
     /// The recipient can resolve the locked note at once. The sender can
-    /// refund it from the proof's public `deadline` on, which must be at least
+    /// take it back from the proof's public `deadline` on, which must be at least
     /// 30 days after the block timestamp.
     ///
     /// The announcement follows ERC-5564. The pool does not open it. It only
     /// checks both lengths and that the proof's public `context` commits to
-    /// both values, so a relayer cannot replace them.
+    /// both values, so the sender of the transaction cannot replace them.
     /// @param proof The combined transfer proof.
     /// @param ephemeralPubKey The sender's one-time Grumpkin public key, 64
     /// bytes: `x || y`.
@@ -115,7 +115,7 @@ interface IPayNote {
     /// The pool does not verify it yet.
     /// @param kycProof Reserved for the proof of a non-zero KYC commitment.
     /// The pool ignores it for now.
-    function transfer(
+    function transferPayNote(
         bytes calldata proof,
         bytes calldata ephemeralPubKey,
         bytes calldata metadata,
@@ -123,13 +123,13 @@ interface IPayNote {
     ) external;
 
     /// @notice Turn a locked transfer note into an ordinary note. Any address
-    /// may relay the proof.
-    /// @dev Accepts the active `outbe.paynote.claim` combined proof. The
+    /// may send the proof.
+    /// @dev Accepts the active `outbe.paynote.transfer_complete` combined proof. The
     /// recipient accepts with a serial of their own, or declines with the
-    /// sender's refund serial. The sender refunds once the deadline has
+    /// sender's return serial. The sender takes the note back once the deadline has
     /// passed. The proof's public `not_before` must not be after the block
     /// timestamp; a sender's proof holds only if the deadline is not after it.
-    function resolveTransfer(bytes calldata proof) external;
+    function completePayNoteTransfer(bytes calldata proof) external;
 
     /// @notice Maximum input count supported by the active merge circuit.
     function maxMergeInputs() external view returns (uint32 count);
@@ -156,37 +156,38 @@ interface IPayNote {
     /// @param leafIndex Zero-based leaf position of the append.
     /// @param rootAfter Tree root after the append.
     /// @param asset The note's bound ERC20 (indexed).
-    /// @param noteAmount Deposited public amount. `0` is the sentinel for a
+    /// @param amountMinor Deposited public amount. `0` is the sentinel for a
     /// change or merged note, whose value is private.
-    event NewNote(
-        bytes32 indexed commitment, uint32 leafIndex, bytes32 rootAfter, address indexed asset, uint256 noteAmount
+    event PayNoteCreated(
+        bytes32 indexed commitment, uint32 leafIndex, bytes32 rootAfter, address indexed asset, uint256 amountMinor
     );
 
-    /// @notice A note was spent through `consume` or `withdraw`.
+    /// @notice A note was spent through `redeemPayNote` or `withdraw`.
     /// @param asset The spent note's bound ERC20, or zero for COEN (indexed).
     /// @param context Statement bound by the proof (indexed).
     /// @param nullifier The spent nullifier (indexed).
-    /// @param amountMinor Units released by the spend.
-    event NoteUsed(address indexed asset, bytes32 indexed context, bytes32 indexed nullifier, uint256 amountMinor);
+    /// @param amountMinor Units that the spend takes from the note.
+    event PayNoteRedeemed(
+        address indexed asset, bytes32 indexed context, bytes32 indexed nullifier, uint256 amountMinor
+    );
 
-    /// @notice A `withdraw` paid `amount` of `asset` to `recipient`. Follows the
-    /// `NoteUsed` of the same spend.
-    /// @param asset The paid ERC20, or zero for native COEN (indexed).
-    /// @param recipient Receiver of the funds (indexed).
+    /// @notice A `withdraw` transferred the spent amount to `recipient`. Follows the
+    /// `PayNoteRedeemed` of the same spend, which gives the asset
+    /// and the amount.
     /// @param nullifier The spent nullifier (indexed).
-    /// @param amount Units paid out.
-    event NoteWithdrawn(address indexed asset, address indexed recipient, bytes32 indexed nullifier, uint256 amount);
+    /// @param recipient Receiver of the amount (indexed).
+    event PayNoteWithdrawn(bytes32 indexed nullifier, address indexed recipient);
 
-    /// @notice A note was locked to a recipient. `NewNote` follows for the
+    /// @notice A note was locked to a recipient. `PayNoteCreated` follows for the
     /// locked note and for the change note, if there is one. A recipient scans
     /// these events with their view key to find the notes locked to them.
     /// @param asset The note's bound ERC20, or zero for COEN (indexed).
     /// @param lockedCommitment The locked transfer note (indexed).
     /// @param nullifier The spent nullifier (indexed).
-    /// @param deadline Unix time from which the sender may refund the note.
+    /// @param deadline Unix time from which the sender may take the note back.
     /// @param ephemeralPubKey The sender's one-time Grumpkin public key.
     /// @param metadata The view tag, then the encrypted note details.
-    event NoteTransferred(
+    event PayNoteTransferred(
         address indexed asset,
         bytes32 indexed lockedCommitment,
         bytes32 indexed nullifier,
@@ -196,14 +197,14 @@ interface IPayNote {
     );
 
     /// @notice A locked transfer note became an ordinary note: accepted,
-    /// declined or refunded. `NewNote` follows for the output.
+    /// declined or returned to the sender. `PayNoteCreated` follows for the output.
     /// @param asset The note's bound ERC20, or zero for COEN (indexed).
     /// @param outputCommitment The ordinary note created (indexed).
     /// @param nullifier The nullifier of the locked note (indexed).
-    event TransferResolved(address indexed asset, bytes32 indexed outputCommitment, bytes32 indexed nullifier);
+    event PayNoteTransferCompleted(address indexed asset, bytes32 indexed outputCommitment, bytes32 indexed nullifier);
 
     /// @notice These canonical nullifiers were consumed to create one note.
-    /// @dev Input commitments and all amounts remain private. NewNote supplies
+    /// @dev Input commitments and all amounts remain private. PayNoteCreated supplies
     /// the output's tree index and root to existing indexers.
-    event NotesMerged(address indexed asset, bytes32 indexed outputCommitment, bytes32[] nullifiers);
+    event PayNotesMerged(address indexed asset, bytes32 indexed outputCommitment, bytes32[] nullifiers);
 }
