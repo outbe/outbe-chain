@@ -72,13 +72,13 @@ fn recipient_accepts_after_the_deadline() {
 }
 
 #[test]
-fn sender_refunds_at_the_deadline() {
+fn sender_takes_the_note_back_at_the_deadline() {
     let serial = note_sn(ALICE_KEY);
     run(ALICE_KEY, DEADLINE, serial, output(serial, AMOUNT));
 }
 
 #[test(should_fail)]
-fn sender_refunds_before_the_deadline() {
+fn sender_takes_the_note_back_before_the_deadline() {
     let serial = note_sn(ALICE_KEY);
     run(ALICE_KEY, DEADLINE - 1, serial, output(serial, AMOUNT));
 }

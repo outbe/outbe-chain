@@ -46,14 +46,14 @@ fn rpc(logs: Vec<Value>) -> MockRpc {
 }
 
 /// A transfer of `amount` locked and announced to the wallet in `store`.
-fn transfer_to(store: &Store, amount: u64) -> IPayNote::NoteTransferred {
+fn transfer_to(store: &Store, amount: u64) -> IPayNote::PayNoteTransferred {
     let bundle = store.wallet(CHAIN_ID).unwrap().bundle().unwrap();
     let parties = (bundle.recipient_pk, random_field(), random_field());
     let locked = LockedNote::new(CHAIN_ID, parties, 99, Address::ZERO, U256::from(amount)).unwrap();
     let commitment = word(&locked.commitment).unwrap();
     let ephemeral = outbe_zk::primitive::curve::base_to_scalar(&random_field());
     let sealed = seal_announcement(&bundle, &ephemeral, commitment, &locked.details()).unwrap();
-    IPayNote::NoteTransferred {
+    IPayNote::PayNoteTransferred {
         asset: locked.asset,
         lockedCommitment: commitment,
         nullifier: word(&locked.nullifier).unwrap(),
@@ -69,18 +69,18 @@ fn the_commands_parse() {
     assert_eq!(args.dir, PathBuf::from(".paynotes"));
     assert!(matches!(args.cmd, PaynoteCmd::Merge { notes } if notes.len() == 3));
 
-    let args = parse(&["resolveTransfer", "--note", "ab", "--refund", "--dir", "x"]).unwrap();
+    let args = parse(&["completeTransfer", "--note", "ab", "--return", "--dir", "x"]).unwrap();
     assert_eq!(args.dir, PathBuf::from("x"));
     assert!(matches!(
         args.cmd,
-        PaynoteCmd::ResolveTransfer {
-            refund: true,
+        PaynoteCmd::CompleteTransfer {
+            return_note: true,
             decline: false,
             ..
         }
     ));
 
-    assert!(parse(&["resolve-transfer", "--note", "ab", "--refund", "--decline"]).is_err());
+    assert!(parse(&["complete-transfer", "--note", "ab", "--return", "--decline"]).is_err());
     assert!(parse(&["watch-transfers", "--from-block", "3"]).is_ok());
     assert!(parse(&["merge"]).is_err());
 }
@@ -173,13 +173,13 @@ async fn watching_saves_only_transfers_to_this_wallet() {
     assert_eq!(session.watch_tick(11).await.unwrap(), 11);
 }
 
-fn new_note(leaf_index: u32) -> IPayNote::NewNote {
-    IPayNote::NewNote {
+fn new_note(leaf_index: u32) -> IPayNote::PayNoteCreated {
+    IPayNote::PayNoteCreated {
         commitment: word(&random_field()).unwrap(),
         leafIndex: leaf_index,
         rootAfter: Default::default(),
         asset: Address::ZERO,
-        noteAmount: U256::ZERO,
+        amountMinor: U256::ZERO,
     }
 }
 
@@ -358,8 +358,8 @@ async fn a_payment_travels_from_a_deposit_to_a_withdrawal() {
 
     // Bob publishes his bundle under a handle. Alice cannot take the handle,
     // and she pays it without ever seeing the bundle.
-    bob.register(key, "bob.shop", false).await.unwrap();
-    assert!(alice.register(key, "bob.shop", false).await.is_err());
+    bob.set_receiver(key, "bob.shop", false).await.unwrap();
+    assert!(alice.set_receiver(key, "bob.shop", false).await.is_err());
     assert_eq!(
         alice.receiver("bob.shop").await.unwrap(),
         bob.wallet.bundle().unwrap()
@@ -377,9 +377,9 @@ async fn a_payment_travels_from_a_deposit_to_a_withdrawal() {
     assert_eq!(notes_in(&alice, "outgoing").await.len(), 1);
     // The deadline has not passed, so Alice cannot take the note back.
     let sent = notes_in(&alice, "outgoing").await.remove(0).0;
-    assert!(alice.resolve(key, &sent, false, true).await.is_err());
+    assert!(alice.complete(key, &sent, false, true).await.is_err());
     // Nor can she accept a note locked to Bob.
-    assert!(alice.resolve(key, &sent, false, false).await.is_err());
+    assert!(alice.complete(key, &sent, false, false).await.is_err());
 
     // Bob knows nothing until he scans the pool's events.
     assert!(notes_in(&bob, "incoming").await.is_empty());
@@ -398,7 +398,7 @@ async fn a_payment_travels_from_a_deposit_to_a_withdrawal() {
         .unwrap()
     );
 
-    bob.resolve(key, &incoming[0].0, false, false)
+    bob.complete(key, &incoming[0].0, false, false)
         .await
         .unwrap();
     let accepted = notes_in(&bob, "spendable").await;
@@ -413,9 +413,9 @@ async fn a_payment_travels_from_a_deposit_to_a_withdrawal() {
     assert_eq!(rest[0].1, U256::from(10));
 
     // A revoked handle cannot be paid, and it is still Bob's.
-    bob.register(key, "bob.shop", true).await.unwrap();
+    bob.set_receiver(key, "bob.shop", true).await.unwrap();
     assert!(alice.receiver("bob.shop").await.is_err());
-    assert!(alice.register(key, "bob.shop", false).await.is_err());
-    bob.register(key, "bob.shop", false).await.unwrap();
+    assert!(alice.set_receiver(key, "bob.shop", false).await.is_err());
+    bob.set_receiver(key, "bob.shop", false).await.unwrap();
     assert!(alice.receiver("bob.shop").await.is_ok());
 }

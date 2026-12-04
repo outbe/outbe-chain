@@ -7,7 +7,7 @@
 //!
 //! Verification-phase backend errors occur on caller-supplied proof bytes. At
 //! the backend seam, they cannot be distinguished from rejected input. Thus
-//! they revert rather than turning fatal (see [`crate::runtime::consume`]).
+//! they revert rather than turning fatal (see [`crate::runtime::redeem_pay_note`]).
 //! Promoting them would let any caller trigger a consensus-visible fatal error
 //! with a malformed proof tail.
 

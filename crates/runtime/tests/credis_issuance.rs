@@ -407,12 +407,12 @@ fn assert_proof_serves_only_the_issue(evm: &mut EvmWorld) -> eyre::Result<()> {
         proof: notes.proof.clone(),
         recipient: CREDIS_ADDRESS,
     };
-    let consume = IPayNote::consumeCall {
+    let redeem = IPayNote::redeemPayNoteCall {
         proof: notes.proof.clone(),
     };
     for refused in [
         call!(evm, CCA, PAYNOTE_ADDRESS, U256::ZERO, withdraw),
-        call!(evm, CCA, PAYNOTE_ADDRESS, U256::ZERO, consume),
+        call!(evm, CCA, PAYNOTE_ADDRESS, U256::ZERO, redeem),
     ] {
         assert!(!succeeded(&refused));
     }

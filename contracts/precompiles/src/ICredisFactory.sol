@@ -87,9 +87,7 @@ interface ICredisFactory {
         uint64 expiresAt
     );
     /// The reservation ended with no Credis. `CredisReservationCreated` gives its amounts.
-    event CredisReservationCanceled(
-        uint256 indexed credisReservationId, address indexed owner, address indexed cca
-    );
+    event CredisReservationCanceled(uint256 indexed credisReservationId, address indexed owner, address indexed cca);
     /// The issue of `credisId` used the reservation. `owner` paid the payment.
     event CredisReservationRedeemed(
         uint256 indexed credisReservationId, address indexed owner, uint256 indexed credisId

@@ -256,7 +256,7 @@ fn native_deposit_books_the_commitment() {
     });
 }
 
-// ---- consume guards -------------------------------------------------------
+// ---- redeemPayNote guards -------------------------------------------------------
 
 #[test]
 fn consume_on_a_pristine_pool_reverts() {
@@ -264,7 +264,7 @@ fn consume_on_a_pristine_pool_reverts() {
     let (proof, _, _) = prove_spend(CHAIN_ID, USDC, 100, 100);
     provider.enter(|storage| {
         assert_revert(
-            runtime::consume(&storage, &proof),
+            runtime::redeem_pay_note(&storage, &proof),
             "PayNote is not initialized",
         );
     });
@@ -282,7 +282,7 @@ fn consume_rejects_a_root_outside_the_window() {
     );
     provider.enter(|storage| {
         assert_revert(
-            runtime::consume(&storage, &proof),
+            runtime::redeem_pay_note(&storage, &proof),
             "PayNote root is not recent",
         );
     });
@@ -295,7 +295,7 @@ fn consume_rejects_a_foreign_chain_statement() {
     seed_pool(&mut provider, CHAIN_ID, tree.leaves());
     provider.enter(|storage| {
         assert_revert(
-            runtime::consume(&storage, &proof),
+            runtime::redeem_pay_note(&storage, &proof),
             "PayNote chain ID does not match runtime",
         );
     });
@@ -310,7 +310,7 @@ fn consume_rejects_a_malformed_proof() {
         &[note(CHAIN_ID, 999, USDC, U256::from(5)).commitment],
     );
     provider.enter(|storage| {
-        let result = runtime::consume(&storage, &[0u8; 8]);
+        let result = runtime::redeem_pay_note(&storage, &[0u8; 8]);
         assert!(
             matches!(result, Err(PrecompileError::Revert(ref m)) if m.starts_with("PayNote proof is malformed")),
             "got {result:?}"
@@ -340,7 +340,7 @@ fn full_spend_round_trip_books_the_nullifier_and_no_change() {
 
     seed_pool(&mut provider, CHAIN_ID, tree.leaves());
     provider.enter(|storage| {
-        let claim = runtime::consume(&storage, &proof).expect("valid full spend");
+        let claim = runtime::redeem_pay_note(&storage, &proof).expect("valid full spend");
         assert_eq!(claim.asset, USDC);
         assert_eq!(claim.context, statement());
         assert_eq!(claim.spend_amount, 100);
@@ -365,11 +365,11 @@ fn replaying_a_spent_proof_reverts() {
     seed_pool(&mut provider, CHAIN_ID, tree.leaves());
 
     provider.enter(|storage| {
-        runtime::consume(&storage, &proof).expect("first spend");
+        runtime::redeem_pay_note(&storage, &proof).expect("first spend");
     });
     provider.enter(|storage| {
         assert_revert(
-            runtime::consume(&storage, &proof),
+            runtime::redeem_pay_note(&storage, &proof),
             "PayNote nullifier has already been spent",
         );
     });
@@ -386,7 +386,7 @@ fn partial_spend_appends_exactly_the_circuit_derived_change() {
 
     seed_pool(&mut provider, CHAIN_ID, tree.leaves());
     provider.enter(|storage| {
-        let claim = runtime::consume(&storage, &proof).expect("valid partial spend");
+        let claim = runtime::redeem_pay_note(&storage, &proof).expect("valid partial spend");
         assert_eq!(claim.spend_amount, 40);
 
         let paynote: PayNoteContract<'_> = storage.contract();
@@ -420,7 +420,7 @@ fn a_spend_routes_exactly_the_spent_amount_into_the_vault() {
     let mut provider = HashMapStorageProvider::new(CHAIN_ID);
     let (proof, _, tree) = prove_spend(CHAIN_ID, USDC, 100, 40);
     seed_pool(&mut provider, CHAIN_ID, tree.leaves());
-    provider.enter(|storage| runtime::consume(&storage, &proof).unwrap());
+    provider.enter(|storage| runtime::redeem_pay_note(&storage, &proof).unwrap());
 
     // The pool approves the router for only the spent amount. The router pulls
     // that amount from the pool. The change of 60 stays in the pool.
@@ -457,7 +457,7 @@ fn a_failed_vault_routing_leaves_the_note_unspent() {
     provider.stub_sub_call_revert_at(VAULT_ROUTER_ADDRESS, Default::default());
     let before = provider.storage.clone();
 
-    let result = provider.enter(|storage| runtime::consume(&storage, &proof));
+    let result = provider.enter(|storage| runtime::redeem_pay_note(&storage, &proof));
     assert!(result.is_err(), "{result:?}");
     assert_eq!(provider.storage, before);
     assert!(provider.get_ordered_events().is_empty());
@@ -496,13 +496,14 @@ fn a_change_the_pool_cannot_append_leaves_the_note_unspent() {
             }
         });
         let before = provider.storage.clone();
-        provider.enter(|storage| assert_revert(runtime::consume(&storage, &proof), expected));
+        provider
+            .enter(|storage| assert_revert(runtime::redeem_pay_note(&storage, &proof), expected));
         assert_eq!(provider.storage, before, "{expected}");
         assert!(provider.get_ordered_events().is_empty());
         assert_unspent(&mut provider, &public);
 
         // A full spend appends nothing, so neither condition blocks it.
-        provider.enter(|storage| runtime::consume(&storage, &full_spend).unwrap());
+        provider.enter(|storage| runtime::redeem_pay_note(&storage, &full_spend).unwrap());
     }
 }
 
@@ -516,7 +517,7 @@ fn a_failure_after_the_nullifier_is_booked_rolls_the_whole_spend_back() {
     let mut probe = HashMapStorageProvider::new(CHAIN_ID);
     seed_pool(&mut probe, CHAIN_ID, tree.leaves());
     probe.fail_after_mutation_at(usize::MAX);
-    probe.enter(|storage| runtime::consume(&storage, &proof).unwrap());
+    probe.enter(|storage| runtime::redeem_pay_note(&storage, &proof).unwrap());
     let mutations = probe.clear_mutation_failure();
     assert!(
         mutations >= 4,
@@ -526,7 +527,7 @@ fn a_failure_after_the_nullifier_is_booked_rolls_the_whole_spend_back() {
     for operation in 0..mutations {
         provider.fail_after_mutation_at(operation);
         let error = provider
-            .enter(|storage| runtime::consume(&storage, &proof))
+            .enter(|storage| runtime::redeem_pay_note(&storage, &proof))
             .unwrap_err();
         assert!(matches!(error, PrecompileError::Storage(_)), "{error:?}");
         assert_eq!(provider.clear_mutation_failure(), operation + 1);
@@ -535,7 +536,7 @@ fn a_failure_after_the_nullifier_is_booked_rolls_the_whole_spend_back() {
         assert_unspent(&mut provider, &public);
     }
 
-    provider.enter(|storage| runtime::consume(&storage, &proof).unwrap());
+    provider.enter(|storage| runtime::redeem_pay_note(&storage, &proof).unwrap());
     assert_eq!(provider.storage, probe.storage);
 }
 
@@ -559,7 +560,7 @@ fn full_width_u256_spend_round_trip() {
     let mut provider = HashMapStorageProvider::new(CHAIN_ID);
     seed_pool(&mut provider, CHAIN_ID, &[fixture.commitment]);
     provider.enter(|storage| {
-        let claim = runtime::consume(&storage, &fixture.proof).expect("valid U256 spend");
+        let claim = runtime::redeem_pay_note(&storage, &fixture.proof).expect("valid U256 spend");
         assert_eq!(claim.spend_amount, spend_amount);
         let paynote: PayNoteContract<'_> = storage.contract();
         assert!(paynote
@@ -614,7 +615,7 @@ fn zero_context_is_rejected_before_verification() {
     seed_pool(&mut provider, CHAIN_ID, tree.leaves());
     provider.enter(|storage| {
         assert_revert(
-            runtime::consume(&storage, &proof),
+            runtime::redeem_pay_note(&storage, &proof),
             "PayNote context must be non-zero",
         );
     });
@@ -640,9 +641,9 @@ fn two_contexts_of_one_note_share_one_nullifier() {
     let mut provider = HashMapStorageProvider::new(CHAIN_ID);
     seed_pool(&mut provider, CHAIN_ID, &[first.commitment]);
     provider.enter(|storage| {
-        runtime::consume(&storage, &first.proof).unwrap();
+        runtime::redeem_pay_note(&storage, &first.proof).unwrap();
         assert_revert(
-            runtime::consume(&storage, &second.proof),
+            runtime::redeem_pay_note(&storage, &second.proof),
             "PayNote nullifier has already been spent",
         );
     });
@@ -657,7 +658,7 @@ fn a_substituted_context_fails_verification() {
     seed_pool(&mut provider, CHAIN_ID, tree.leaves());
     provider.enter(|storage| {
         assert_revert(
-            runtime::consume(&storage, &proof),
+            runtime::redeem_pay_note(&storage, &proof),
             "PayNote proof is invalid",
         );
     });
@@ -677,7 +678,7 @@ fn a_substituted_change_commitment_fails_verification() {
         let before = provider.storage.clone();
         provider.enter(|storage| {
             assert_revert(
-                runtime::consume(&storage, &forged),
+                runtime::redeem_pay_note(&storage, &forged),
                 "PayNote proof is invalid",
             );
         });
@@ -699,7 +700,7 @@ fn a_note_cannot_be_spent_as_a_different_asset() {
     );
     provider.enter(|storage| {
         assert_revert(
-            runtime::consume(&storage, &proof),
+            runtime::redeem_pay_note(&storage, &proof),
             "PayNote root is not recent",
         );
     });
@@ -757,11 +758,9 @@ fn anyone_may_relay_a_withdrawal_that_pays_only_the_bound_recipient() {
     assert_eq!(calls, [(USDC, pay.abi_encode().into())]);
 
     let nullifier = b256(fixture.public.nullifier);
-    let withdrawn = IPayNote::NoteWithdrawn {
-        asset: USDC,
-        recipient: BOB,
+    let withdrawn = IPayNote::PayNoteWithdrawn {
         nullifier,
-        amount: U256::from(40),
+        recipient: BOB,
     };
     assert!(provider
         .get_ordered_events()
@@ -869,8 +868,8 @@ fn credis_factory_spends_only_a_native_note_into_the_credis_collateral() {
     use outbe_system_common::addresses::{CREDIS_ADDRESS, CREDIS_FACTORY_ADDRESS, PAYNOTE_ADDRESS};
 
     let context = crate::context::credis_collateral_context(U256::from(7), U256::from(40)).unwrap();
-    let consume = |proof: &[u8]| {
-        IPayNote::consumeCall {
+    let redeem = |proof: &[u8]| {
+        IPayNote::redeemPayNoteCall {
             proof: proof.to_vec().into(),
         }
         .abi_encode()
@@ -887,7 +886,7 @@ fn credis_factory_spends_only_a_native_note_into_the_credis_collateral() {
         assert_revert(
             dispatch(
                 storage,
-                &consume(&erc20.proof),
+                &redeem(&erc20.proof),
                 CREDIS_FACTORY_ADDRESS,
                 U256::ZERO,
             ),
@@ -903,14 +902,14 @@ fn credis_factory_spends_only_a_native_note_into_the_credis_collateral() {
     provider.enter(|storage| {
         let ret = dispatch(
             storage.clone(),
-            &consume(&native.proof),
+            &redeem(&native.proof),
             CREDIS_FACTORY_ADDRESS,
             U256::ZERO,
         )
         .unwrap();
-        let ret = IPayNote::consumeCall::abi_decode_returns(&ret).unwrap();
+        let ret = IPayNote::redeemPayNoteCall::abi_decode_returns(&ret).unwrap();
         assert_eq!(ret.asset, Address::ZERO);
-        assert_eq!(ret.spendAmount, U256::from(40));
+        assert_eq!(ret.spendAmountMinor, U256::from(40));
         assert_eq!(ret.context, context);
         let paynote: PayNoteContract<'_> = storage.contract();
         assert!(paynote
@@ -932,7 +931,7 @@ fn only_a_settlement_factory_may_consume_through_the_abi() {
     let mut provider = HashMapStorageProvider::new(CHAIN_ID);
     let (proof, public, tree) = prove_spend(CHAIN_ID, USDC, 100, 100);
     seed_pool(&mut provider, CHAIN_ID, tree.leaves());
-    let data = IPayNote::consumeCall {
+    let data = IPayNote::redeemPayNoteCall {
         proof: proof.into(),
     }
     .abi_encode();
@@ -949,9 +948,9 @@ fn only_a_settlement_factory_may_consume_through_the_abi() {
 
     provider.enter(|storage| {
         let ret = dispatch(storage, &data, NOD_FACTORY_ADDRESS, U256::ZERO).unwrap();
-        let ret = IPayNote::consumeCall::abi_decode_returns(&ret).unwrap();
+        let ret = IPayNote::redeemPayNoteCall::abi_decode_returns(&ret).unwrap();
         assert_eq!(ret.asset, USDC);
-        assert_eq!(ret.spendAmount, U256::from(100));
+        assert_eq!(ret.spendAmountMinor, U256::from(100));
         assert_eq!(ret.context, statement());
         assert_eq!(ret.nullifier, b256(public.nullifier));
     });
@@ -991,5 +990,49 @@ fn a_receiver_bundle_round_trips_and_rejects_malformed_text() {
             ReceiverBundle::parse(&malformed, chain_id).is_err(),
             "{malformed}"
         );
+    }
+}
+
+/// Each event ID is keccak256 of the canonical signature. Indexers match on
+/// these, so a changed name, field type or field order must show here.
+#[test]
+fn the_event_ids_match_their_signatures() {
+    use alloy_primitives::keccak256;
+    use alloy_sol_types::SolEvent;
+
+    use crate::precompile::IPayNoteRegistry;
+
+    let ids = [
+        (
+            IPayNote::PayNoteCreated::SIGNATURE_HASH,
+            "PayNoteCreated(bytes32,uint32,bytes32,address,uint256)",
+        ),
+        (
+            IPayNote::PayNoteRedeemed::SIGNATURE_HASH,
+            "PayNoteRedeemed(address,bytes32,bytes32,uint256)",
+        ),
+        (
+            IPayNote::PayNoteWithdrawn::SIGNATURE_HASH,
+            "PayNoteWithdrawn(bytes32,address)",
+        ),
+        (
+            IPayNote::PayNoteTransferred::SIGNATURE_HASH,
+            "PayNoteTransferred(address,bytes32,bytes32,uint64,bytes,bytes)",
+        ),
+        (
+            IPayNote::PayNoteTransferCompleted::SIGNATURE_HASH,
+            "PayNoteTransferCompleted(address,bytes32,bytes32)",
+        ),
+        (
+            IPayNote::PayNotesMerged::SIGNATURE_HASH,
+            "PayNotesMerged(address,bytes32,bytes32[])",
+        ),
+        (
+            IPayNoteRegistry::PayNoteReceiverSet::SIGNATURE_HASH,
+            "PayNoteReceiverSet(string,bytes32,bytes32,bytes32,address,uint64)",
+        ),
+    ];
+    for (id, signature) in ids {
+        assert_eq!(id, keccak256(signature), "{signature}");
     }
 }

@@ -1,7 +1,7 @@
 [
   {
     "type": "function",
-    "name": "consume",
+    "name": "completePayNoteTransfer",
     "inputs": [
       {
         "name": "proof",
@@ -9,28 +9,7 @@
         "internalType": "bytes"
       }
     ],
-    "outputs": [
-      {
-        "name": "asset",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "spendAmount",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "context",
-        "type": "bytes32",
-        "internalType": "bytes32"
-      },
-      {
-        "name": "nullifier",
-        "type": "bytes32",
-        "internalType": "bytes32"
-      }
-    ],
+    "outputs": [],
     "stateMutability": "nonpayable"
   },
   {
@@ -56,7 +35,7 @@
         "internalType": "address"
       },
       {
-        "name": "amount",
+        "name": "amountMinor",
         "type": "uint256",
         "internalType": "uint256"
       },
@@ -167,7 +146,7 @@
   },
   {
     "type": "function",
-    "name": "resolveTransfer",
+    "name": "redeemPayNote",
     "inputs": [
       {
         "name": "proof",
@@ -175,12 +154,33 @@
         "internalType": "bytes"
       }
     ],
-    "outputs": [],
+    "outputs": [
+      {
+        "name": "asset",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "spendAmountMinor",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "context",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "nullifier",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
     "stateMutability": "nonpayable"
   },
   {
     "type": "function",
-    "name": "transfer",
+    "name": "transferPayNote",
     "inputs": [
       {
         "name": "proof",
@@ -226,7 +226,7 @@
   },
   {
     "type": "event",
-    "name": "NewNote",
+    "name": "PayNoteCreated",
     "inputs": [
       {
         "name": "commitment",
@@ -253,7 +253,7 @@
         "internalType": "address"
       },
       {
-        "name": "noteAmount",
+        "name": "amountMinor",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -263,7 +263,63 @@
   },
   {
     "type": "event",
-    "name": "NoteTransferred",
+    "name": "PayNoteRedeemed",
+    "inputs": [
+      {
+        "name": "asset",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "context",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "nullifier",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "amountMinor",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "PayNoteTransferCompleted",
+    "inputs": [
+      {
+        "name": "asset",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "outputCommitment",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "nullifier",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "PayNoteTransferred",
     "inputs": [
       {
         "name": "asset",
@@ -306,69 +362,26 @@
   },
   {
     "type": "event",
-    "name": "NoteUsed",
+    "name": "PayNoteWithdrawn",
     "inputs": [
-      {
-        "name": "asset",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "context",
-        "type": "bytes32",
-        "indexed": true,
-        "internalType": "bytes32"
-      },
       {
         "name": "nullifier",
         "type": "bytes32",
         "indexed": true,
         "internalType": "bytes32"
-      },
-      {
-        "name": "amountMinor",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
-    "name": "NoteWithdrawn",
-    "inputs": [
-      {
-        "name": "asset",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
       },
       {
         "name": "recipient",
         "type": "address",
         "indexed": true,
         "internalType": "address"
-      },
-      {
-        "name": "nullifier",
-        "type": "bytes32",
-        "indexed": true,
-        "internalType": "bytes32"
-      },
-      {
-        "name": "amount",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
       }
     ],
     "anonymous": false
   },
   {
     "type": "event",
-    "name": "NotesMerged",
+    "name": "PayNotesMerged",
     "inputs": [
       {
         "name": "asset",
@@ -392,31 +405,6 @@
     "anonymous": false
   },
   {
-    "type": "event",
-    "name": "TransferResolved",
-    "inputs": [
-      {
-        "name": "asset",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "outputCommitment",
-        "type": "bytes32",
-        "indexed": true,
-        "internalType": "bytes32"
-      },
-      {
-        "name": "nullifier",
-        "type": "bytes32",
-        "indexed": true,
-        "internalType": "bytes32"
-      }
-    ],
-    "anonymous": false
-  },
-  {
     "type": "error",
     "name": "AssetVaultMissing",
     "inputs": [
@@ -424,17 +412,6 @@
         "name": "asset",
         "type": "address",
         "internalType": "address"
-      }
-    ]
-  },
-  {
-    "type": "error",
-    "name": "CommitmentExists",
-    "inputs": [
-      {
-        "name": "commitment",
-        "type": "bytes32",
-        "internalType": "bytes32"
       }
     ]
   },
@@ -462,7 +439,18 @@
   },
   {
     "type": "error",
-    "name": "TreeFull",
+    "name": "PayNoteCommitmentExists",
+    "inputs": [
+      {
+        "name": "commitment",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "PayNoteTreeFull",
     "inputs": []
   }
 ]

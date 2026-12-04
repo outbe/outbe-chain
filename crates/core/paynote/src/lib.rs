@@ -19,7 +19,7 @@
 //! Notes are bearer instruments: spend authority is knowledge of the note spend
 //! key, not an address. The proof's `context` word is an opaque settlement
 //! statement. The caller recomputes it. Only the settlement factories may
-//! spend, through `IPayNote.consume`. They reach it with [`api::consume`] or
+//! spend, through `IPayNote.redeemPayNote`. They reach it with [`api::redeem_pay_note`] or
 //! [`api::settle`]. A spend routes the spent amount from the pool through
 //! VaultRouter into the reserve vault of the asset. Then it returns the
 //! validated claim. The caller settles the claim.
@@ -28,22 +28,19 @@
 //! recipient through [`api::withdraw_context`]. The pool pays the spent amount
 //! to that recipient, as the ERC20 of the note or as native COEN.
 //!
-//! A spend or a withdrawal also takes an `outbe.paynote.claim_spend` proof,
-//! which spends a locked transfer note directly. Thus the recipient of a
-//! transfer pays with one proof and no `IPayNote.resolveTransfer` first.
-//! The rest of the locked note becomes an ordinary change note under a serial
-//! the prover picks.
+//! A spend or a withdrawal takes only an ordinary note. The recipient of a
+//! transfer calls `IPayNote.completePayNoteTransfer` first.
 //!
-//! A **transfer** pays another party without sharing a key. `IPayNote.transfer`
+//! A **transfer** pays another party without sharing a key. `IPayNote.transferPayNote`
 //! turns part of a note into a locked note for the recipient's public key,
 //! which is the note serial of a key the recipient holds. The recipient
-//! resolves it with `IPayNote.resolveTransfer`: into a note of their own, or,
-//! to decline, into the sender's refund serial. After the 30-day timelock the
+//! resolves it with `IPayNote.completePayNoteTransfer`: into a note of their own, or,
+//! to decline, into the sender's return serial. After the 30-day timelock the
 //! sender may resolve it too.
 //!
 //! The recipient needs the note details to resolve the note. The sender
-//! encrypts them to the recipient's view key and `IPayNote.transfer` publishes
-//! them in `NoteTransferred`, as an ERC-5564 announcement. The recipient scans
+//! encrypts them to the recipient's view key and `IPayNote.transferPayNote` publishes
+//! them in `PayNoteTransferred`, as an ERC-5564 announcement. The recipient scans
 //! these events with [`client::open_announcement`]. The details do not let
 //! anyone spend. The transfer proof binds the announcement, so a relayer cannot
 //! replace it.
@@ -63,18 +60,16 @@
 //! - The recipient knows the locked commitment. They see the sender of the
 //!   `transfer` that created it.
 //! - The sender chose `rho`, so they know the nullifier of the locked note.
-//!   They see the sender of the transaction that resolves it. With an
-//!   `outbe.paynote.claim_spend` proof they also see the recipient of the
-//!   withdrawal, or the caller of the settlement.
+//!   They see the sender of the transaction that resolves it.
 //!
 //! A wallet that hides both addresses follows these rules:
 //! - The recipient publishes a [`client::ReceiverBundle`], never an address.
 //!   They may register it under a handle (see [`registry`]). The entry names
-//!   no account and the pool ignores the caller of `setReceiver`, but that
+//!   no account and the pool ignores the caller of `setPayNoteReceiver`, but that
 //!   transaction still has a sender. So the recipient hands the signed call to
 //!   another address, or sends it from one that nothing links to them.
-//! - The sender deposits for themselves, then pays with `IPayNote.transfer`.
-//! - The holder never sends `transfer`, `resolveTransfer`, `mergePayNotes` or
+//! - The sender deposits for themselves, then pays with `IPayNote.transferPayNote`.
+//! - The holder never sends `transfer`, `completePayNoteTransfer`, `mergePayNotes` or
 //!   `withdraw` from their own account. They hand the proof to any funded
 //!   address, which sends it. The pool ignores the caller of these calls. The
 //!   proof fixes the outcome and the recipient of a withdrawal, so the relayer
@@ -87,7 +82,7 @@
 //! TODO: the pool does not pay the relayer. Bind a relayer and a fee in the
 //! proof and pay the fee from the note. `withdraw` can carry both in the unused
 //! slots of [`context::withdraw_context`]. `transfer` can extend
-//! [`context::transfer_context`]. `resolveTransfer` and `mergePayNotes` need
+//! [`context::transfer_context`]. `completePayNoteTransfer` and `mergePayNotes` need
 //! new circuit versions.
 //!
 //! The hash/tree formulas mirror the frozen noir circuit's `paynote.nr`. The

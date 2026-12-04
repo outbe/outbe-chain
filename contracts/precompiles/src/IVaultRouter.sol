@@ -105,7 +105,6 @@ interface IVaultRouter {
         uint256 mintedShares
     );
 
-
     /// @notice Returns the number of assets.
     function assetsCount() external view returns (uint256);
 

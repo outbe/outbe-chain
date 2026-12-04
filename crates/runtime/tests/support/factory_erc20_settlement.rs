@@ -430,7 +430,7 @@ pub fn the_payer_cannot_reenter_settlement_during_transfer<R: Rail>(rail: R) {
 
 /// A deposited PayNote pays exactly the cost once, relayed by anyone. The pool
 /// routes the spent amount into the vault and keeps the change. A proof bound to another
-/// statement, a replay and a direct `consume` all revert and move nothing.
+/// statement, a replay and a direct `redeemPayNote` all revert and move nothing.
 pub fn a_paynote_pays_exactly_the_cost_once<R: Rail>(rail: R) {
     let mut world = World::new(rail, THIRD_PARTY, true);
     let change = U256::from(5);
@@ -481,7 +481,7 @@ pub fn a_paynote_pays_exactly_the_cost_once<R: Rail>(rail: R) {
     let direct = world.call(
         OWNER,
         PAYNOTE_ADDRESS,
-        IPayNote::consumeCall {
+        IPayNote::redeemPayNoteCall {
             proof: proof.clone(),
         }
         .abi_encode()

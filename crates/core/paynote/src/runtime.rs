@@ -19,10 +19,9 @@ use outbe_zk::paynote::{
     alloy::PublicInputs as PayNotePublicInputs,
     decode_public_inputs as decode_paynote_public_inputs,
 };
-use outbe_zk::paynote_claim::{self, PaynoteClaim};
-use outbe_zk::paynote_claim_spend::{self, PaynoteClaimSpend};
 use outbe_zk::paynote_merge::{self, PaynoteMerge, MAX_MERGE_INPUTS};
 use outbe_zk::paynote_transfer::{self, PaynoteTransfer};
+use outbe_zk::paynote_transfer_complete::{self, PaynoteTransferComplete};
 use outbe_zk::protocol::zk::Circuit;
 use outbe_zk::CircuitId;
 use outbe_zk_backend::barretenberg::verify_circuit;
@@ -138,7 +137,7 @@ pub(crate) fn merge_pay_notes(storage: &StorageHandle<'_>, proof: &[u8]) -> Resu
         paynote.commitments.write(&claim.output_commitment, true)?;
         storage.emit_event(
             PAYNOTE_ADDRESS,
-            IPayNote::NotesMerged::encode_log_data(&IPayNote::NotesMerged {
+            IPayNote::PayNotesMerged::encode_log_data(&IPayNote::PayNotesMerged {
                 asset: claim.asset,
                 outputCommitment: claim.output_commitment,
                 nullifiers: active.to_vec(),
@@ -146,20 +145,20 @@ pub(crate) fn merge_pay_notes(storage: &StorageHandle<'_>, proof: &[u8]) -> Resu
         )?;
         storage.emit_event(
             PAYNOTE_ADDRESS,
-            IPayNote::NewNote::encode_log_data(&IPayNote::NewNote {
+            IPayNote::PayNoteCreated::encode_log_data(&IPayNote::PayNoteCreated {
                 commitment: claim.output_commitment,
                 leafIndex: index,
                 rootAfter: field_to_b256(&root_after)
                     .map_err(|error| PrecompileError::Fatal(error.to_string()))?,
                 asset: claim.asset,
-                noteAmount: U256::ZERO,
+                amountMinor: U256::ZERO,
             }),
         )?;
         Ok(())
     })
 }
 
-/// How long the recipient of a transfer has before the sender may refund it.
+/// How long the recipient of a transfer has before the sender may take it back.
 pub const PAYNOTE_TRANSFER_TIMELOCK_SECS: u64 = 30 * 24 * 60 * 60;
 
 /// Rejects a `deadline` that leaves the recipient less than the timelock.
@@ -179,7 +178,7 @@ fn check_transfer_deadline(storage: &StorageHandle<'_>, deadline: u64) -> Result
 
 /// `transfer(proof, ephemeralPubKey, metadata, kycProof)` — spend an ordinary note into
 /// a locked transfer note and an optional change note. The recipient can accept
-/// or decline the locked note at once. The sender can refund it from `deadline`
+/// or decline the locked note at once. The sender can take it back from `deadline`
 /// on, which must leave the recipient at least
 /// [`PAYNOTE_TRANSFER_TIMELOCK_SECS`]. No funds move.
 ///
@@ -221,7 +220,7 @@ pub(crate) fn transfer(
         proof,
         (claim.chain_id, claim.root, claim.nullifier, claim.asset),
         &outputs,
-        IPayNote::NoteTransferred::encode_log_data(&IPayNote::NoteTransferred {
+        IPayNote::PayNoteTransferred::encode_log_data(&IPayNote::PayNoteTransferred {
             asset: claim.asset,
             lockedCommitment: claim.locked_commitment,
             nullifier: claim.nullifier,
@@ -232,25 +231,26 @@ pub(crate) fn transfer(
     )
 }
 
-/// `resolveTransfer(proof)` — turn a locked transfer note into an ordinary
+/// `completePayNoteTransfer(proof)` — turn a locked transfer note into an ordinary
 /// note. The circuit lets the recipient do it at any time, and the sender only
 /// when the deadline is not after `not_before`. Thus the runtime only requires
 /// that `not_before` is not in the future.
-pub(crate) fn resolve_transfer(storage: &StorageHandle<'_>, proof: &[u8]) -> Result<()> {
-    let claim: paynote_claim::alloy::PublicInputs = paynote_claim::decode_public_inputs(proof)
-        .and_then(TryInto::try_into)
-        .map_err(|error| {
-            PayNoteError::InvalidInput(format!("claim proof is malformed: {error}"))
-        })?;
+pub(crate) fn complete_pay_note_transfer(storage: &StorageHandle<'_>, proof: &[u8]) -> Result<()> {
+    let claim: paynote_transfer_complete::alloy::PublicInputs =
+        paynote_transfer_complete::decode_public_inputs(proof)
+            .and_then(TryInto::try_into)
+            .map_err(|error| {
+                PayNoteError::InvalidInput(format!("transfer-complete proof is malformed: {error}"))
+            })?;
     if claim.not_before > storage.now_secs()? {
-        return Err(PayNoteError::InvalidInput("claim not_before is in the future".into()).into());
+        return Err(PayNoteError::InvalidInput("proof not_before is in the future".into()).into());
     }
-    replace_note::<PaynoteClaim>(
+    replace_note::<PaynoteTransferComplete>(
         storage,
         proof,
         (claim.chain_id, claim.root, claim.nullifier, claim.asset),
         &[claim.output_commitment],
-        IPayNote::TransferResolved::encode_log_data(&IPayNote::TransferResolved {
+        IPayNote::PayNoteTransferCompleted::encode_log_data(&IPayNote::PayNoteTransferCompleted {
             asset: claim.asset,
             outputCommitment: claim.output_commitment,
             nullifier: claim.nullifier,
@@ -258,7 +258,7 @@ pub(crate) fn resolve_transfer(storage: &StorageHandle<'_>, proof: &[u8]) -> Res
     )
 }
 
-/// The transition `transfer` and `resolve_transfer` share: verify a `C` proof,
+/// The transition `transfer` and `complete_pay_note_transfer` share: verify a `C` proof,
 /// nullify one note and append `outputs`, whose values are private. All guards
 /// run before the proof is verified, and all effects are one rollback unit.
 fn replace_note<C: Circuit + CircuitId>(
@@ -320,14 +320,14 @@ fn replace_note<C: Circuit + CircuitId>(
             paynote.commitments.write(&word, true)?;
             storage.emit_event(
                 PAYNOTE_ADDRESS,
-                IPayNote::NewNote::encode_log_data(&IPayNote::NewNote {
+                IPayNote::PayNoteCreated::encode_log_data(&IPayNote::PayNoteCreated {
                     commitment: word,
                     leafIndex: index,
                     rootAfter: field_to_b256(&root_after)
                         .map_err(|error| PrecompileError::Fatal(error.to_string()))?,
                     asset,
                     // Sentinel: the value of the note is private.
-                    noteAmount: U256::ZERO,
+                    amountMinor: U256::ZERO,
                 }),
             )?;
         }
@@ -440,7 +440,7 @@ pub(crate) fn deposit(
     }
 
     // One rollback unit: token movement, lazy initialization, append,
-    // commitment insert, NewNote. `leaf_count == 0` is the pristine state.
+    // commitment insert, PayNoteCreated. `leaf_count == 0` is the pristine state.
     // Initialization and the first append are atomic, so an active tree never
     // observes `leaf_count == 0`.
     storage.with_checkpoint(|| {
@@ -464,13 +464,13 @@ pub(crate) fn deposit(
 
         storage.emit_event(
             PAYNOTE_ADDRESS,
-            IPayNote::NewNote::encode_log_data(&IPayNote::NewNote {
+            IPayNote::PayNoteCreated::encode_log_data(&IPayNote::PayNoteCreated {
                 commitment: commitment_word,
                 leafIndex: index,
                 rootAfter: field_to_b256(&root_after)
                     .map_err(|error| PrecompileError::Fatal(error.to_string()))?,
                 asset,
-                noteAmount: amount,
+                amountMinor: amount,
             }),
         )?;
         Ok(())
@@ -488,9 +488,8 @@ enum Payout {
     CredisCollateral,
 }
 
-/// `consume(proof)` — verify a frozen `outbe.paynote` spend proof, or an
-/// `outbe.paynote.claim_spend` proof of a locked transfer note, and return the
-/// validated claim. The function nullifies the note and appends the
+/// `redeemPayNote(proof)` — verify a frozen `outbe.paynote` spend proof and return
+/// the validated claim. The function nullifies the note and appends the
 /// change commitment, if there is one. Then it routes `spend_amount` of the
 /// asset from the pool into the reserve vault of the asset.
 ///
@@ -502,15 +501,15 @@ enum Payout {
 /// key, not an address. Thus there is deliberately no caller check. Any address
 /// may relay a proof. The nullifier does not include `context`, so every
 /// statement for one note shares one use.
-pub(crate) fn consume(storage: &StorageHandle<'_>, proof: &[u8]) -> Result<PayNoteClaim> {
+pub(crate) fn redeem_pay_note(storage: &StorageHandle<'_>, proof: &[u8]) -> Result<PayNoteClaim> {
     spend(storage, proof, Payout::Vault)
 }
 
-/// The `consume` of CredisFactory: spend a native COEN note and move
+/// The `redeemPayNote` of CredisFactory: spend a native COEN note and move
 /// `spend_amount` from the pool to the Credis module as the collateral of a
 /// Credis. The caller checks the amount and the context against its
 /// reservation, as for a settlement.
-pub(crate) fn consume_credis_collateral(
+pub(crate) fn redeem_credis_collateral(
     storage: &StorageHandle<'_>,
     proof: &[u8],
 ) -> Result<PayNoteClaim> {
@@ -538,20 +537,8 @@ pub(crate) fn withdraw(
     spend(storage, proof, Payout::Recipient(recipient)).map(|_| ())
 }
 
-/// Header of a combined `outbe.paynote.claim_spend` proof: its public-input
-/// count, which differs from that of `outbe.paynote`.
-const CLAIM_SPEND_HEADER: [u8; 4] =
-    (outbe_zk::noir::paynote_claim_spend::PUBLIC_INPUT_COUNT as u32).to_be_bytes();
-const _: () = assert!(
-    outbe_zk::noir::paynote_claim_spend::PUBLIC_INPUT_COUNT
-        != outbe_zk::noir::paynote::PUBLIC_INPUT_COUNT
-);
-
-/// The spend transition that settlement and withdrawal share. The proof spends
-/// either an ordinary note (`outbe.paynote`) or a locked transfer note
-/// (`outbe.paynote.claim_spend`), which its holder thus accepts and spends at
-/// once. All guards run before the proof is verified, and all effects are one
-/// rollback unit.
+/// The spend transition that settlement and withdrawal share. All guards run
+/// before the proof is verified, and all effects are one rollback unit.
 fn spend(storage: &StorageHandle<'_>, proof: &[u8], payout: Payout) -> Result<PayNoteClaim> {
     // Framing must decode before the function touches any state.
     let malformed = |error: outbe_zk::Error| {
@@ -559,35 +546,9 @@ fn spend(storage: &StorageHandle<'_>, proof: &[u8], payout: Payout) -> Result<Pa
             "proof is malformed: {error}"
         )))
     };
-    // The combined proof starts with its public-input count, which tells a
-    // claim-spend of a locked transfer note from a spend of an ordinary note.
-    let from_locked = proof.get(..4) == Some(&CLAIM_SPEND_HEADER[..]);
-    let claim = if from_locked {
-        let claim: paynote_claim_spend::alloy::PublicInputs =
-            paynote_claim_spend::decode_public_inputs(proof)
-                .and_then(TryInto::try_into)
-                .map_err(malformed)?;
-        // The circuit lets the sender act only when the deadline is not after
-        // `not_before`, as in `resolve_transfer`.
-        if claim.not_before > storage.now_secs()? {
-            return Err(
-                PayNoteError::InvalidInput("claim not_before is in the future".into()).into(),
-            );
-        }
-        PayNotePublicInputs {
-            chain_id: claim.chain_id,
-            root: claim.root,
-            nullifier: claim.nullifier,
-            asset: claim.asset,
-            context: claim.context,
-            spend_amount: claim.spend_amount,
-            change_commitment: claim.change_commitment,
-        }
-    } else {
-        decode_paynote_public_inputs(proof)
-            .and_then(TryInto::try_into)
-            .map_err(malformed)?
-    };
+    let claim: PayNotePublicInputs = decode_paynote_public_inputs(proof)
+        .and_then(TryInto::try_into)
+        .map_err(malformed)?;
 
     let (runtime_chain_id, zeros) = chain_state(storage)?;
     let paynote: PayNoteContract<'_> = storage.contract();
@@ -652,12 +613,7 @@ fn spend(storage: &StorageHandle<'_>, proof: &[u8], payout: Payout) -> Result<Pa
         return Err(PayNoteError::NullifierSpent.into());
     }
 
-    let verified = if from_locked {
-        verify_circuit::<PaynoteClaimSpend>(proof)
-    } else {
-        verify_circuit::<Paynote>(proof)
-    };
-    match verified {
+    match verify_circuit::<Paynote>(proof) {
         Ok(true) => {}
         Ok(false) => return Err(PayNoteError::InvalidInput("proof is invalid".into()).into()),
         Err(error) => {
@@ -669,8 +625,7 @@ fn spend(storage: &StorageHandle<'_>, proof: &[u8], payout: Payout) -> Result<Pa
     }
 
     // A full spend requires the zero change sentinel. A partial spend appends
-    // exactly the change the circuit binds: deterministic for an ordinary note,
-    // under a serial the prover picks for a locked one.
+    // exactly the change the circuit binds.
     let partial = !change.is_zero();
     let change_word = claim.change_commitment;
     if partial {
@@ -728,7 +683,7 @@ fn spend(storage: &StorageHandle<'_>, proof: &[u8], payout: Payout) -> Result<Pa
         }
         storage.emit_event(
             PAYNOTE_ADDRESS,
-            IPayNote::NoteUsed::encode_log_data(&IPayNote::NoteUsed {
+            IPayNote::PayNoteRedeemed::encode_log_data(&IPayNote::PayNoteRedeemed {
                 asset: claim.asset,
                 context: claim.context,
                 nullifier: nullifier_word,
@@ -738,25 +693,23 @@ fn spend(storage: &StorageHandle<'_>, proof: &[u8], payout: Payout) -> Result<Pa
         if let Payout::Recipient(recipient) = payout {
             storage.emit_event(
                 PAYNOTE_ADDRESS,
-                IPayNote::NoteWithdrawn::encode_log_data(&IPayNote::NoteWithdrawn {
-                    asset: claim.asset,
-                    recipient,
+                IPayNote::PayNoteWithdrawn::encode_log_data(&IPayNote::PayNoteWithdrawn {
                     nullifier: nullifier_word,
-                    amount: claim.spend_amount,
+                    recipient,
                 }),
             )?;
         }
         if let Some((index, root_after)) = change_receipt {
             storage.emit_event(
                 PAYNOTE_ADDRESS,
-                IPayNote::NewNote::encode_log_data(&IPayNote::NewNote {
+                IPayNote::PayNoteCreated::encode_log_data(&IPayNote::PayNoteCreated {
                     commitment: change_word,
                     leafIndex: index,
                     rootAfter: field_to_b256(&root_after)
                         .map_err(|error| PrecompileError::Fatal(error.to_string()))?,
                     asset: claim.asset,
                     // Sentinel: a change note's remaining value is private.
-                    noteAmount: U256::ZERO,
+                    amountMinor: U256::ZERO,
                 }),
             )?;
         }
@@ -771,7 +724,7 @@ fn spend(storage: &StorageHandle<'_>, proof: &[u8], payout: Payout) -> Result<Pa
     })
 }
 
-/// One entry of the handle registry, as `receiverOf` returns it.
+/// One entry of the handle registry, as `getPayNoteReceiver` returns it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Receiver {
     /// `recipientPk`, `viewX`, `viewY`. All zero for a free or revoked handle.
@@ -782,7 +735,7 @@ pub struct Receiver {
 }
 
 /// Reads the entry of `handle`. A free handle reads as all zeros.
-pub fn receiver_of(storage: &StorageHandle, handle: &str) -> Result<Receiver> {
+pub fn get_pay_note_receiver(storage: &StorageHandle, handle: &str) -> Result<Receiver> {
     read_receiver(&storage.contract(), &registry::handle_key(handle)?)
 }
 
@@ -806,7 +759,7 @@ fn read_receiver(paynote: &PayNoteContract<'_>, key: &B256) -> Result<Receiver> 
 /// caller is stored or emitted, so the entry does not point to an account.
 /// The first signer of a free handle may be any key. The signature covers the
 /// handle and the values, so a copy of the call cannot register other values.
-pub fn set_receiver(
+pub fn set_pay_note_receiver(
     storage: &StorageHandle,
     handle: &str,
     keys: [B256; 3],
@@ -824,8 +777,13 @@ pub fn set_receiver(
 
     let paynote: PayNoteContract<'_> = storage.contract();
     let entry = read_receiver(&paynote, &key)?;
-    let digest =
-        registry::set_receiver_digest(storage.chain_id()?, handle, keys, new_owner, entry.nonce);
+    let digest = registry::set_pay_note_receiver_digest(
+        storage.chain_id()?,
+        handle,
+        keys,
+        new_owner,
+        entry.nonce,
+    );
     let signer = registry::recover_signer(&digest, signature)?;
     if entry.owner == Address::ZERO {
         if revoke {
@@ -849,7 +807,7 @@ pub fn set_receiver(
         paynote.receiver_nonce.write(&key, nonce)?;
         storage.emit_event(
             PAYNOTE_ADDRESS,
-            IPayNoteRegistry::ReceiverSet {
+            IPayNoteRegistry::PayNoteReceiverSet {
                 handle: handle.into(),
                 recipientPk: keys[0],
                 viewX: keys[1],

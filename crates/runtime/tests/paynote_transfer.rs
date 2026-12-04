@@ -1,18 +1,17 @@
-//! EVM-level integration test for `IPayNote.transfer` and
-//! `IPayNote.resolveTransfer`.
+//! EVM-level integration test for `IPayNote.transferPayNote` and
+//! `IPayNote.completePayNoteTransfer`.
 //!
 //! Runs the whole transfer flow through the real EVM with real proofs, on
 //! native COEN notes. Alice deposits a note, locks part of it to Bob's public
-//! key, and the locked note is then accepted, declined or refunded. Bob also
-//! withdraws straight from the locked note with one proof.
+//! key, and the locked note is then accepted, declined or returned.
 //!
 //! What this pins that unit tests cannot:
-//!   * the note an accept, decline or refund creates is an ordinary note: its
+//!   * the note an accept, decline or return creates is an ordinary note: its
 //!     owner withdraws real value with the frozen spend circuit.
-//!   * the pool clock, not the prover, opens the sender's refund.
+//!   * the pool clock, not the prover, opens the sender's return.
 //!   * a transfer and its resolution move no value out of the pool.
 //!   * the recipient needs nothing from the sender but the pool's own event:
-//!     the announcement in `NoteTransferred` is enough to resolve the note.
+//!     the announcement in `PayNoteTransferred` is enough to resolve the note.
 
 use alloy_primitives::{Address, U256};
 use alloy_sol_types::{SolCall, SolEvent};
@@ -24,8 +23,8 @@ use outbe_paynote::hash::note_sn;
 use outbe_paynote::precompile::IPayNote;
 use outbe_paynote::runtime::PAYNOTE_TRANSFER_TIMELOCK_SECS;
 use outbe_paynote::test_support::{
-    announcement, change_note, claim_proof, claim_spend_proof, deposit_call, locked_note, note,
-    spend_proof, transfer_proof, LockedNote, Note,
+    announcement, change_note, deposit_call, locked_note, note, spend_proof,
+    transfer_complete_proof, transfer_proof, LockedNote, Note,
 };
 use outbe_paynote::{Field, PayNoteTree};
 use outbe_primitives::chain::CHAIN_ID;
@@ -46,7 +45,7 @@ const ALICE_COEN: u64 = 1_000_000;
 const ALICE_KEY: u64 = 17;
 /// Bob's secret. Alice knows only its `note_sn`.
 const BOB_KEY: u64 = 21;
-const ALICE_REFUND_KEY: u64 = 22;
+const ALICE_RETURN_KEY: u64 = 22;
 /// Bob's view secret. Alice knows only its public key.
 const BOB_VIEW_KEY: u64 = 5;
 /// Key of the note Bob accepts into.
@@ -101,7 +100,7 @@ fn locked_to_bob() -> LockedNote {
     let bob_pk = note_sn(Field::from(BOB_KEY)).unwrap();
     locked_note(
         CHAIN_ID,
-        (bob_pk, ALICE_REFUND_KEY, 777),
+        (bob_pk, ALICE_RETURN_KEY, 777),
         DEADLINE,
         Address::ZERO,
         U256::from(SENT),
@@ -123,7 +122,7 @@ fn transferred() -> (EvmWorld, PayNoteTree, LockedNote) {
     let bob_view_key = Affine::from(mul_generator(&Scalar::from(BOB_VIEW_KEY)));
     let sealed = announcement(CHAIN_ID, &locked, bob_view_key, 9);
     let proof = transfer_proof(CHAIN_ID, &tree, 0, &source, (&locked, &sealed));
-    let transfer = IPayNote::transferCall {
+    let transfer = IPayNote::transferPayNoteCall {
         proof: proof.into(),
         ephemeralPubKey: sealed.ephemeral_pub_key.into(),
         metadata: sealed.metadata.into(),
@@ -148,7 +147,7 @@ fn resolve(
     output_key: u64,
 ) -> (bool, Note) {
     let output = note(CHAIN_ID, output_key, Address::ZERO, locked.amount);
-    let proof = claim_proof(
+    let proof = transfer_complete_proof(
         CHAIN_ID,
         tree,
         LOCKED_LEAF,
@@ -156,7 +155,7 @@ fn resolve(
         (auth_key, not_before),
         &output,
     );
-    let data = IPayNote::resolveTransferCall {
+    let data = IPayNote::completePayNoteTransferCall {
         proof: proof.into(),
     };
     (call(world, RELAYER, U256::ZERO, data.abi_encode()), output)
@@ -189,14 +188,14 @@ fn withdraw_all(world: &mut EvmWorld, mut tree: PayNoteTree, owned: &Note, recip
 #[test]
 fn the_recipient_accepts_a_transfer_and_withdraws_it() {
     let (mut world, tree, locked) = transferred();
-    let (accepted, claimed) = resolve(&mut world, &tree, &locked, (BOB_KEY, 0), BOB_NOTE_KEY);
+    let (accepted, completed) = resolve(&mut world, &tree, &locked, (BOB_KEY, 0), BOB_NOTE_KEY);
     assert!(accepted);
     assert!(is_spent(&mut world, locked.nullifier));
     assert_eq!(
         native_balance(&mut world, PAYNOTE_ADDRESS),
         U256::from(NOTE_AMOUNT)
     );
-    withdraw_all(&mut world, tree, &claimed, BOB);
+    withdraw_all(&mut world, tree, &completed, BOB);
 }
 
 /// Bob holds only his keys. He finds the note in the pool's event, rebuilds
@@ -209,7 +208,7 @@ fn the_recipient_resolves_a_transfer_from_its_announcement_alone() {
         .logs()
         .iter()
         .filter(|log| log.address == PAYNOTE_ADDRESS)
-        .find_map(|log| IPayNote::NoteTransferred::decode_log_data(&log.data).ok())
+        .find_map(|log| IPayNote::PayNoteTransferred::decode_log_data(&log.data).ok())
         .unwrap();
     let details = open_announcement(&Scalar::from(BOB_VIEW_KEY), bob_pk, CHAIN_ID, &event).unwrap();
 
@@ -229,96 +228,36 @@ fn the_recipient_resolves_a_transfer_from_its_announcement_alone() {
         kyc_commitment: details.kyc_commitment,
     };
     assert_eq!(found.nullifier, sent.nullifier);
-    let (accepted, claimed) = resolve(&mut world, &tree, &found, (BOB_KEY, 0), BOB_NOTE_KEY);
+    let (accepted, completed) = resolve(&mut world, &tree, &found, (BOB_KEY, 0), BOB_NOTE_KEY);
     assert!(accepted);
-    withdraw_all(&mut world, tree, &claimed, BOB);
+    withdraw_all(&mut world, tree, &completed, BOB);
 }
 
 #[test]
 fn a_declined_transfer_is_the_senders_again_at_once() {
     let (mut world, tree, locked) = transferred();
-    // Bob sends the value to the refund serial Alice put in the lock.
-    let (accepted, refund) = resolve(&mut world, &tree, &locked, (BOB_KEY, 0), ALICE_REFUND_KEY);
+    // Bob sends the value to the return serial Alice put in the lock.
+    let (accepted, returned) = resolve(&mut world, &tree, &locked, (BOB_KEY, 0), ALICE_RETURN_KEY);
     assert!(accepted);
-    assert_eq!(refund.serial, locked.sender_serial);
-    withdraw_all(&mut world, tree, &refund, ALICE);
+    assert_eq!(returned.serial, locked.sender_serial);
+    withdraw_all(&mut world, tree, &returned, ALICE);
 }
 
 #[test]
-fn the_sender_refunds_only_after_the_timelock() {
+fn the_sender_takes_the_note_back_only_after_the_timelock() {
     let (mut world, tree, locked) = transferred();
     // The circuit accepts a sender only with `not_before >= deadline`, and the
     // pool rejects a `not_before` ahead of its clock.
-    let refund_auth = (ALICE_REFUND_KEY, DEADLINE);
-    let (accepted, _) = resolve(&mut world, &tree, &locked, refund_auth, ALICE_REFUND_KEY);
+    let return_auth = (ALICE_RETURN_KEY, DEADLINE);
+    let (accepted, _) = resolve(&mut world, &tree, &locked, return_auth, ALICE_RETURN_KEY);
     assert!(!accepted);
     assert!(!is_spent(&mut world, locked.nullifier));
 
     let mut world = world.at(DEADLINE);
-    let (accepted, refund) = resolve(&mut world, &tree, &locked, refund_auth, ALICE_REFUND_KEY);
+    let (accepted, returned) = resolve(&mut world, &tree, &locked, return_auth, ALICE_RETURN_KEY);
     assert!(accepted);
     // The note has one nullifier, so the recipient is now too late.
     let (accepted, _) = resolve(&mut world, &tree, &locked, (BOB_KEY, 0), BOB_NOTE_KEY);
     assert!(!accepted);
-    withdraw_all(&mut world, tree, &refund, ALICE);
-}
-
-/// Bob withdraws part of a transfer with one proof and no accept first. The
-/// rest stays in the pool as his change note.
-#[test]
-fn the_recipient_withdraws_from_a_transfer_with_one_proof() {
-    let (mut world, mut tree, locked) = transferred();
-    let pool = U256::from(NOTE_AMOUNT);
-    let paid = U256::from(150);
-    let spend = |auth, recipient: Address| {
-        let payment = (withdraw_context(recipient).unwrap(), paid);
-        let (proof, change) = claim_spend_proof(
-            CHAIN_ID,
-            &tree,
-            LOCKED_LEAF,
-            &locked,
-            auth,
-            payment,
-            BOB_NOTE_KEY,
-        );
-        let data = IPayNote::withdrawCall {
-            proof: proof.into(),
-            recipient,
-        };
-        (data.abi_encode(), change.unwrap())
-    };
-
-    // Alice is the sender, so the pool clock keeps her out before the deadline.
-    let (early, _) = spend((ALICE_REFUND_KEY, DEADLINE), ALICE);
-    assert!(!call(&mut world, RELAYER, U256::ZERO, early));
-    assert!(!is_spent(&mut world, locked.nullifier));
-
-    let (withdraw, change) = spend((BOB_KEY, 0), BOB);
-    assert!(call(&mut world, RELAYER, U256::ZERO, withdraw.clone()));
-    assert_eq!(native_balance(&mut world, BOB), paid);
-    assert_eq!(native_balance(&mut world, PAYNOTE_ADDRESS), pool - paid);
-    assert!(is_spent(&mut world, locked.nullifier));
-    assert!(!call(&mut world, RELAYER, U256::ZERO, withdraw));
-
-    // The change is an ordinary note: Bob withdraws the rest of it.
-    tree.append(change.commitment).unwrap();
-    let context = withdraw_context(BOB).unwrap();
-    let proof = spend_proof(
-        CHAIN_ID,
-        &tree,
-        RESOLVED_LEAF,
-        &change,
-        context,
-        change.amount,
-    );
-    let data = IPayNote::withdrawCall {
-        proof: proof.into(),
-        recipient: BOB,
-    };
-    assert!(call(&mut world, RELAYER, U256::ZERO, data.abi_encode()));
-    assert_eq!(native_balance(&mut world, BOB), locked.amount);
-    assert_eq!(
-        native_balance(&mut world, PAYNOTE_ADDRESS),
-        pool - locked.amount
-    );
+    withdraw_all(&mut world, tree, &returned, ALICE);
 }

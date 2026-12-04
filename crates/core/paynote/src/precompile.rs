@@ -3,7 +3,7 @@
 //!
 //! Deposits, proof-authorized merges, withdrawals and transfers, and views are
 //! public.
-//! Only the settlement factories may call `consume`. They reach it through [`crate::api::consume`].
+//! Only the settlement factories may call `redeemPayNote`. They reach it through [`crate::api::redeem_pay_note`].
 
 use alloy_primitives::{Address, Bytes, U256};
 use alloy_sol_types::{sol, SolCall, SolInterface};
@@ -59,7 +59,7 @@ sol! {
     "../../../contracts/precompiles/src/IPayNoteRegistry.sol"
 }
 
-/// Base gas for `setReceiver`: one secp256k1 recovery, the EIP-712 hashes and
+/// Base gas for `setPayNoteReceiver`: one secp256k1 recovery, the EIP-712 hashes and
 /// one curve check. Calldata and storage are charged separately.
 pub const PAYNOTE_SET_RECEIVER_BASE_GAS: u64 = 50_000;
 
@@ -68,8 +68,8 @@ pub const PAYNOTE_SET_RECEIVER_BASE_GAS: u64 = 50_000;
 fn dispatch_registry(storage: StorageHandle, data: &[u8], caller: Address) -> Result<Bytes> {
     use IPayNoteRegistry::IPayNoteRegistryCalls;
     dispatch_call(data, IPayNoteRegistryCalls::abi_decode, |call| match call {
-        IPayNoteRegistryCalls::setReceiver(c) => mutate_void(&storage, c, caller, |_, c| {
-            runtime::set_receiver(
+        IPayNoteRegistryCalls::setPayNoteReceiver(c) => mutate_void(&storage, c, caller, |_, c| {
+            runtime::set_pay_note_receiver(
                 &storage,
                 &c.handle,
                 [c.recipientPk, c.viewX, c.viewY],
@@ -77,9 +77,9 @@ fn dispatch_registry(storage: StorageHandle, data: &[u8], caller: Address) -> Re
                 &c.signature,
             )
         }),
-        IPayNoteRegistryCalls::receiverOf(c) => view(c, |c| {
-            let entry = runtime::receiver_of(&storage, &c.handle)?;
-            Ok(IPayNoteRegistry::receiverOfReturn {
+        IPayNoteRegistryCalls::getPayNoteReceiver(c) => view(c, |c| {
+            let entry = runtime::get_pay_note_receiver(&storage, &c.handle)?;
+            Ok(IPayNoteRegistry::getPayNoteReceiverReturn {
                 recipientPk: entry.keys[0],
                 viewX: entry.keys[1],
                 viewY: entry.keys[2],
@@ -119,7 +119,7 @@ pub fn dispatch(
                     runtime::deposit(
                         storage.clone(),
                         caller,
-                        (c.asset, c.amount, value),
+                        (c.asset, c.amountMinor, value),
                         c.noteSn,
                     )
                 },
@@ -127,18 +127,18 @@ pub fn dispatch(
             mergePayNotes(c) => mutate_void(&storage, c, caller, |_, c| {
                 runtime::merge_pay_notes(&storage, &c.proof)
             }),
-            consume(c) => mutate(&storage, c, caller, |caller, c| {
+            redeemPayNote(c) => mutate(&storage, c, caller, |caller, c| {
                 // The caller fixes where the value goes, so no input can redirect it.
                 let claim = if caller == CREDIS_FACTORY_ADDRESS {
-                    runtime::consume_credis_collateral(&storage, &c.proof)?
+                    runtime::redeem_credis_collateral(&storage, &c.proof)?
                 } else if SPENDERS.contains(&caller) {
-                    runtime::consume(&storage, &c.proof)?
+                    runtime::redeem_pay_note(&storage, &c.proof)?
                 } else {
                     return Err(PayNoteError::UnauthorizedSpender.into());
                 };
-                Ok(IPayNote::consumeReturn {
+                Ok(IPayNote::redeemPayNoteReturn {
                     asset: claim.asset,
-                    spendAmount: claim.spend_amount,
+                    spendAmountMinor: claim.spend_amount,
                     context: claim.context,
                     nullifier: claim.nullifier,
                 })
@@ -146,12 +146,12 @@ pub fn dispatch(
             withdraw(c) => mutate_void(&storage, c, caller, |_, c| {
                 runtime::withdraw(&storage, &c.proof, c.recipient)
             }),
-            transfer(c) => mutate_void(&storage, c, caller, |_, c| {
+            transferPayNote(c) => mutate_void(&storage, c, caller, |_, c| {
                 // TODO: verify `c.kycProof`. It is ignored for now.
                 runtime::transfer(&storage, &c.proof, &c.ephemeralPubKey, &c.metadata)
             }),
-            resolveTransfer(c) => mutate_void(&storage, c, caller, |_, c| {
-                runtime::resolve_transfer(&storage, &c.proof)
+            completePayNoteTransfer(c) => mutate_void(&storage, c, caller, |_, c| {
+                runtime::complete_pay_note_transfer(&storage, &c.proof)
             }),
             maxMergeInputs(c) => view(c, |_| runtime::max_merge_inputs()),
             currentRoot(c) => view(c, |_| {
@@ -184,18 +184,18 @@ pub fn base_gas(input: &[u8]) -> u64 {
     match input.first_chunk::<4>() {
         Some(&IPayNote::depositCall::SELECTOR) => PAYNOTE_DEPOSIT_BASE_GAS,
         Some(&IPayNote::mergePayNotesCall::SELECTOR)
-        | Some(&IPayNote::consumeCall::SELECTOR)
+        | Some(&IPayNote::redeemPayNoteCall::SELECTOR)
         | Some(&IPayNote::withdrawCall::SELECTOR)
-        | Some(&IPayNote::transferCall::SELECTOR)
-        | Some(&IPayNote::resolveTransferCall::SELECTOR) => PAYNOTE_MERGE_BASE_GAS,
+        | Some(&IPayNote::transferPayNoteCall::SELECTOR)
+        | Some(&IPayNote::completePayNoteTransferCall::SELECTOR) => PAYNOTE_MERGE_BASE_GAS,
         Some(&IPayNote::currentRootCall::SELECTOR)
         | Some(&IPayNote::maxMergeInputsCall::SELECTOR)
         | Some(&IPayNote::leafCountCall::SELECTOR)
         | Some(&IPayNote::isKnownRootCall::SELECTOR)
         | Some(&IPayNote::isSpentCall::SELECTOR)
         | Some(&IPayNote::hasCommitmentCall::SELECTOR)
-        | Some(&IPayNoteRegistry::receiverOfCall::SELECTOR) => PAYNOTE_VIEW_BASE_GAS,
-        Some(&IPayNoteRegistry::setReceiverCall::SELECTOR) => PAYNOTE_SET_RECEIVER_BASE_GAS,
+        | Some(&IPayNoteRegistry::getPayNoteReceiverCall::SELECTOR) => PAYNOTE_VIEW_BASE_GAS,
+        Some(&IPayNoteRegistry::setPayNoteReceiverCall::SELECTOR) => PAYNOTE_SET_RECEIVER_BASE_GAS,
         _ => u64::MAX, // unknown selector: fail the call with out-of-gas
     }
 }
