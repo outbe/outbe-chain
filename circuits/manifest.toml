@@ -58,10 +58,3 @@ label = "outbe.paynote.transfer_complete"
 versions = [
   { version = "1.0.0", status = "active" },
 ]
-
-[[circuit]]
-module = "paynote_transfer_redeem"
-label = "outbe.paynote.transfer_redeem"
-versions = [
-  { version = "1.0.0", status = "active" },
-]

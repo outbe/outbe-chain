@@ -14,7 +14,6 @@ pub mod paynote;
 pub mod paynote_merge;
 pub mod paynote_transfer;
 pub mod paynote_transfer_complete;
-pub mod paynote_transfer_redeem;
 pub mod primitive;
 pub mod protocol;
 pub mod wire;
