@@ -1,7 +1,7 @@
-//! The Credis reservation of a CCA: its quote, its escrow and its cancel.
+//! The Credis reservation of a CCA: its quote, its escrow, its payment and its cancel.
 //!
-//! The factory holds the full escrow of a reservation: the amount of the vault and the COEN
-//! of the CCA. The issue or a cancel deletes the reservation in one step.
+//! The factory holds the full escrow of a reservation: the amount of the vault, the COEN of
+//! the CCA and the payment. The issue or a cancel deletes the reservation in one step.
 
 use alloy_primitives::{Address, U256};
 use alloy_sol_types::SolCall;
@@ -98,9 +98,43 @@ pub(crate) fn create_credis_reservation(
     })
 }
 
+/// `fundCredisReservation`: the sender pays the payment of the reservation into the escrow,
+/// ahead of the issue. One reservation takes one payment.
+pub(crate) fn fund_credis_reservation(
+    storage: StorageHandle<'_>,
+    caller: Address,
+    id: U256,
+) -> Result<()> {
+    storage.with_checkpoint(|| {
+        let contract = CredisFactoryContract::new(storage.clone());
+        let mut reservation = contract.reservation(id)?;
+        if storage.now_secs()? > reservation.expires_at {
+            return Err(CredisFactoryError::CredisReservationExpired.into());
+        }
+        if !reservation.payer.is_zero() {
+            return Err(CredisFactoryError::CredisReservationAlreadyFunded.into());
+        }
+        reservation.payer = caller;
+        contract.reservations.update(&reservation)?;
+        token::pull_exact(
+            &storage,
+            reservation.asset,
+            caller,
+            reservation.amount_minor,
+        )?;
+        emit(
+            &storage,
+            &ICredisFactory::CredisReservationFunded {
+                credisReservationId: id,
+                payer: caller,
+            },
+        )
+    })
+}
+
 /// `cancelCredisReservation`: the CCA ends its unused reservation at any time, and any address
-/// after `expiresAt`. The COEN goes back to the CCA and the amount of the vault to the vault,
-/// both or none.
+/// after `expiresAt`. The COEN goes back to the CCA, the amount of the vault to the vault and
+/// the payment to its payer, all or none.
 pub(crate) fn cancel_credis_reservation(
     storage: StorageHandle<'_>,
     caller: Address,
@@ -123,6 +157,9 @@ pub(crate) fn cancel_credis_reservation(
         // The router pulls exactly `amount` from the escrow, so no allowance stays.
         token::approve(&storage, asset, VAULT_ROUTER_ADDRESS, amount)?;
         outbe_vaultrouter::api::deposit_from(&storage, CREDIS_FACTORY_ADDRESS, asset, amount)?;
+        if !reservation.payer.is_zero() {
+            token::transfer(&storage, asset, reservation.payer, amount)?;
+        }
         emit(
             &storage,
             &ICredisFactory::CredisReservationCanceled {
@@ -235,6 +272,7 @@ impl From<CredisReservation> for ICredisFactory::CredisReservation {
             ccaReceiver: r.cca_receiver,
             omnibus: r.omnibus,
             expiresAt: r.expires_at,
+            payer: r.payer,
         }
     }
 }

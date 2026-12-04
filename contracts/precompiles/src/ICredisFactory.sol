@@ -40,13 +40,15 @@ interface ICredisFactory {
     error CredisReservationIdOverflow();
     /// The value of `createCredisReservation` is below the COEN quantity.
     error CollateralValueTooLow(uint256 required, uint256 sent);
+    error CredisReservationAlreadyFunded();
     /// Until `expiresAt`, only the CCA of the reservation can cancel it.
     error NotCredisReservationCca();
     error TokenCallFailed();
+    error TransferAmountMismatch();
 
     /// One Credis reservation. It fixes every term of its Credis. This factory holds its
-    /// escrow: `amountMinor` of `asset` from the vault and `collateralMinor` of native COEN
-    /// from the CCA.
+    /// escrow: `amountMinor` of `asset` from the vault, `collateralMinor` of native COEN
+    /// from the CCA and, once `payer` is set, the payment of `amountMinor` of `asset`.
     struct CredisReservation {
         /// The account that made the reservation.
         address cca;
@@ -75,6 +77,8 @@ interface ICredisFactory {
         /// The account of the card issuer that gets the amount of the vault.
         address omnibus;
         uint64 expiresAt;
+        /// The sender of `fundCredisReservation`. Zero while the escrow holds no payment.
+        address payer;
     }
 
     event CredisReservationCreated(
@@ -86,9 +90,12 @@ interface ICredisFactory {
         uint256 collateralMinor,
         uint64 expiresAt
     );
+    /// `payer` paid the payment of the reservation into the escrow. `CredisReservationCreated`
+    /// gives the asset and the amount.
+    event CredisReservationFunded(uint256 indexed credisReservationId, address indexed payer);
     /// The reservation ended with no Credis. `CredisReservationCreated` gives its amounts.
     event CredisReservationCanceled(uint256 indexed credisReservationId, address indexed owner, address indexed cca);
-    /// The issue of `credisId` used the reservation. `owner` paid the payment.
+    /// The issue of `credisId` used the reservation.
     event CredisReservationRedeemed(
         uint256 indexed credisReservationId, address indexed owner, uint256 indexed credisId
     );
@@ -137,8 +144,13 @@ interface ICredisFactory {
         address ccaReceiver,
         address omnibus
     ) external payable returns (uint256 credisReservationId);
+    /// The sender pays the payment of the reservation into the escrow, ahead of the issue:
+    /// exactly its `amountMinor` of its asset. The sender must have approved this factory.
+    /// One reservation takes one payment. Reverts after `expiresAt`.
+    function fundCredisReservation(uint256 credisReservationId) external;
     /// End an unused reservation: its CCA at any time, any address after `expiresAt`. The
-    /// COEN goes back to the CCA and the amount of the vault to the vault, both or none.
+    /// COEN goes back to the CCA, the amount of the vault to the vault and the payment to
+    /// its payer, all or none.
     function cancelCredisReservation(uint256 credisReservationId) external;
     /// The reservation held under `credisReservationId`, or a zeroed struct if none.
     function getCredisReservation(uint256 credisReservationId)
@@ -147,11 +159,11 @@ interface ICredisFactory {
         returns (CredisReservation memory reservation);
 
     /// Issue the Credis of the reservation with every term it fixed, the call terms included.
-    /// The caller must be the owner that the reservation names. The caller pays the payment:
-    /// `amountMinor` of the asset, which it must have approved to this factory. The payment
-    /// goes to the receiving account of the CCA, the COEN of the CCA to the caller and the
-    /// amount of the vault to the omnibus account. `payNoteProof` is an `outbe.paynote`
-    /// spend proof of a native COEN note. It must spend exactly the collateral of the reservation, and its context must
+    /// The caller must be the owner that the reservation names. If the reservation holds no
+    /// payment, the caller pays it and must have approved the amount of the asset to this
+    /// factory. The payment goes to the receiving account of the CCA, the COEN of the CCA to
+    /// the caller and the amount of the vault to the omnibus account. `payNoteProof` is an `outbe.paynote` spend proof of a native COEN
+    /// note. It must spend exactly the collateral of the reservation, and its context must
     /// be the canonical BN254 element of
     /// `keccak256(0x06 || bytes32(credisReservationId) || bytes32(collateral) || bytes32(0))`.
     /// The pool moves the spent COEN to the Credis module, which holds it as the collateral.

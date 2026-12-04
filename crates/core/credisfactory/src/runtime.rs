@@ -115,9 +115,13 @@ pub(crate) fn issue_reserved(
         CredisFactoryContract::new(storage.clone())
             .reservations
             .delete(reservation_id)?;
-        // The owner pays the payment to the receiving account of the CCA.
-        token::transfer_from(&storage, r.asset, r.owner, r.cca_receiver, r.amount_minor)?;
-        // The COEN of the CCA goes to the owner, who owns it outright.
+        // The payment comes from the escrow, or from the owner when the escrow holds none.
+        if r.payer.is_zero() {
+            token::transfer_from(&storage, r.asset, r.owner, r.cca_receiver, r.amount_minor)?;
+        } else {
+            token::transfer(&storage, r.asset, r.cca_receiver, r.amount_minor)?;
+        }
+        // The COEN of the CCA goes to the owner as ordinary funds.
         storage.transfer_balance(CREDIS_FACTORY_ADDRESS, r.owner, collateral_minor)?;
         token::transfer(&storage, r.asset, r.omnibus, r.amount_minor)?;
         if credis.get_credis(id)? != opened {

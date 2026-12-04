@@ -4,11 +4,27 @@ use alloy_primitives::{Address, U256};
 use alloy_sol_types::SolCall;
 use outbe_primitives::error::Result;
 use outbe_primitives::storage::StorageHandle;
+use outbe_system_common::addresses::CREDIS_FACTORY_ADDRESS;
 
 use crate::errors::CredisFactoryError;
 use crate::sol_ext::IERC20;
 
-/// Move `amount` of `asset` from `from` to `to`. `from` must have approved the factory.
+/// Pull exactly `amount` of `asset` from `from` into the escrow. A token that moves less
+/// would leave the escrow short.
+pub(crate) fn pull_exact(
+    storage: &StorageHandle<'_>,
+    asset: Address,
+    from: Address,
+    amount: U256,
+) -> Result<()> {
+    let before = balance_of(storage, asset)?;
+    transfer_from(storage, asset, from, CREDIS_FACTORY_ADDRESS, amount)?;
+    if balance_of(storage, asset)?.checked_sub(before) != Some(amount) {
+        return Err(CredisFactoryError::TransferAmountMismatch.into());
+    }
+    Ok(())
+}
+
 pub(crate) fn transfer_from(
     storage: &StorageHandle<'_>,
     asset: Address,
@@ -49,4 +65,11 @@ fn call<C: SolCall>(storage: &StorageHandle<'_>, asset: Address, call: C) -> Res
         return Err(CredisFactoryError::TokenCallFailed.into());
     }
     Ok(())
+}
+
+fn balance_of(storage: &StorageHandle<'_>, asset: Address) -> Result<U256> {
+    let account = CREDIS_FACTORY_ADDRESS;
+    let ret = storage.staticcall(asset, IERC20::balanceOfCall { account }.abi_encode().into())?;
+    IERC20::balanceOfCall::abi_decode_returns(&ret)
+        .map_err(|_| CredisFactoryError::TokenCallFailed.into())
 }

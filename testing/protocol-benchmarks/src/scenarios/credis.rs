@@ -154,6 +154,7 @@ fn seed_world(storage: StorageHandle<'_>) -> Result<U256, String> {
             call_notice_period_seconds: profile.call_notice_period_seconds,
             cca_receiver: CCA,
             omnibus: Address::repeat_byte(0x0b),
+            payer: Address::ZERO,
         })
         .map_err(|error| error.to_string())?;
     Ok(reservation_id)
