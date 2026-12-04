@@ -417,8 +417,8 @@ For each message, the relayer does these steps:
    `HyperlaneRelay` of the destination chain,
    `HyperlaneController.relayByDomain(destination)`. That contract calls the
    Mailbox and emits `Delivered` or `Failed` for each message. The messages
-   to one chain that are ready at the same time go in one transaction, 10 at
-   most. The gas limit is the estimate plus 75,000. `H` pays the gas, and the
+   to one chain go in one transaction, 10 at most. The relayer sends when 10
+   messages are ready, and sends the rest at the end of the pass. The gas limit is the estimate plus 75,000. `H` pays the gas, and the
    contract pays the gas of the delivered messages back to `H`. A chain with
    no `HyperlaneRelay` gets no delivery: the message waits.
 

@@ -9,7 +9,9 @@ pub mod retry;
 mod send;
 pub mod take_in;
 
+use std::future::Future;
 use std::ops::ControlFlow;
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -19,7 +21,7 @@ use alloy_primitives::{Address, B256, U256};
 use alloy_provider::{DynProvider, Provider};
 use alloy_sol_types::SolCall;
 use eyre::Result;
-use futures::stream::{self, StreamExt};
+use futures::stream::{self, Stream, StreamExt};
 use tracing::{debug, error, info, warn};
 
 use crate::abi::{IHyperlaneController, IValidatorSet};
@@ -86,6 +88,28 @@ fn in_queue_order(mut rows: Vec<(u32, RelayRow)>) -> Vec<(u32, RelayRow)> {
         _ => (1, row.next_attempt, *index),
     });
     rows
+}
+
+/// Calls `send` with the items of `looks` each time [`MAX_BATCH`] of them are
+/// `ready`, and with the rest after the last item. A send does not wait for
+/// the end of a long queue, and a full batch does not wait in the pool behind
+/// many small transactions.
+async fn in_batches<T, F: Future<Output = Result<()>>>(
+    looks: impl Stream<Item = T>,
+    ready: impl Fn(&T) -> bool,
+    mut send: impl FnMut(Vec<T>) -> F,
+) -> Result<()> {
+    let mut looks = pin!(looks);
+    let (mut batch, mut count) = (Vec::new(), 0);
+    while let Some(look) = looks.next().await {
+        count += usize::from(ready(&look));
+        batch.push(look);
+        if count == MAX_BATCH {
+            send(std::mem::take(&mut batch)).await?;
+            count = 0;
+        }
+    }
+    send(batch).await
 }
 
 /// The relayer of one origin domain: takes the messages in and delivers them
@@ -179,8 +203,8 @@ impl Relayer {
             };
             // The looks run at the same time: the reads of one message do
             // not delay the next one. The results come back in the queue
-            // order. The messages that are ready at the same time go to the
-            // HyperlaneRelay together, [`MAX_BATCH`] at most.
+            // order. The messages go to the HyperlaneRelay together,
+            // [`MAX_BATCH`] at a time.
             let looks =
                 rows.into_iter()
                     .filter(|(_, row)| due(row))
@@ -202,10 +226,9 @@ impl Relayer {
                         Some((index, row, id, look))
                     });
             let looks = stream::iter(looks).buffered(MAX_IN_POOL as usize);
-            let mut looks = looks.ready_chunks(MAX_BATCH);
-            while let Some(chunk) = looks.next().await {
-                self.finish(chunk.into_iter().flatten()).await?;
-            }
+            let looks = looks.filter_map(|look| async move { look });
+            let ready = |look: &send::Look| look.3.is_continue();
+            in_batches(looks, ready, |looks| self.finish(looks.into_iter())).await?;
         }
         let now = unix_now();
         Ok(self

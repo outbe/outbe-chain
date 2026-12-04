@@ -505,3 +505,19 @@ async fn a_message_goes_from_the_leaf_to_a_final_delivery() {
     assert_eq!(seen.lock().unwrap().sent, 1);
     assert_eq!(health.status_json()["relayer"]["underpaid"], 1);
 }
+
+#[tokio::test]
+async fn a_send_takes_ten_ready_messages() {
+    // 25 looks. A look with an odd number has nothing to send.
+    let mut sizes = Vec::new();
+    let looks = futures::stream::iter(0..25);
+    let ready = |look: &i32| look % 2 == 0;
+    in_batches(looks, ready, |batch| {
+        sizes.push((batch.len(), batch.iter().filter(|look| ready(look)).count()));
+        async { Ok(()) }
+    })
+    .await
+    .unwrap();
+    // The first send has 10 ready messages of 19 looks. The rest goes last.
+    assert_eq!(sizes, [(19, 10), (6, 3)]);
+}
