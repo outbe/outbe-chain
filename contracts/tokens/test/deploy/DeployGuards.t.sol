@@ -5,8 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 
 import {Create3Factory} from "@shared/Create3Factory.sol";
-import {DeployScript} from "@shared/DeployScript.sol";
-import {CROSSCHAIN_BRIDGE} from "@precompiles/ICrosschainBridge.sol";
+import {CROSSCHAIN_BRIDGE, DeployScript} from "@shared/DeployScript.sol";
 import {RouteSpec, BaseRoute} from "../../script/routes/BaseRoute.sol";
 import {Route} from "../../script/routes/Routes.sol";
 import {DeployAll} from "../../script/DeployAll.s.sol";

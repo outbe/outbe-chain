@@ -1,28 +1,30 @@
 //! The owner calls: local calls and Interchain Account dispatch, paid from the
-//! owner balance. The only code that calls another contract as the owner. It
-//! runs the calls of the vote actions and the `callLocal` and `callRemote`
-//! calls of the allowed-caller list. Use these methods only in the frame of the
-//! owner address: every call has the frame address as `msg.sender`.
+//! owner balance. The only code that calls another contract as the owner. Use
+//! these methods only in the frame of the owner address: every call has the
+//! frame address as `msg.sender`. Node code reaches them through
+//! `outbe_system_common::crosschain_bridge`.
 
 use alloy_primitives::{Address, Bytes, B256, U256};
 use alloy_sol_types::SolCall;
 use outbe_hyperlanecontroller::sol_ext::IInterchainAccountRouter;
 use outbe_hyperlanecontroller::HyperlaneControllerContract;
 use outbe_primitives::error::Result;
+use outbe_system_common::addresses::CROSSCHAIN_BRIDGE_ADDRESS;
+use outbe_system_common::crosschain_bridge::{ticket, Call, TICKET_SLOT};
 
-use crate::constants::{ALLOWED_CALLERS, DEFAULT_REMOTE_GAS_LIMIT};
 use crate::errors::CrosschainBridgeError;
-use crate::precompile::ICrosschainBridge::{self, Call};
+use crate::precompile::ICrosschainBridge;
 use crate::schema::CrosschainBridgeContract;
 
 impl<'a> CrosschainBridgeContract<'a> {
-    /// Requires that `caller` may make the owner call a contract through
-    /// `callLocal` and `callRemote`.
-    pub fn require_allowed_caller(caller: Address) -> Result<()> {
-        if !ALLOWED_CALLERS.contains(&caller) {
-            return Err(CrosschainBridgeError::CallerNotAllowed { caller }.into());
+    /// Admits `calldata` once: it must match the ticket that
+    /// `outbe_system_common::crosschain_bridge` put for it, and the ticket goes.
+    pub fn take_ticket(&self, calldata: &[u8]) -> Result<()> {
+        if self.storage.tload(CROSSCHAIN_BRIDGE_ADDRESS, TICKET_SLOT)? != ticket(calldata) {
+            return Err(CrosschainBridgeError::NotOwnerCall.into());
         }
-        Ok(())
+        self.storage
+            .tstore(CROSSCHAIN_BRIDGE_ADDRESS, TICKET_SLOT, U256::ZERO)
     }
 
     /// The Hyperlane registry, read only: the ICA router.
@@ -48,18 +50,8 @@ impl<'a> CrosschainBridgeContract<'a> {
     }
 
     /// Runs `calls` on `domain` through the Interchain Account. The owner
-    /// balance pays the dispatch fee for [`DEFAULT_REMOTE_GAS_LIMIT`].
-    pub fn call_remote(&mut self, domain: u32, calls: &[Call]) -> Result<B256> {
-        self.call_remote_with_gas_limit(domain, calls, U256::from(DEFAULT_REMOTE_GAS_LIMIT))
-    }
-
-    /// As [`Self::call_remote`], with the dispatch fee for `gas_limit`.
-    pub fn call_remote_with_gas_limit(
-        &mut self,
-        domain: u32,
-        calls: &[Call],
-        gas_limit: U256,
-    ) -> Result<B256> {
+    /// balance pays the dispatch fee for `gas_limit` destination gas.
+    pub fn call_remote(&mut self, domain: u32, calls: &[Call], gas_limit: U256) -> Result<B256> {
         self.require_remote(domain)?;
         if calls.is_empty() {
             return Err(CrosschainBridgeError::EmptyCalls.into());
@@ -80,28 +72,6 @@ impl<'a> CrosschainBridgeContract<'a> {
             from,
             amountMinor: amount,
         })
-    }
-
-    /// Interchain Account of the owner on `domain`, as the ICA router derives it.
-    pub fn remote_account(&self, domain: u32) -> Result<Address> {
-        self.require_remote(domain)?;
-        let ret = self.storage.staticcall(
-            self.hyperlane().ica_router.read()?,
-            IInterchainAccountRouter::getRemoteInterchainAccountCall {
-                _destination: domain,
-                _owner: self.address,
-            }
-            .abi_encode()
-            .into(),
-        )?;
-        IInterchainAccountRouter::getRemoteInterchainAccountCall::abi_decode_returns(&ret).map_err(
-            |_| {
-                CrosschainBridgeError::UndecodableReturn(
-                    "InterchainAccountRouter getRemoteInterchainAccount",
-                )
-                .into()
-            },
-        )
     }
 
     fn dispatch(&mut self, domain: u32, calls: &[Call], gas_limit: U256) -> Result<B256> {

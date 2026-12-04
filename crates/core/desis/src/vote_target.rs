@@ -4,7 +4,6 @@
 use alloy_primitives::{Address, U256};
 use outbe_hyperlanecontroller::HyperlaneControllerContract;
 use outbe_intexfactory::targets::{self, TargetMode};
-use outbe_intexfactory::IntexFactoryContract;
 use outbe_primitives::block::BlockRuntimeContext;
 use outbe_primitives::error::{PrecompileError, Result};
 use outbe_primitives::storage::StorageHandle;
@@ -81,9 +80,6 @@ pub(crate) fn set_target_chain(
         if ism.is_zero() {
             return Err(DesisError::TargetChainUnknownToHyperlane(chain_id).into());
         }
-        if !outboxes_empty(storage, chain_id)? {
-            return Err(DesisError::TargetChainOutboxNotEmpty(chain_id).into());
-        }
         if entry.is_none() && targets::is_full(storage)? {
             free_an_entry(storage)?;
         }
@@ -101,22 +97,12 @@ pub(crate) fn set_target_chain(
     targets::set_target_chain(storage, chain_id, mode)
 }
 
-fn outboxes_empty(storage: &StorageHandle<'_>, chain_id: u32) -> Result<bool> {
-    Ok(IntexFactoryContract::new(storage.clone())
-        .outbox()
-        .len(chain_id)?
-        == 0
-        && DesisContract::new(storage.clone()).outbox().len(chain_id)? == 0)
-}
-
-/// Removes the first chain in Off with nothing left to drop; with none, the registry stays full.
+/// Removes the first chain in Off; with none, the registry stays full.
 fn free_an_entry(storage: &StorageHandle<'_>) -> Result<()> {
-    for chain_id in targets::off_target_chains(storage)? {
-        if outboxes_empty(storage, chain_id)? {
-            return targets::remove_off_target_chain(storage, chain_id);
-        }
+    match targets::off_target_chains(storage)?.first() {
+        Some(&chain_id) => targets::remove_off_target_chain(storage, chain_id),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// Validator-only, zero-value vote target of Desis.

@@ -1,14 +1,15 @@
-use alloy_primitives::{Address, Bytes, U256};
+use alloy_primitives::Address;
 use alloy_sol_types::SolCall;
 use outbe_primitives::error::Result;
 use outbe_primitives::storage::StorageHandle;
 use outbe_system_common::addresses::CROSSCHAIN_BRIDGE_ADDRESS;
+use outbe_system_common::crosschain_bridge::{self, Call};
 
 use crate::errors::HyperlaneControllerError;
 use crate::ism::accept_remote_ism;
 use crate::precompile::IHyperlaneController;
 use crate::schema::HyperlaneControllerContract;
-use crate::sol_ext::{ICrosschainBridge, IOwnable, IStorageMultisigIsm};
+use crate::sol_ext::{IOwnable, IStorageMultisigIsm};
 
 /// Hyperlane's multisig threshold is a `uint8`.
 const MAX_VALIDATORS: usize = u8::MAX as usize;
@@ -260,36 +261,17 @@ pub fn validate_validators(
     Ok(())
 }
 
-// Owner calls. The controller owns no contract: it calls the owner
-// (`CROSSCHAIN_BRIDGE_ADDRESS`) like a contract, `callLocal` for a call on Outbe
-// and `callRemote` for a call on another chain. The owner checks that the
-// caller is in its allowed-caller list.
+// Owner calls. The controller owns no contract: CrosschainBridge makes its
+// calls as the owner, `call_local` on Outbe and `call_remote` on another chain.
 
-/// A zero-value call of `to`.
-pub(crate) fn call(to: Address, data: impl Into<Bytes>) -> ICrosschainBridge::Call {
-    ICrosschainBridge::Call {
-        to,
-        value: U256::ZERO,
-        data: data.into(),
-    }
-}
+pub(crate) use outbe_system_common::crosschain_bridge::call;
 
 /// The owner calls `call.to` on Outbe.
-pub(crate) fn call_local(storage: &StorageHandle, call: ICrosschainBridge::Call) -> Result<()> {
-    let data = ICrosschainBridge::callLocalCall { call }.abi_encode();
-    storage
-        .call(CROSSCHAIN_BRIDGE_ADDRESS, U256::ZERO, data.into())
-        .map(|_| ())
+pub(crate) fn call_local(storage: &StorageHandle, call: Call) -> Result<()> {
+    crosschain_bridge::call_local(storage, call)
 }
 
 /// The owner runs `calls` on `domain` through its Interchain Account.
-pub(crate) fn call_remote(
-    storage: &StorageHandle,
-    domain: u32,
-    calls: Vec<ICrosschainBridge::Call>,
-) -> Result<()> {
-    let data = ICrosschainBridge::callRemoteCall { domain, calls }.abi_encode();
-    storage
-        .call(CROSSCHAIN_BRIDGE_ADDRESS, U256::ZERO, data.into())
-        .map(|_| ())
+pub(crate) fn call_remote(storage: &StorageHandle, domain: u32, calls: Vec<Call>) -> Result<()> {
+    crosschain_bridge::call_remote(storage, domain, calls).map(|_| ())
 }

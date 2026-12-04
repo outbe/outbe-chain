@@ -44,13 +44,6 @@
   },
   {
     "type": "function",
-    "name": "flush",
-    "inputs": [],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
     "name": "intexAuctionBidsCount",
     "inputs": [
       {
@@ -88,45 +81,6 @@
         "name": "",
         "type": "bool",
         "internalType": "bool"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "outboxHead",
-    "inputs": [
-      {
-        "name": "chainId",
-        "type": "uint32",
-        "internalType": "uint32"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "msgType",
-        "type": "uint8",
-        "internalType": "uint8"
-      },
-      {
-        "name": "emissionDay",
-        "type": "uint32",
-        "internalType": "uint32"
-      },
-      {
-        "name": "pending",
-        "type": "uint32",
-        "internalType": "uint32"
-      },
-      {
-        "name": "failures",
-        "type": "uint32",
-        "internalType": "uint32"
-      },
-      {
-        "name": "nextTry",
-        "type": "uint64",
-        "internalType": "uint64"
       }
     ],
     "stateMutability": "view"
@@ -476,12 +430,6 @@
         "internalType": "uint32"
       },
       {
-        "name": "failures",
-        "type": "uint32",
-        "indexed": false,
-        "internalType": "uint32"
-      },
-      {
         "name": "errorData",
         "type": "bytes",
         "indexed": false,
@@ -532,12 +480,6 @@
         "internalType": "uint32"
       },
       {
-        "name": "failures",
-        "type": "uint32",
-        "indexed": false,
-        "internalType": "uint32"
-      },
-      {
         "name": "errorData",
         "type": "bytes",
         "indexed": false,
@@ -573,31 +515,6 @@
   },
   {
     "type": "event",
-    "name": "IntexAuctionMessageDropped",
-    "inputs": [
-      {
-        "name": "dstChainId",
-        "type": "uint32",
-        "indexed": true,
-        "internalType": "uint32"
-      },
-      {
-        "name": "msgType",
-        "type": "uint8",
-        "indexed": false,
-        "internalType": "uint8"
-      },
-      {
-        "name": "emissionDay",
-        "type": "uint32",
-        "indexed": false,
-        "internalType": "uint32"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
     "name": "IntexAuctionResultSendFailed",
     "inputs": [
       {
@@ -610,12 +527,6 @@
         "name": "dstChainId",
         "type": "uint32",
         "indexed": true,
-        "internalType": "uint32"
-      },
-      {
-        "name": "failures",
-        "type": "uint32",
-        "indexed": false,
         "internalType": "uint32"
       },
       {
@@ -681,12 +592,6 @@
         "internalType": "uint32"
       },
       {
-        "name": "failures",
-        "type": "uint32",
-        "indexed": false,
-        "internalType": "uint32"
-      },
-      {
         "name": "errorData",
         "type": "bytes",
         "indexed": false,
@@ -738,12 +643,6 @@
       },
       {
         "name": "pageIndex",
-        "type": "uint32",
-        "indexed": false,
-        "internalType": "uint32"
-      },
-      {
-        "name": "failures",
         "type": "uint32",
         "indexed": false,
         "internalType": "uint32"
@@ -998,17 +897,6 @@
   {
     "type": "error",
     "name": "TargetChainNotInSeries",
-    "inputs": [
-      {
-        "name": "chainId",
-        "type": "uint32",
-        "internalType": "uint32"
-      }
-    ]
-  },
-  {
-    "type": "error",
-    "name": "TargetChainOutboxNotEmpty",
     "inputs": [
       {
         "name": "chainId",

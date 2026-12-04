@@ -5,11 +5,14 @@ use outbe_primitives::error::PrecompileError;
 use outbe_primitives::storage::hashmap::HashMapStorageProvider;
 use outbe_primitives::storage::StorageHandle;
 use outbe_system_common::addresses::{CROSSCHAIN_BRIDGE_ADDRESS, UPDATE_ADDRESS};
+use outbe_system_common::crosschain_bridge::{
+    callLocalCall, callRemoteCall, Call, DEFAULT_REMOTE_GAS_LIMIT,
+};
 use outbe_system_common::vote_target::{TargetExecutionOutcome, VoteTarget, VoteTargetContext};
 
 use crate::precompile::{dispatch, IUpdate};
 use crate::schema::Update;
-use crate::sol_ext::{ICrosschainBridge, IUUPSUpgradeable};
+use crate::sol_ext::IUUPSUpgradeable;
 use crate::vote_target::UpdateVoteTarget;
 
 const APPROVED_AT: u64 = 30;
@@ -34,8 +37,8 @@ fn upgrades(list: &[(u64, u8)]) -> String {
     )
 }
 
-fn upgrade_call(proxy: u8) -> ICrosschainBridge::Call {
-    ICrosschainBridge::Call {
+fn upgrade_call(proxy: u8) -> Call {
+    Call {
         to: Address::repeat_byte(proxy),
         value: U256::ZERO,
         data: IUUPSUpgradeable::upgradeToAndCallCall {
@@ -94,6 +97,7 @@ fn revert_selector(err: PrecompileError) -> [u8; 4] {
 fn apply_approved_upgrades_locally_and_sends_one_message_to_each_other_chain() {
     let mut p = HashMapStorageProvider::new(TEST_CHAIN_ID);
     p.enable_sub_call_stub();
+    p.stub_sub_call_at(CROSSCHAIN_BRIDGE_ADDRESS, Bytes::from(vec![0u8; 32]));
     let payload = upgrades(&[
         (u64::from(SEPOLIA), 0xb1),
         (TEST_CHAIN_ID, 0xb1),
@@ -110,18 +114,20 @@ fn apply_approved_upgrades_locally_and_sends_one_message_to_each_other_chain() {
         .map(|input| (input.target, input.calldata.to_vec()))
         .collect();
     let expected = [
-        ICrosschainBridge::callLocalCall {
+        callLocalCall {
             call: upgrade_call(0xb1),
         }
         .abi_encode(),
-        ICrosschainBridge::callRemoteCall {
+        callRemoteCall {
             domain: SEPOLIA,
             calls: vec![upgrade_call(0xb1), upgrade_call(0xb2)],
+            gasLimit: U256::from(DEFAULT_REMOTE_GAS_LIMIT),
         }
         .abi_encode(),
-        ICrosschainBridge::callRemoteCall {
+        callRemoteCall {
             domain: BSC,
             calls: vec![upgrade_call(0xb1)],
+            gasLimit: U256::from(DEFAULT_REMOTE_GAS_LIMIT),
         }
         .abi_encode(),
     ]

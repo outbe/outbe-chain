@@ -220,7 +220,7 @@ impl HyperlaneControllerContract<'_> {
 }
 
 /// Accepts the pending ownership of a remote ISM from the Interchain Account:
-/// `callRemote(domain, [ism.acceptOwnership()])`.
+/// a remote owner call of `ism.acceptOwnership()`.
 pub(crate) fn accept_remote_ism(storage: &StorageHandle, domain: u32, ism: Address) -> Result<()> {
     call_remote(
         storage,

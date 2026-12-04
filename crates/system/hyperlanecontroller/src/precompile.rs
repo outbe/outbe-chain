@@ -1,8 +1,7 @@
 //! Dispatch for the HyperlaneController precompile.
 //!
-//! `initialize` and `sync` make owner calls through `CROSSCHAIN_BRIDGE_ADDRESS`
-//! (`callLocal`, `callRemote`). The owner then is the `msg.sender` of every
-//! ISM and router call.
+//! `initialize` and `sync` make owner calls through `CROSSCHAIN_BRIDGE_ADDRESS`.
+//! The owner then is the `msg.sender` of every ISM and router call.
 
 use alloy_primitives::{Address, Bytes, U256};
 use alloy_sol_types::{sol, SolInterface};

@@ -55,7 +55,7 @@ fn publication_begin_inputs_match_signed_proposer_and_verifier_after_hooks() {
         ));
         assert!(matches!(
             proposer.last().unwrap().0,
-            SystemTx::BeginBlock { step_index: 10 }
+            SystemTx::BeginBlock { step_index: 8 }
         ));
         scenario.body = body;
         let verifier = scenario.resolve().unwrap();
@@ -261,9 +261,8 @@ fn assert_begin_phase_order(proposer: &BeginInputs, height: u64) {
     }
     let steps: Vec<_> = proposer.iter().map(|(input, _)| input.step_id()).collect();
     assert!(steps.ends_with(&[
+        SystemTxStepId::begin_block(7),
         SystemTxStepId::begin_block(8),
-        SystemTxStepId::begin_block(9),
-        SystemTxStepId::begin_block(10),
     ]));
     assert_eq!(
         steps.contains(&SystemTxStepId::consensus(

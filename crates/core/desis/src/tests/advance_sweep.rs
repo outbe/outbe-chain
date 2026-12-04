@@ -53,6 +53,11 @@ fn schedule_waiting(s: &StorageHandle) {
 fn metered(provider: &mut HashMapStorageProvider) {
     provider.enable_production_storage_gas_metering();
     provider.set_gas_limit(32_000_000);
+    // A tick sends through the bridge, which answers with a message id.
+    provider.stub_sub_call_at(
+        outbe_system_common::addresses::CROSSCHAIN_BRIDGE_ADDRESS,
+        alloy_primitives::Bytes::from(vec![0u8; 32]),
+    );
 }
 
 fn stage(s: &StorageHandle, day: EmissionDate) -> AuctionStage {
@@ -94,7 +99,7 @@ fn advance_auctions_moves_each_due_auction() {
         assert_eq!(contract.sched_active_count.read().unwrap(), 4);
         assert_eq!(contract.sched_poll_cursor.read().unwrap(), 0);
     });
-    let starts: Vec<_> = outbox_of_type(
+    let starts: Vec<_> = sent_of_type(
         &mut provider,
         outbe_intexfactory::transport::wire::MSG_INTEX_AUCTION_START,
     )
@@ -102,7 +107,7 @@ fn advance_auctions_moves_each_due_auction() {
     .map(|message| message.label.emission_day)
     .collect();
     assert_eq!(starts, vec![EMISSION_DAY.value()]);
-    let collecting: Vec<_> = outbox_of_type(
+    let collecting: Vec<_> = sent_of_type(
         &mut provider,
         outbe_intexfactory::transport::wire::MSG_INTEX_AUCTION_CLEARING_START,
     )
@@ -166,12 +171,12 @@ fn the_own_chain_asks_for_the_same_round_gas_as_another_chain() {
     StorageHandle::enter(&mut provider, |s| {
         runtime::advance_intex_auctions_at(&s, NOW).unwrap()
     });
-    let asks: Vec<_> = outbox_of_type(
+    let asks: Vec<_> = sent_of_type(
         &mut provider,
         outbe_intexfactory::transport::wire::MSG_INTEX_AUCTION_CLEARING_START,
     )
     .iter()
-    .map(|message| (message.chain_id, message.message_gas))
+    .map(|message| (message.chain_id, message.gas_limit))
     .collect();
     assert_eq!(asks.len(), 2);
     assert_eq!(asks[0].0, own_chain);

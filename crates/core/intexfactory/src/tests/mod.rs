@@ -6,7 +6,7 @@ use outbe_oracle::schema::OracleContract;
 use outbe_primitives::block::{BlockContext, BlockRuntimeContext};
 use outbe_primitives::storage::hashmap::HashMapStorageProvider;
 use outbe_primitives::storage::StorageHandle;
-use outbe_system_common::addresses::INTEX_FACTORY_ADDRESS;
+use outbe_system_common::addresses::{CROSSCHAIN_BRIDGE_ADDRESS, INTEX_FACTORY_ADDRESS};
 use outbe_system_common::math::constants::REAL_ID_SHIFT;
 use outbe_system_common::time::EmissionDate;
 use outbe_system_common::time::SECONDS_PER_DAY_U32;
@@ -138,11 +138,39 @@ const ENTRY_PRICE: u64 = 1_000_000;
 const EXPECTED_TRIGGER: u64 = 2_280_000; // ENTRY_PRICE * 228/100
 
 fn with_factory<R>(f: impl FnOnce(StorageHandle) -> R) -> R {
-    let mut storage = factory_provider();
-    StorageHandle::enter(&mut storage, |handle| {
+    in_factory(&mut factory_provider(), f)
+}
+
+/// Runs `f` on `storage` with the PROD terms.
+fn in_factory<R>(storage: &mut HashMapStorageProvider, f: impl FnOnce(StorageHandle) -> R) -> R {
+    StorageHandle::enter(storage, |handle| {
         select_prod_profile(&handle);
         f(handle)
     })
+}
+
+/// The messages sent to `chain` through CrosschainBridge, in order: the payload and the
+/// destination gas of each.
+fn sent_messages(
+    storage: &HashMapStorageProvider,
+    chain: u32,
+) -> Vec<(alloy_primitives::Bytes, u64)> {
+    use alloy_sol_types::SolCall;
+    use outbe_system_common::crosschain_bridge::callRemoteCall;
+    storage
+        .sub_call_inputs()
+        .iter()
+        .filter(|input| input.target == CROSSCHAIN_BRIDGE_ADDRESS)
+        .filter_map(|input| callRemoteCall::abi_decode(&input.calldata).ok())
+        .filter(|call| call.domain == chain)
+        .map(|call| {
+            let message =
+                crate::transport::send::receiveFromOutbeCall::abi_decode(&call.calls[0].data)
+                    .unwrap()
+                    .message;
+            (message, call.gasLimit.to::<u64>())
+        })
+        .collect()
 }
 
 /// Registers `chains` in Series, as the genesis does.
@@ -165,7 +193,7 @@ fn factory_provider() -> HashMapStorageProvider {
         crate::constants::INTEX_NFT1155_ADDRESS,
         alloy_primitives::Bytes::from(vec![0u8; 32]),
     );
-    // Stub CrosschainBridge: `callRemoteWithGasLimit` returns a bytes32 message id.
+    // Stub CrosschainBridge: a remote owner call returns a bytes32 message id.
     storage.stub_sub_call_at(
         outbe_system_common::addresses::CROSSCHAIN_BRIDGE_ADDRESS,
         alloy_primitives::Bytes::from(vec![0u8; 32]),

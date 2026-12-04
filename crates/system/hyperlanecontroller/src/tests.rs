@@ -13,14 +13,13 @@ use outbe_primitives::error::PrecompileError;
 use outbe_primitives::storage::hashmap::HashMapStorageProvider;
 use outbe_primitives::storage::StorageHandle;
 use outbe_system_common::addresses::{CROSSCHAIN_BRIDGE_ADDRESS, HYPERLANE_CONTROLLER_ADDRESS};
+use outbe_system_common::crosschain_bridge::{callLocalCall, callRemoteCall};
 use outbe_validatorset::contract::ValidatorSet;
 
 use crate::errors::HyperlaneControllerError;
 use crate::precompile::{dispatch, IHyperlaneController};
 use crate::schema::HyperlaneControllerContract;
-use crate::sol_ext::{
-    ICrosschainBridge, IHyperlaneRouter, IInterchainAccountRouter, IOwnable, IStorageMultisigIsm,
-};
+use crate::sol_ext::{IHyperlaneRouter, IInterchainAccountRouter, IOwnable, IStorageMultisigIsm};
 use crate::validate_validators;
 
 const CHAIN_ID: u64 = 54_322_345;
@@ -100,7 +99,16 @@ fn stub_pre_initialize(p: &mut HashMapStorageProvider) {
         IOwnable::ownerCall::SELECTOR,
         word_addr(CROSSCHAIN_BRIDGE_ADDRESS),
     );
+    stub_bridge(p);
     p.enable_sub_call_stub();
+}
+
+/// The bridge returns a message id to every owner call.
+fn stub_bridge(p: &mut HashMapStorageProvider) {
+    p.stub_sub_call_at(
+        CROSSCHAIN_BRIDGE_ADDRESS,
+        Bytes::from(B256::repeat_byte(0xaa).abi_encode()),
+    );
 }
 
 fn hook(n: u8) -> Address {
@@ -194,10 +202,10 @@ fn owner_calls(p: &HashMapStorageProvider, start: usize) -> Vec<(Option<u32>, Ad
         if input.target != CROSSCHAIN_BRIDGE_ADDRESS {
             continue;
         }
-        if let Ok(local) = ICrosschainBridge::callLocalCall::abi_decode(&input.calldata) {
+        if let Ok(local) = callLocalCall::abi_decode(&input.calldata) {
             out.push((None, local.call.to, local.call.data));
         } else {
-            let remote = ICrosschainBridge::callRemoteCall::abi_decode(&input.calldata).unwrap();
+            let remote = callRemoteCall::abi_decode(&input.calldata).unwrap();
             for call in remote.calls {
                 out.push((Some(remote.domain), call.to, call.data));
             }
