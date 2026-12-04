@@ -3,7 +3,7 @@ use outbe_protocol_benchmarks::{
 };
 
 #[test]
-fn credis_request_runs_real_confidential_state_and_reports_user_transaction_gas() {
+fn credis_request_records_the_collateral_and_reports_user_transaction_gas() {
     let report = run_scenario(
         &CredisScenario::request(),
         RunConfig {
@@ -13,10 +13,9 @@ fn credis_request_runs_real_confidential_state_and_reports_user_transaction_gas(
     )
     .unwrap();
 
-    assert_eq!(report.metadata.crypto_mode, CryptoMode::PortableInProcess);
+    assert_eq!(report.metadata.crypto_mode, CryptoMode::None);
     assert_eq!(report.postconditions["credis.created"], "true");
-    assert_eq!(report.postconditions["credis.source_recorded"], "true");
-    assert_eq!(report.postconditions["credis.collateral_pledged"], "true");
+    assert_eq!(report.postconditions["credis.collateral_recorded"], "true");
     assert!(report.calldata.is_some());
     assert!(report.gas_totals[&GasLedger::UserTransaction] > 21_000);
     assert!(!report.storage.is_empty());

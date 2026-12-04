@@ -6,10 +6,13 @@ pub const TOKEN_NAME: &str = "Credis";
 pub const TOKEN_SYMBOL: &str = "CREDIS";
 pub const TOKEN_DESCRIPTION: &str = concat!(
     "Credis is a soul-bound right on the Outbe network, held by its owner and backed by ",
-    "pledged Gratis. Its owner settles it in the original asset, fee first, and each settlement ",
-    "returns pledged Gratis in proportion to the amount it covers. A called Credis must be ",
+    "a collateral of COEN. Its owner settles it in the original asset, fee first, and each ",
+    "settlement frees collateral in proportion to the amount it covers. A called Credis must be ",
     "settled by its settlement deadline, otherwise it is forfeited."
 );
+
+/// The most ids that one `cleanupCredis` command takes.
+pub const MAX_CLEANUP_IDS: usize = 64;
 
 /// The PROD call price adds 64% to the entry price. A sustained breach arms the call.
 pub const CALL_RATE_PCT: u16 = 64;

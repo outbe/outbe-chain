@@ -11,7 +11,6 @@ use outbe_credis::{CredisContract, CredisState};
 
 use crate::rules::{self, Forfeit, IssueCredisParams};
 use outbe_credis::precompile::ICredis;
-use outbe_gratis::api as gratis;
 use outbe_primitives::{error::Result, storage::StorageHandle};
 use outbe_system_common::addresses::{CREDIS_ADDRESS, CREDIS_FACTORY_ADDRESS};
 use outbe_vaultrouter::CredisReservation;
@@ -53,28 +52,48 @@ fn ensure_asset_metadata(storage: &StorageHandle<'_>, r: &CredisReservation) -> 
     Ok(())
 }
 
-/// The cash account issues the Credis of its reservation. The Gratis is pledged from the
-/// main account that the sealed `pledge` names. Every term, the call terms included, comes
-/// from the reservation.
+/// The owner issues the Credis of its reservation. The collateral is native COEN from a
+/// PayNote: `paynote_proof` spends exactly the collateral of the reservation, and the pool
+/// moves it to the Credis module. Every term, the call terms included, comes from the
+/// reservation.
 pub fn issue_credis(
     storage: StorageHandle<'_>,
     caller: Address,
     reservation_id: U256,
-    pledge: &[u8],
+    paynote_proof: &[u8],
+) -> Result<(U256, U256)> {
+    issue_reserved(storage, caller, reservation_id, |storage, collateral| {
+        outbe_paynote::api::take_credis_collateral(
+            storage,
+            paynote_proof,
+            reservation_id,
+            collateral,
+        )?;
+        Ok(())
+    })
+}
+
+/// The issue of a Credis. `take_collateral` must move exactly the given quantity of native
+/// COEN to the Credis module, or fail.
+pub(crate) fn issue_reserved(
+    storage: StorageHandle<'_>,
+    caller: Address,
+    reservation_id: U256,
+    take_collateral: impl FnOnce(&StorageHandle<'_>, U256) -> Result<()>,
 ) -> Result<(U256, U256)> {
     storage.with_checkpoint(|| {
         let (r, now) = live_reservation(&storage, caller, reservation_id)?;
         outbe_ccaregistry::api::require_active_cca(&storage, r.cca)?;
         ensure_asset_metadata(&storage, &r)?;
-        let pledge_account =
-            gratis::pledge_sealed(&storage, pledge, reservation_id, r.gratis_minor)?;
+        // The collateral is the COEN quantity of the reservation, with 18 decimals.
+        let collateral_minor = r.wcoen_minor;
+        take_collateral(&storage, collateral_minor)?;
         let mut credis = CredisContract::new(storage.clone());
         let (id, newly_opened) = rules::issue_in_series(
             &mut credis,
             IssueCredisParams {
                 owner: r.credis_owner,
                 cca: r.cca,
-                pledge_account,
                 asset: r.asset,
                 asset_decimals: r.asset_decimals,
                 issuance_currency: r.issuance_currency,
@@ -82,7 +101,7 @@ pub fn issue_credis(
                 policy_rate: r.policy_rate,
                 amount_minor: r.amount_minor,
                 entry_price_minor: r.entry_price_minor,
-                gratis_minor: r.gratis_minor,
+                collateral_minor,
                 issued_at: now,
                 series_id: r.series_id,
                 sub_series: r.sub_series,
@@ -126,7 +145,7 @@ pub fn issue_credis(
                 cca: r.cca,
                 asset: r.asset,
                 amountMinor: r.amount_minor,
-                gratisMinor: r.gratis_minor,
+                collateralMinor: collateral_minor,
                 policyRate: opened.policy_rate,
             }),
         )?;
@@ -162,7 +181,8 @@ pub fn quote_settlement(storage: &StorageHandle<'_>, credis_id: U256) -> Result<
     }
 }
 
-/// Collect payment first, then free the settled share of the Gratis in the main account.
+/// Collect payment first, then send the freed share of the collateral to the owner as native
+/// COEN.
 /// A zero `asset` pays in the asset of the Credis.
 pub fn settle_credis(
     storage: StorageHandle<'_>,
@@ -184,14 +204,14 @@ pub fn settle_credis(
             return Err(CredisFactoryError::CannotFullySettleInIssueBlock.into());
         }
         let after = live_record(&credis, credis_id)?;
-        let released = released_gratis(&before, after.as_ref(), &repayment)?;
+        let released = freed_collateral(&before, after.as_ref(), &repayment)?;
         let payment = payment_in(&storage, &before, paid_asset, repayment.amount_minor)?;
         outbe_vaultrouter::settlement::collect(&storage, caller, paid_asset, payment)?;
         if live_record(&credis, credis_id)? != after {
             return Err(CredisFactoryError::CredisChangedDuringPayment.into());
         }
         if !released.is_zero() {
-            gratis::release_pledged(&storage, before.pledge_account, released)?;
+            storage.transfer_balance(CREDIS_ADDRESS, before.owner, released)?;
         }
         Ok((repayment.settled_amount_minor, repayment.settled_fee_minor))
     })
@@ -208,18 +228,18 @@ fn live_record(
     Ok(None)
 }
 
-/// The Gratis the settlement freed, checked against the repayment.
-fn released_gratis(
+/// The collateral the settlement freed, checked against the repayment.
+fn freed_collateral(
     before: &outbe_credis::CredisView,
     after: Option<&outbe_credis::CredisView>,
     repayment: &rules::Repayment,
 ) -> Result<U256> {
-    let outstanding = after.map_or(U256::ZERO, |record| record.outstanding_gratis_minor);
+    let outstanding = after.map_or(U256::ZERO, |record| record.outstanding_collateral_minor);
     let released = before
-        .outstanding_gratis_minor
+        .outstanding_collateral_minor
         .checked_sub(outstanding)
         .ok_or(CredisFactoryError::CollateralIncreased)?;
-    if released != repayment.unpledged_gratis_minor {
+    if released != repayment.freed_collateral_minor {
         return Err(CredisFactoryError::CollateralReleaseMismatch.into());
     }
     Ok(released)
@@ -267,12 +287,6 @@ fn iso_code(storage: &StorageHandle<'_>, asset: Address) -> Result<u16> {
         .map_err(|_| CredisFactoryError::AssetCurrencyUndecodable.into())
 }
 
-/// Deletes a Credis of a closed group.
-pub(crate) fn delete_forfeited_credis(storage: StorageHandle<'_>, credis_id: U256) -> Result<()> {
-    burn_forfeited_collateral(storage, credis_id, |_, _| Ok(()))?;
-    Ok(())
-}
-
 /// The owner forfeits an Issued or Called Credis.
 pub fn forfeit_by_owner(
     storage: StorageHandle<'_>,
@@ -284,8 +298,8 @@ pub fn forfeit_by_owner(
     })
 }
 
-/// Burns only this Credis's remaining collateral from the pledged balance of its main account
-/// and returns it to the Promis Reserve, together.
+/// Burns only the outstanding collateral of this Credis from the Credis module and adds it to
+/// the Promis Limit, together.
 fn burn_forfeited_collateral(
     storage: StorageHandle<'_>,
     credis_id: U256,
@@ -298,14 +312,13 @@ fn burn_forfeited_collateral(
         if before.outstanding_amount_minor.is_zero() {
             return Err(CredisFactoryError::NothingOutstanding.into());
         }
-        let pledged = before.outstanding_gratis_minor;
-        if !pledged.is_zero() {
-            gratis::burn_pledged(&storage, before.pledge_account, pledged)?;
+        let outstanding = before.outstanding_collateral_minor;
+        if !outstanding.is_zero() {
             outbe_promislimit::PromisLimitContract::new(storage.clone())
-                .add(outbe_promislimit::LimitSource::Credis, pledged)?;
+                .burn(outbe_promislimit::BurnSource::CredisCollateral, outstanding)?;
         }
         let forfeit = rules::delete_forfeited(&mut credis, before.record)?;
-        if forfeit.forfeited_gratis_minor != pledged || credis.credis_exists(credis_id)? {
+        if forfeit.forfeited_collateral_minor != outstanding || credis.credis_exists(credis_id)? {
             return Err(CredisFactoryError::ForfeitureCollateralMismatch.into());
         }
         Ok(forfeit)

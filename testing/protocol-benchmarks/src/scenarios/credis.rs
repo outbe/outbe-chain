@@ -1,17 +1,15 @@
 use std::time::Instant;
 
 use alloy_primitives::{Address, Bytes, B256, U256};
+use alloy_sol_types::SolValue;
 use alloy_sol_types::{sol, SolCall};
 use outbe_credis::CredisContract;
 use outbe_credisfactory::precompile::ICredisFactory;
-use outbe_gratis::enclave_client::test_enclave as gratis_enclave;
-use outbe_gratis::{decrypt_pledged, derive_account_keys, derive_view_key, modify_mac};
-use outbe_gratis::{GratisOp, ModifyAuth};
 use outbe_oracle::schema::OracleContract;
 use outbe_primitives::storage::{
     gas::PRECOMPILE_BASE_GAS, hashmap::HashMapStorageProvider, StorageHandle,
 };
-use outbe_system_common::addresses::VAULT_ROUTER_ADDRESS;
+use outbe_system_common::addresses::{CREDIS_ADDRESS, PAYNOTE_ADDRESS, VAULT_ROUTER_ADDRESS};
 use outbe_system_common::time::timestamp_to_date_key;
 use outbe_system_common::units::{checked_protocol_to_native, SCALE_1E6_U256};
 use outbe_vaultrouter::{CredisReservation, VaultRouterContract};
@@ -53,7 +51,6 @@ impl CredisScenario {
 pub struct PreparedCredis {
     provider: HashMapStorageProvider,
     reservation_id: U256,
-    pledge: Vec<u8>,
 }
 
 fn pledge_stables() -> U256 {
@@ -70,28 +67,6 @@ fn wcoen_minor() -> U256 {
 
 fn oracle_rate() -> U256 {
     U256::from(2) * SCALE_1E6_U256
-}
-
-fn chain_identity() -> B256 {
-    B256::from(U256::from(CHAIN_ID))
-}
-
-fn auth(op: GratisOp, amount: U256, nonce: u64) -> ModifyAuth {
-    let modify_key = derive_account_keys(&gratis_enclave::state_key(), ALICE)
-        .expect("benchmark Gratis modify key derives");
-    ModifyAuth {
-        mac: modify_mac(
-            &modify_key,
-            &outbe_gratis::ModifyOperation {
-                account: ALICE,
-                op,
-                amount,
-                op_nonce: nonce,
-                chain_id: chain_identity(),
-            },
-        ),
-        op_nonce: nonce,
-    }
 }
 
 fn iso_word(iso: u16) -> Bytes {
@@ -112,13 +87,6 @@ fn seed_world(storage: StorageHandle<'_>) -> Result<U256, String> {
         CCA,
         outbe_ccaregistry::constants::BOND_REQUIREMENT,
         "Test CCA".into(),
-    )
-    .map_err(|error| error.to_string())?;
-    outbe_gratis::api::mint(
-        storage.clone(),
-        ALICE,
-        pledge_cost(),
-        auth(GratisOp::Mint, pledge_cost(), 0),
     )
     .map_err(|error| error.to_string())?;
     outbe_oracle::api::register_pair(storage.clone(), outbe_oracle::api::DAY_TYPE_PAIR)
@@ -192,15 +160,14 @@ impl BenchmarkScenario for CredisScenario {
     fn metadata(&self) -> ScenarioMetadata {
         ScenarioMetadata::new(
             "credis/create/request/marginal",
-            "Credis issue (real confidential state, marginal child calls)",
+            "Credis issue (collateral from a PayNote, marginal child calls)",
             ExecutionClass::UserTransaction,
             Profile::Single,
         )
-        .with_crypto_mode(CryptoMode::PortableInProcess)
+        .with_crypto_mode(CryptoMode::None)
     }
 
     fn prepare(&self, _profile: Profile) -> Result<Self::Prepared, String> {
-        gratis_enclave::install();
         let mut provider = HashMapStorageProvider::new(CHAIN_ID);
         provider.set_timestamp(U256::from(CREATED_AT));
         provider.set_block_number(BLOCK_NUMBER);
@@ -216,11 +183,26 @@ impl BenchmarkScenario for CredisScenario {
             iso_word(6),
         );
         let reservation_id = StorageHandle::enter(&mut provider, seed_world)?;
-        let pledge = gratis_enclave::sealed_pledge(ALICE, pledge_cost(), reservation_id, CHAIN_ID);
+        // The PayNote spend is a child call, as the vault and token calls are. The stub
+        // answers as the pool does for a proof that binds this reservation, and the
+        // collateral it would move is in the Credis module from the start.
+        let context = outbe_paynote::api::credis_collateral_context(reservation_id, wcoen_minor())
+            .map_err(|error| error.to_string())?;
+        provider.stub_sub_call_at(
+            PAYNOTE_ADDRESS,
+            (
+                Address::ZERO,
+                wcoen_minor(),
+                context,
+                B256::repeat_byte(0x01),
+            )
+                .abi_encode()
+                .into(),
+        );
+        provider.set_balance(CREDIS_ADDRESS, wcoen_minor());
         Ok(PreparedCredis {
             provider,
             reservation_id,
-            pledge,
         })
     }
 
@@ -232,7 +214,7 @@ impl BenchmarkScenario for CredisScenario {
         let event_offset = provider.get_ordered_events().len();
         let calldata = ICredisFactory::issueCredisCall {
             credisReservationId: prepared.reservation_id,
-            pledge: prepared.pledge.clone().into(),
+            payNoteProof: Bytes::new(),
         }
         .abi_encode();
 
@@ -255,24 +237,16 @@ impl BenchmarkScenario for CredisScenario {
             "credis_factory",
         )?;
 
-        let (record, pledged) = StorageHandle::enter(&mut provider, |storage| {
-            let record = CredisContract::new(storage.clone())
+        let record = StorageHandle::enter(&mut provider, |storage| {
+            CredisContract::new(storage)
                 .get_credis(decoded.credisId)
-                .map_err(|error| error.to_string())?;
-            let view_key = derive_view_key(&gratis_enclave::state_key(), ALICE)
-                .map_err(|error| error.to_string())?;
-            let blob =
-                outbe_gratis::api::pledged_ct(storage, ALICE).map_err(|error| error.to_string())?;
-            let pledged =
-                decrypt_pledged(&view_key, ALICE, &blob).map_err(|error| error.to_string())?;
-            Ok::<_, String>((record, pledged))
+                .map_err(|error| error.to_string())
         })?;
         if record.owner != ALICE
-            || record.pledge_account != ALICE
-            || pledged != pledge_cost()
+            || record.outstanding_collateral_minor != wcoen_minor()
             || decoded.amountMinor != pledge_stables()
         {
-            return Err("Credis request postcondition does not match the sealed pledge".to_owned());
+            return Err("Credis request postcondition does not match the reservation".to_owned());
         }
 
         let calldata_stats = CalldataStats::ethereum(&calldata);
@@ -313,8 +287,7 @@ impl BenchmarkScenario for CredisScenario {
                 .with_latency("chain.credis.request_marginal", latency_ns)
                 .with_calldata(calldata_stats)
                 .with_postcondition("credis.created", "true")
-                .with_postcondition("credis.source_recorded", "true")
-                .with_postcondition("credis.collateral_pledged", "true")
+                .with_postcondition("credis.collateral_recorded", "true")
                 .with_postcondition("credis.child_frame_gas_included", "false")
                 .with_postcondition("credis.credis_id", decoded.credisId.to_string());
         observation.storage = captured.storage;

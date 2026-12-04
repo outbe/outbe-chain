@@ -20,8 +20,6 @@ pub enum CredisFactoryError {
     ReservationOwnerMismatch,
     #[error("amount must be positive")]
     ZeroIssueTerm,
-    #[error("pledge account is zero")]
-    InvalidPledgeAccount,
     #[error("Credis owner is zero")]
     InvalidOwner,
     #[error("Credis already exists")]
@@ -83,7 +81,6 @@ impl From<CredisFactoryError> for PrecompileError {
                 revert_with(I::ReservationOwnerMismatch {})
             }
             CredisFactoryError::ZeroIssueTerm => revert_with(I::ZeroIssueTerm {}),
-            CredisFactoryError::InvalidPledgeAccount => revert_with(I::InvalidPledgeAccount {}),
             CredisFactoryError::InvalidOwner => revert_with(I::InvalidOwner {}),
             CredisFactoryError::CredisAlreadyExists => revert_with(I::CredisAlreadyExists {}),
             CredisFactoryError::CredisClosed => revert_with(I::CredisClosed {}),

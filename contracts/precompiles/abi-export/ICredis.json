@@ -38,6 +38,19 @@
   },
   {
     "type": "function",
+    "name": "cleanupCredis",
+    "inputs": [
+      {
+        "name": "credisIds",
+        "type": "uint256[]",
+        "internalType": "uint256[]"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "getApproved",
     "inputs": [
       {
@@ -112,12 +125,12 @@
             "internalType": "uint256"
           },
           {
-            "name": "gratisMinor",
+            "name": "collateralMinor",
             "type": "uint256",
             "internalType": "uint256"
           },
           {
-            "name": "outstandingGratisMinor",
+            "name": "outstandingCollateralMinor",
             "type": "uint256",
             "internalType": "uint256"
           },
@@ -185,6 +198,11 @@
                 "name": "settlementDeadline",
                 "type": "uint64",
                 "internalType": "uint64"
+              },
+              {
+                "name": "closedAt",
+                "type": "uint64",
+                "internalType": "uint64"
               }
             ]
           },
@@ -204,12 +222,12 @@
                 "internalType": "uint256"
               },
               {
-                "name": "unpledgedGratisMinor",
+                "name": "freedCollateralMinor",
                 "type": "uint256",
                 "internalType": "uint256"
               },
               {
-                "name": "forfeitedGratisMinor",
+                "name": "forfeitedCollateralMinor",
                 "type": "uint256",
                 "internalType": "uint256"
               }
@@ -224,6 +242,11 @@
             "name": "subSeries",
             "type": "uint8",
             "internalType": "uint8"
+          },
+          {
+            "name": "callGroupId",
+            "type": "bytes32",
+            "internalType": "bytes32"
           }
         ]
       }
@@ -583,7 +606,7 @@
         "internalType": "uint256"
       },
       {
-        "name": "burnedGratisMinor",
+        "name": "burnedCollateralMinor",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -650,7 +673,7 @@
         "internalType": "uint256"
       },
       {
-        "name": "gratisMinor",
+        "name": "collateralMinor",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -711,7 +734,7 @@
         "internalType": "uint256"
       },
       {
-        "name": "unpledgedGratisMinor",
+        "name": "freedCollateralMinor",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -802,6 +825,11 @@
   {
     "type": "error",
     "name": "NonTransferable",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "TooManyIds",
     "inputs": []
   },
   {

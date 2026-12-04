@@ -7,7 +7,6 @@ interface ICredisFactory {
     error ReservationExpired();
     error ReservationOwnerMismatch();
     error ZeroIssueTerm();
-    error InvalidPledgeAccount();
     error InvalidOwner();
     error CredisAlreadyExists();
     error CredisClosed();
@@ -64,13 +63,15 @@ interface ICredisFactory {
 
     /// Issue the Credis of the reservation with every term it fixed, the call terms included.
     /// The caller must be its Credis owner and must have approved the amount of the asset to
-    /// the VaultRouter. `pledge` is the authorization of the main account, sealed to the
-    /// offer key: the main account and its MAC over the account, the Gratis quantity, the
-    /// reservation id and the chain id.
-    function issueCredis(uint256 credisReservationId, bytes calldata pledge)
+    /// the VaultRouter. `payNoteProof` is an `outbe.paynote` spend proof of a native COEN
+    /// note. It must spend exactly the collateral of the reservation, and its context must
+    /// be the canonical BN254 element of
+    /// `keccak256(0x06 || bytes32(credisReservationId) || bytes32(collateral) || bytes32(0))`.
+    /// The pool moves the spent COEN to the Credis module, which holds it as the collateral.
+    function issueCredis(uint256 credisReservationId, bytes calldata payNoteProof)
         external
         returns (uint256 credisId, uint256 amountMinor);
-    /// Any payer may repay. Freed collateral goes back to the free Gratis of the main account.
+    /// Any payer may repay. Freed collateral goes to the owner as native COEN.
     /// The payer approves the VaultRouter for the repayment first. `asset` zero pays in the
     /// asset of the Credis. Another registered asset of the issuance currency is allowed only
     /// while the asset of the Credis has no vault, at par. `amountCapMinor` is in the units of
@@ -108,9 +109,9 @@ interface ICredisFactory {
     ///         `CredisNotIssued` once it is Called, Settled or Forfeited.
     function getCallState(uint256 credisId) external view returns (CallState memory);
     /// The owner gives up an Issued or Called Credis before its settlement deadline: its remaining
-    /// Gratis burns, the amount is forfeited and the Credis is deleted.
+    /// collateral burns, the amount is forfeited and the Credis is deleted.
     function forfeitCredis(uint256 credisId)
         external
-        returns (uint256 forfeitedGratisMinor, uint256 forfeitedAmountMinor);
+        returns (uint256 forfeitedCollateralMinor, uint256 forfeitedAmountMinor);
     function supportsInterface(bytes4 interfaceId) external view returns (bool);
 }

@@ -11,7 +11,7 @@
     ],
     "outputs": [
       {
-        "name": "forfeitedGratisMinor",
+        "name": "forfeitedCollateralMinor",
         "type": "uint256",
         "internalType": "uint256"
       },
@@ -94,7 +94,7 @@
         "internalType": "uint256"
       },
       {
-        "name": "pledge",
+        "name": "payNoteProof",
         "type": "bytes",
         "internalType": "bytes"
       }
@@ -415,11 +415,6 @@
   {
     "type": "error",
     "name": "InvalidOwner",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "InvalidPledgeAccount",
     "inputs": []
   },
   {

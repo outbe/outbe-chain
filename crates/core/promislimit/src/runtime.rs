@@ -4,8 +4,8 @@ use outbe_core_common::addresses::WCOEN_ADDRESS;
 use outbe_primitives::addresses::REWARDS_ADDRESS;
 use outbe_primitives::error::Result;
 use outbe_system_common::addresses::{
-    GRATIS_FACTORY_ADDRESS, INTEX_FACTORY_ADDRESS, PROMIS_LIMIT_ADDRESS, STAKING_ADDRESS,
-    VOTE_ADDRESS,
+    CREDIS_ADDRESS, GRATIS_FACTORY_ADDRESS, INTEX_FACTORY_ADDRESS, PROMIS_LIMIT_ADDRESS,
+    STAKING_ADDRESS, VOTE_ADDRESS,
 };
 use outbe_system_common::units::UNITS_PER_PROTOCOL_MINOR;
 
@@ -28,7 +28,6 @@ pub enum LimitSource {
     Nod = 21,
     Intex = 22,
     Gem = 23,
-    Credis = 24,
     GemFactoryPosition = 31,
     AgentReward = 32,
 }
@@ -42,6 +41,8 @@ pub enum BurnSource {
     ValidatorStake = 44,
     ProposalBond = 45,
     GratisMint = 47,
+    /// Collateral of a forfeited Credis. It keeps the code of the former Credis limit source.
+    CredisCollateral = 24,
 }
 
 impl BurnSource {
@@ -52,6 +53,7 @@ impl BurnSource {
             Self::ValidatorStake => STAKING_ADDRESS,
             Self::ProposalBond => VOTE_ADDRESS,
             Self::GratisMint => GRATIS_FACTORY_ADDRESS,
+            Self::CredisCollateral => CREDIS_ADDRESS,
         }
     }
 }

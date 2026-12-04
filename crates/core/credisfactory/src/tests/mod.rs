@@ -1,10 +1,8 @@
 //! Shared test harness for the credisfactory crate.
 //!
-//! The confidential Gratis path runs against the in-process enclave engine
-//! (`outbe_gratis::enclave_client::test_enclave`). The tests assert
-//! balances/pledged amounts by decrypting the ciphertext with the account's view
-//! key, exactly as a client would. `HashMapStorageProvider` does not run a real
-//! EVM. So `enable_sub_call_stub` stubs the runtime's Rust -> Solidity sub-calls
+//! The collateral of a Credis is native COEN in the Credis module. The harness moves it
+//! there from the main account in the place of the PayNote spend, so these tests need no
+//! proof. `HashMapStorageProvider` does not run a real EVM. So `enable_sub_call_stub` stubs the runtime's Rust -> Solidity sub-calls
 //! into `IVaultRouter` / `IERC20` (returns `default_success()`).
 
 mod call;
@@ -13,15 +11,10 @@ mod e2e;
 mod settlement;
 
 use alloy_primitives::{address, Address, Bytes, B256, U256};
-use outbe_system_common::addresses::CREDIS_FACTORY_ADDRESS;
+use outbe_system_common::addresses::{CREDIS_ADDRESS, CREDIS_FACTORY_ADDRESS};
 
 use alloy_sol_types::SolCall;
 use outbe_credis::CredisContract;
-use outbe_gratis::enclave_client::test_enclave;
-use outbe_gratis::{
-    decrypt_balance, decrypt_pledged, derive_account_keys, derive_view_key, modify_mac,
-};
-use outbe_gratis::{GratisOp, ModifyAuth};
 use outbe_oracle::schema::OracleContract;
 use outbe_primitives::block::{BlockContext, BlockRuntimeContext};
 use outbe_primitives::storage::hashmap::HashMapStorageProvider;
@@ -108,9 +101,10 @@ pub fn pledge_stables() -> U256 {
     U256::from(2_000_000u64)
 }
 
-/// Gratis collateral [`pledge_stables`] costs: `2e6 * 1e6 / 2e6 = 1e6`.
+/// Collateral [`pledge_stables`] costs: one COEN, `2e6 * 1e6 / 2e6 = 1e6` at scale 1e6, in
+/// native units.
 pub fn pledge_cost() -> U256 {
-    SCALE_1E6_U256
+    checked_protocol_to_native(SCALE_1E6_U256).expect("one COEN fits")
 }
 
 /// The account of the card issuer that the reservations name.
@@ -126,23 +120,8 @@ pub fn open_for(storage: &StorageHandle<'_>, who: Address) -> U256 {
     issue(storage, reservation_id, who).unwrap().0
 }
 
-/// The pledge of `main_account` for the reservation, sealed as a wallet seals it.
-pub fn sealed_pledge(
-    storage: &StorageHandle<'_>,
-    main_account: Address,
-    reservation_id: U256,
-) -> Vec<u8> {
-    let reservation =
-        outbe_vaultrouter::api::credis_reservation_of(storage, reservation_id).unwrap();
-    test_enclave::sealed_pledge(
-        main_account,
-        reservation.gratis_minor,
-        reservation_id,
-        CHAIN_ID,
-    )
-}
-
-/// The cash account of the reservation issues its Credis on the Gratis of `main_account`.
+/// The owner of the reservation issues its Credis. The collateral comes from the native
+/// COEN of `main_account`, as it would from a note of that account.
 pub fn issue(
     storage: &StorageHandle<'_>,
     reservation_id: U256,
@@ -151,8 +130,12 @@ pub fn issue(
     let owner = outbe_vaultrouter::api::credis_reservation_of(storage, reservation_id)
         .unwrap()
         .credis_owner;
-    let pledge = sealed_pledge(storage, main_account, reservation_id);
-    runtime::issue_credis(storage.clone(), owner, reservation_id, &pledge)
+    runtime::issue_reserved(
+        storage.clone(),
+        owner,
+        reservation_id,
+        |storage, collateral| storage.transfer_balance(main_account, CREDIS_ADDRESS, collateral),
+    )
 }
 
 /// Parks a live vault reservation for `credis_owner` so `issue_credis` can consume it. This helper writes the hold through VaultRouter
@@ -287,10 +270,6 @@ pub fn credis_view<C: SolCall>(storage: &StorageHandle<'_>, call: C) -> C::Retur
     )
     .unwrap();
     C::abi_decode_returns(&out).unwrap()
-}
-
-pub fn chain_b256() -> B256 {
-    B256::from(U256::from(CHAIN_ID))
 }
 
 /// Registers the `COEN/840` and `COEN/978` pairs and seeds:
@@ -518,7 +497,7 @@ pub fn prepare_daily_pass(
 }
 
 /// The daily pass through the UTC day before `timestamp`, as the Cycle runs it: its calls,
-/// closes and forfeit pass, one block for each closed day it still has to catch up.
+/// and closes, one block for each closed day it still has to catch up.
 pub fn daily_pass(
     storage: &StorageHandle<'_>,
     timestamp: u64,
@@ -564,8 +543,7 @@ fn due_close_groups(
     Ok(due)
 }
 
-/// Runs `pass` and returns the groups due by `timestamp` it closed: they left the close
-/// queue for the forfeit pass, which may have deleted their Credis already.
+/// Runs `pass` and returns the groups with Credis, due by `timestamp`, that it closed.
 pub fn closed_by(
     storage: &StorageHandle<'_>,
     timestamp: u64,
@@ -576,10 +554,7 @@ pub fn closed_by(
     pass()?;
     let mut forfeited = 0;
     for group in due {
-        if credis.called_group_slot.read(&group)? == 0
-            && (credis.forfeit_group_slot.read(&group)? != 0
-                || credis.group_member_count(group)? == 0)
-        {
+        if credis.group_closed_at.read(&group)? != 0 {
             forfeited += 1;
         }
     }
@@ -603,7 +578,7 @@ pub fn call_credis(storage: &StorageHandle<'_>, id: U256, now: u64) -> bool {
 }
 
 /// This function moves the clock past the day that contains the called Credis's deadline.
-/// It runs that block's close and forfeit pass. The return value counts closed groups.
+/// It runs the close of that block. The return value counts closed groups.
 pub fn lapse(storage: &StorageHandle<'_>, id: U256) -> u32 {
     let record = CredisContract::new(storage.clone()).get_credis(id).unwrap();
     let past = outbe_credis::settlement_deadline(&record) + CLOSED_DAY_DELAY;
@@ -691,44 +666,38 @@ pub fn zero_word() -> Bytes {
     Bytes::from(vec![0u8; 32])
 }
 
-pub fn auth(op: GratisOp, owner: Address, amount: U256, op_nonce: u64) -> ModifyAuth {
-    let mk = derive_account_keys(&test_enclave::state_key(), owner).unwrap();
-    ModifyAuth {
-        mac: modify_mac(
-            &mk,
-            &outbe_gratis::ModifyOperation {
-                account: owner,
-                op,
-                amount,
-                op_nonce,
-                chain_id: chain_b256(),
-            },
-        ),
-        op_nonce,
-    }
-}
-
+/// The outstanding collateral of the Credis that `a` owns, as a reader sees it now.
 pub fn view_pledged(s: &StorageHandle<'_>, a: Address) -> U256 {
-    let vk = derive_view_key(&test_enclave::state_key(), a).unwrap();
-    let blob = outbe_gratis::api::pledged_ct(s.clone(), a).unwrap();
-    if blob.is_empty() {
-        return U256::ZERO;
-    }
-    decrypt_pledged(&vk, a, &blob).unwrap()
+    let credis = CredisContract::new(s.clone());
+    let now = s.now_secs().unwrap();
+    let ids = credis.tokens_by_owner(a).unwrap();
+    ids.into_iter()
+        .map(|id| {
+            outbe_credis::outcome(&credis.get_credis(id).unwrap(), now)
+                .unwrap()
+                .outstanding_collateral_minor
+        })
+        .sum()
 }
 
+/// The native COEN of `a`.
 pub fn view_balance(s: &StorageHandle<'_>, a: Address) -> U256 {
-    let vk = derive_view_key(&test_enclave::state_key(), a).unwrap();
-    let blob = outbe_gratis::api::balance_ct(s.clone(), a).unwrap();
-    if blob.is_empty() {
-        return U256::ZERO;
-    }
-    decrypt_balance(&vk, a, &blob).unwrap()
+    s.balance(a).unwrap()
 }
 
-/// Storage set up with the block time, sub-call stubs, and the enclave installed.
+/// What a burn of `native` COEN units adds to the Promis Limit, which counts minors at
+/// scale 1e6.
+pub fn limit_minors(native: U256) -> U256 {
+    native / U256::from(outbe_system_common::units::UNITS_PER_PROTOCOL_MINOR)
+}
+
+/// The native COEN that the Credis module holds as collateral.
+pub fn collateral_held(s: &StorageHandle<'_>) -> U256 {
+    s.balance(CREDIS_ADDRESS).unwrap()
+}
+
+/// Storage set up with the block time and the sub-call stubs.
 pub fn env() -> HashMapStorageProvider {
-    test_enclave::install();
     let mut storage = HashMapStorageProvider::new(CHAIN_ID);
     storage.set_timestamp(U256::from(CREATED_AT));
     storage.set_block_number(BLOCK_NUMBER);
@@ -768,7 +737,7 @@ pub fn env() -> HashMapStorageProvider {
     storage
 }
 
-/// Mints `amount` gratis to alice and seeds the oracle state a pledge needs.
+/// Gives alice `amount` of native COEN and seeds the oracle state a pledge needs.
 pub fn bootstrap(storage: &StorageHandle<'_>, amount: U256) {
     bootstrap_for(storage, alice(), amount);
 }
@@ -776,16 +745,6 @@ pub fn bootstrap(storage: &StorageHandle<'_>, amount: U256) {
 /// [`bootstrap`] for an arbitrary owner, so a test can open Credis for
 /// several distinct accounts.
 pub fn bootstrap_for(storage: &StorageHandle<'_>, who: Address, amount: U256) {
-    outbe_gratis::api::mint(
-        storage.clone(),
-        who,
-        amount,
-        auth(GratisOp::Mint, who, amount, 0),
-    )
-    .unwrap();
+    storage.increase_balance(who, amount).unwrap();
     seed_oracle(storage.clone(), oracle_rate());
-}
-
-pub fn teardown() {
-    test_enclave::uninstall();
 }

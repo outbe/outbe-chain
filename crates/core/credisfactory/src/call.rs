@@ -47,8 +47,8 @@ pub fn scan_and_call(ctx: &BlockRuntimeContext) -> Result<u32> {
     call_pass::continue_day(ctx, &mut CredisCallPass::new(ctx))
 }
 
-/// This function runs calls, group closes, and the forfeit pass that moves value in pinned-day order.
-/// The return value counts called groups, not closed groups or deleted members.
+/// This function runs the calls and the group closes in pinned-day order.
+/// The return value counts called groups, not closed groups.
 pub fn run_call_pass(ctx: &BlockRuntimeContext) -> Result<u32> {
     call_pass::continue_day(ctx, &mut CredisCallPass::new(ctx))
 }
@@ -67,7 +67,7 @@ impl<'storage> CredisCallPass<'storage> {
 
 impl<'storage> CallPass<'storage> for CredisCallPass<'storage> {
     const CONSUMER: &'static str = "credis";
-    const FORFEIT_PHASES: u8 = 2;
+    const FORFEIT_PHASES: u8 = 1;
 
     fn phase(&self) -> &Value<'storage, u8> {
         &self.credis.daily_phase
@@ -80,16 +80,13 @@ impl<'storage> CallPass<'storage> for CredisCallPass<'storage> {
         &mut self,
         ctx: &BlockRuntimeContext,
         pinned_day: u32,
-        phase: u8,
+        _phase: u8,
         budget: &mut PassBudget,
     ) -> Result<Progress> {
         let pinned_ts = outbe_system_common::time::date_key_to_utc_timestamp(pinned_day)
             .map_err(crate::rules::date_step_error)?;
         let through_day = outbe_core_common::deadline_queue::deadline_day(pinned_ts)?;
-        match phase {
-            1 => crate::close::close_through(ctx, through_day, budget),
-            _ => crate::forfeit::forfeit_through(ctx, through_day, budget),
-        }
+        crate::close::close_through(ctx, through_day, budget)
     }
 
     type Bins<'a>

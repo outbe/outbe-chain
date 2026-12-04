@@ -1,5 +1,6 @@
 use outbe_core_common::nft_card::{self, Card, Trait, AMOUNT_PRECISION, PRICE_PRECISION};
 use outbe_primitives::error::Result;
+use outbe_system_common::units::UNITS_PER_PROTOCOL_MINOR;
 
 use crate::constants::{TOKEN_DESCRIPTION, TOKEN_NAME};
 use crate::runtime::{effective_state, outcome, settlement_deadline};
@@ -55,10 +56,15 @@ pub(crate) fn token_uri(record: &CredisView, now: u64) -> Result<String> {
         Trait::amount("Entry Price", record.entry_price_minor, PRICE_PRECISION),
         Trait::amount("Call Price", record.call_price_minor, PRICE_PRECISION),
         Trait::amount("Policy Rate", record.policy_rate, PRICE_PRECISION),
-        Trait::amount("Collateral", record.gratis_minor, AMOUNT_PRECISION),
+        // The card shows amounts at scale 1e6, and the collateral is native COEN.
+        Trait::amount(
+            "Collateral",
+            record.collateral_minor / UNITS_PER_PROTOCOL_MINOR,
+            AMOUNT_PRECISION,
+        ),
         Trait::amount(
             "Collateral Locked",
-            outcome.outstanding_gratis_minor,
+            outcome.outstanding_collateral_minor / UNITS_PER_PROTOCOL_MINOR,
             AMOUNT_PRECISION,
         ),
         Trait::currency("Issuance Currency", record.issuance_currency),

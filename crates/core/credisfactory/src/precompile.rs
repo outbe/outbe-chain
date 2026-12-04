@@ -1,4 +1,4 @@
-//! Credis factory ABI: issue against a reservation's pledge, settle repayments and
+//! Credis factory ABI: issue against a reservation, settle repayments and
 //! let the owner forfeit.
 
 use alloy_primitives::{Address, Bytes, U256};
@@ -40,7 +40,7 @@ pub fn dispatch(
                         storage.clone(),
                         sender,
                         c.credisReservationId,
-                        &c.pledge,
+                        &c.payNoteProof,
                     )?;
                     Ok(ICredisFactory::issueCredisReturn {
                         credisId: credis_id,
@@ -71,7 +71,7 @@ pub fn dispatch(
                 forfeitCredis(c) => mutate(&storage, c, caller, |sender, c| {
                     let forfeit = runtime::forfeit_by_owner(storage.clone(), sender, c.credisId)?;
                     Ok(ICredisFactory::forfeitCredisReturn {
-                        forfeitedGratisMinor: forfeit.forfeited_gratis_minor,
+                        forfeitedCollateralMinor: forfeit.forfeited_collateral_minor,
                         forfeitedAmountMinor: forfeit.forfeited_amount_minor,
                     })
                 }),

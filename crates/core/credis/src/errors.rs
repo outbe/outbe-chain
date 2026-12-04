@@ -20,6 +20,8 @@ pub enum CredisError {
     ArithmeticOverflow,
     #[error("index out of bounds")]
     IndexOutOfBounds,
+    #[error("a cleanup takes at most 64 ids")]
+    TooManyIds,
     #[error("Credis is non-transferable")]
     NonTransferable,
     #[error("unknown credis profile selector: {0}")]
@@ -40,6 +42,7 @@ impl From<CredisError> for PrecompileError {
             CredisError::InvalidStateValue(value) => revert_with(I::InvalidStateValue { value }),
             CredisError::ArithmeticOverflow => revert_with(I::ArithmeticOverflow {}),
             CredisError::IndexOutOfBounds => revert_with(I::IndexOutOfBounds {}),
+            CredisError::TooManyIds => revert_with(I::TooManyIds {}),
             CredisError::NonTransferable => revert_with(I::NonTransferable {}),
             CredisError::UnknownProfileSelector(value) => {
                 revert_with(I::UnknownProfileSelector { value })

@@ -6,7 +6,6 @@ use outbe_primitives::storage::StorageHandle;
 use outbe_system_common::time::{
     date_key_to_utc_timestamp, timestamp_to_date_key, worldwide_day_from_timestamp,
 };
-use outbe_system_common::units::SCALE_1E6_U256;
 
 use crate::rules::{self, compute_call_price, IssueCredisParams};
 use outbe_credis::constants::CALL_RATE_PCT;
@@ -24,16 +23,25 @@ const ORIGINATED_AT: u64 = 1_700_000_000;
 // ---------------------------------------------------------------------------
 // The product paper's section 5 worked example, in exact on-chain units.
 //
-// Maria pledges Gratis worth $1,000 at P0 = $0.50/COEN. Stablecoin minor units,
-// Gratis collateral and the oracle rate stay six-decimal. Native COEN is not
-// part of this internal calculation.
+// Maria backs $1,000 with COEN at P0 = $0.50/COEN. Stablecoin minor units and the oracle
+// rate are six-decimal. The collateral is native COEN with 18 decimals.
 // ---------------------------------------------------------------------------
 
 /// P = 1,000 USDC.
 const PRINCIPAL: u64 = 1_000_000_000;
-/// G = 2,000 COEN units.
+/// G = 2,000 COEN, in native units.
 fn collateral() -> U256 {
-    U256::from(2_000u64) * SCALE_1E6_U256
+    U256::from(2_000u64) * U256::from(10u64).pow(U256::from(18u64))
+}
+
+/// A COEN quantity given at scale 1e6, in native units.
+fn coen(minors: u64) -> U256 {
+    U256::from(minors) * U256::from(outbe_system_common::units::UNITS_PER_PROTOCOL_MINOR)
+}
+
+/// The weight of the CCA registry for `collateral`: whole minors at scale 1e6.
+fn weight(collateral: U256) -> U256 {
+    collateral / U256::from(outbe_system_common::units::UNITS_PER_PROTOCOL_MINOR)
 }
 /// P0 = $0.50, scale 1e6.
 fn entry_price() -> U256 {
@@ -122,7 +130,6 @@ fn params(owner: Address) -> IssueCredisParams {
     IssueCredisParams {
         owner,
         cca: cca(),
-        pledge_account: source(),
         asset: settlement_asset(),
         asset_decimals: 6,
         issuance_currency: 840,
@@ -130,7 +137,7 @@ fn params(owner: Address) -> IssueCredisParams {
         policy_rate: policy_rate(),
         amount_minor: U256::from(PRINCIPAL),
         entry_price_minor: entry_price(),
-        gratis_minor: collateral(),
+        collateral_minor: collateral(),
         issued_at: ORIGINATED_AT,
         ..Default::default()
     }
@@ -201,42 +208,18 @@ fn forfeit_lapsed(
     Err(refused.into())
 }
 
-/// Seeds the pledged Gratis collateral backing `id` when absent and forfeits through
-/// [`crate::runtime::forfeit_by_owner`].
+/// Puts the outstanding collateral of `id` into the Credis module, as its issue would, and
+/// forfeits through [`crate::runtime::forfeit_by_owner`].
 fn forfeit_by_owner(
     storage: &StorageHandle<'_>,
     id: U256,
     caller: Address,
 ) -> outbe_primitives::error::Result<rules::Forfeit> {
-    outbe_gratis::enclave_client::test_enclave::install();
     if let Ok(record) = CredisContract::new(storage.clone()).get_credis(id) {
-        let account = record.pledge_account;
-        let needed = record.outstanding_gratis_minor;
-        let view = outbe_gratis::derive_view_key(
-            &outbe_gratis::enclave_client::test_enclave::state_key(),
-            account,
-        )
-        .unwrap();
-        let blob = outbe_gratis::api::pledged_ct(storage.clone(), account)?;
-        let pledged = if blob.is_empty() {
-            U256::ZERO
-        } else {
-            outbe_gratis::decrypt_pledged(&view, account, &blob).unwrap()
-        };
-        if pledged < needed {
-            let amount = needed - pledged;
-            let nonce = outbe_gratis::api::op_nonce(storage.clone(), account)?;
-            outbe_gratis::api::mint(
-                storage.clone(),
-                account,
-                amount,
-                super::auth(outbe_gratis::GratisOp::Mint, account, amount, nonce),
-            )?;
-            let sealed = outbe_gratis::enclave_client::test_enclave::sealed_pledge(
-                account, amount, id, CHAIN_ID,
-            );
-            outbe_gratis::api::pledge_sealed(storage, &sealed, id, amount)?;
-        }
+        storage.increase_balance(
+            outbe_system_common::addresses::CREDIS_ADDRESS,
+            record.outstanding_collateral_minor,
+        )?;
     }
     crate::runtime::forfeit_by_owner(storage.clone(), caller, id)
 }
@@ -300,7 +283,7 @@ fn issuance_seals_the_call_price_from_the_entry_price() {
 
         // Collateral starts fully locked. Accrual anchors at origination.
         assert_eq!(p.outstanding_amount_minor, p.amount_minor);
-        assert_eq!(p.outstanding_gratis_minor, p.gratis_minor);
+        assert_eq!(p.outstanding_collateral_minor, p.collateral_minor);
         assert_eq!(p.last_settled_at, p.issued_at);
         assert_eq!(p.called_at, 0);
         assert_eq!(
@@ -308,7 +291,6 @@ fn issuance_seals_the_call_price_from_the_entry_price() {
             CredisState::Issued
         );
         assert_eq!(p.cca, cca());
-        assert_eq!(p.pledge_account, source());
     });
 }
 
@@ -332,24 +314,8 @@ fn issuance_rejects_duplicates_and_zero_amounts() {
         assert!(rules::issue(&mut credis, zero_principal).is_err());
 
         let mut zero_collateral = params(alice());
-        zero_collateral.gratis_minor = U256::ZERO;
+        zero_collateral.collateral_minor = U256::ZERO;
         assert!(rules::issue(&mut credis, zero_collateral).is_err());
-    });
-}
-
-#[test]
-fn issuance_requires_a_pledge_account() {
-    with_credis(|storage| {
-        let mut no_account = params(alice());
-        no_account.pledge_account = Address::ZERO;
-        let err = rules::issue(&mut CredisContract::new(storage), no_account).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            outbe_primitives::error::PrecompileError::from(
-                crate::errors::CredisFactoryError::InvalidPledgeAccount
-            )
-            .to_string()
-        );
     });
 }
 
@@ -392,13 +358,13 @@ fn worked_example_ledger_closes_exactly() {
         assert_eq!(first.settled_fee_minor, U256::from(10_958_904u64));
         assert_eq!(first.settled_amount_minor, U256::from(389_041_096u64));
         assert_eq!(first.amount_minor, U256::from(400_000_000u64));
-        // deltaG = 2e9 x 389_041_096 / 1e9 = 778.082192 Gratis
-        assert_eq!(first.unpledged_gratis_minor, U256::from(778_082_192u64));
+        // deltaG = 2e9 x 389_041_096 / 1e9 = 778.082192 COEN
+        assert_eq!(first.freed_collateral_minor, coen(778_082_192));
         assert!(!first.closed);
 
         let p = credis.get_credis(id).unwrap();
         assert_eq!(p.outstanding_amount_minor, U256::from(610_958_904u64));
-        assert_eq!(p.outstanding_gratis_minor, U256::from(1_221_917_808u64));
+        assert_eq!(p.outstanding_collateral_minor, coen(1_221_917_808));
         assert_eq!(p.last_settled_at, at(100), "accrual restarts");
 
         // --- Day 458: the call. ---------------------------------------------
@@ -419,11 +385,11 @@ fn worked_example_ledger_closes_exactly() {
         // d = 365 exactly, so I = P_out x 4%.
         assert_eq!(second.settled_fee_minor, U256::from(24_438_356u64));
         assert_eq!(second.settled_amount_minor, U256::from(375_561_644u64));
-        assert_eq!(second.unpledged_gratis_minor, U256::from(751_123_288u64));
+        assert_eq!(second.freed_collateral_minor, coen(751_123_288));
 
         let p = credis.get_credis(id).unwrap();
         assert_eq!(p.outstanding_amount_minor, U256::from(235_397_260u64));
-        assert_eq!(p.outstanding_gratis_minor, U256::from(470_794_520u64));
+        assert_eq!(p.outstanding_collateral_minor, coen(470_794_520));
         let collected = first.settled_fee_minor + second.settled_fee_minor;
         assert_eq!(p.settled_fee_minor, collected);
 
@@ -435,13 +401,13 @@ fn worked_example_ledger_closes_exactly() {
         );
         let shown = outbe_credis::outcome(&p, at(472)).unwrap();
         let forfeit = forfeit_lapsed(&mut credis, id, at(472)).unwrap();
-        assert_eq!(forfeit.forfeited_gratis_minor, U256::from(470_794_520u64));
+        assert_eq!(forfeit.forfeited_collateral_minor, coen(470_794_520));
         assert_eq!(forfeit.forfeited_amount_minor, U256::from(235_397_260u64));
 
         // --- The paper's ledger check. ---------------------------------------
-        let released = first.unpledged_gratis_minor
-            + second.unpledged_gratis_minor
-            + forfeit.forfeited_gratis_minor;
+        let released = first.freed_collateral_minor
+            + second.freed_collateral_minor
+            + forfeit.forfeited_collateral_minor;
         assert_eq!(released, collateral(), "collateral closes on G");
 
         let principal = first.settled_amount_minor
@@ -457,15 +423,15 @@ fn worked_example_ledger_closes_exactly() {
 
         assert!(!credis.credis_exists(id).unwrap());
         assert!(shown.outstanding_amount_minor.is_zero());
-        assert!(shown.outstanding_gratis_minor.is_zero());
+        assert!(shown.outstanding_collateral_minor.is_zero());
         assert_eq!(shown.forfeited_amount_minor, U256::from(235_397_260u64));
-        assert_eq!(shown.forfeited_gratis_minor, U256::from(470_794_520u64));
+        assert_eq!(shown.forfeited_collateral_minor, coen(470_794_520));
         assert_eq!(
             shown.settled_amount_minor + shown.forfeited_amount_minor,
             U256::from(PRINCIPAL)
         );
         assert_eq!(
-            shown.unpledged_gratis_minor + shown.forfeited_gratis_minor,
+            shown.freed_collateral_minor + shown.forfeited_collateral_minor,
             collateral()
         );
         assert_eq!(p.settled_fee_minor, collected, "forfeit books no interest");
@@ -525,11 +491,11 @@ fn settle_of_exactly_the_interest_leaves_principal_and_restarts_accrual() {
 
         assert_eq!(paid.settled_fee_minor, interest);
         assert!(paid.settled_amount_minor.is_zero());
-        assert!(paid.unpledged_gratis_minor.is_zero());
+        assert!(paid.freed_collateral_minor.is_zero());
 
         let p = credis.get_credis(id).unwrap();
         assert_eq!(p.outstanding_amount_minor, U256::from(PRINCIPAL));
-        assert_eq!(p.outstanding_gratis_minor, collateral());
+        assert_eq!(p.outstanding_collateral_minor, collateral());
         // d resets to 0, so nothing is owed a moment later.
         assert_eq!(
             CredisContract::accrued_fee(&p, at(100)).unwrap(),
@@ -559,7 +525,7 @@ fn settle_takes_only_what_the_credis_needs() {
             paid.settled_fee_minor + U256::from(PRINCIPAL)
         );
         assert!(paid.closed);
-        assert_eq!(paid.unpledged_gratis_minor, collateral());
+        assert_eq!(paid.freed_collateral_minor, collateral());
         assert!(
             !credis.credis_exists(id).unwrap(),
             "the full settlement deletes the Credis"
@@ -610,10 +576,10 @@ fn settle_covers_the_accrued_fee_before_any_principal() {
         );
         // Collateral tracks the principal covered, not the gross payment:
         // deltaG = 2e9 x 1e8 / 1e9 = 2e8.
-        assert_eq!(paid.unpledged_gratis_minor, U256::from(200_000_000u64));
+        assert_eq!(paid.freed_collateral_minor, coen(200_000_000));
         assert_eq!(
-            p.outstanding_gratis_minor,
-            collateral() - paid.unpledged_gratis_minor
+            p.outstanding_collateral_minor,
+            collateral() - paid.freed_collateral_minor
         );
         // Principal, not the payment, is what the Credis is measured against.
         assert_eq!(
@@ -700,8 +666,8 @@ fn sequential_settlements_recompute_interest_on_the_reduced_principal() {
                 "period {period}"
             );
             assert_eq!(
-                paid.unpledged_gratis_minor,
-                U256::from(released),
+                paid.freed_collateral_minor,
+                coen(released),
                 "period {period}"
             );
 
@@ -726,7 +692,7 @@ fn sequential_settlements_recompute_interest_on_the_reduced_principal() {
 
             interest_collected += paid.settled_fee_minor;
             settled_amount += paid.settled_amount_minor;
-            collateral_released += paid.unpledged_gratis_minor;
+            collateral_released += paid.freed_collateral_minor;
         }
 
         // The three ledgers close exactly.
@@ -768,8 +734,8 @@ fn settle_below_the_accrued_fee_reverts_and_changes_nothing() {
             before.outstanding_amount_minor
         );
         assert_eq!(
-            after.outstanding_gratis_minor,
-            before.outstanding_gratis_minor
+            after.outstanding_collateral_minor,
+            before.outstanding_collateral_minor
         );
         assert_eq!(after.last_settled_at, before.last_settled_at);
         assert_eq!(after.series_id, before.series_id);
@@ -886,13 +852,13 @@ fn lifetime_fee_paid_sums_interest_only_and_principal_deltas() {
     assert_eq!(applied[0].referenceCurrency, 978);
     assert_eq!(applied[0].amountMinor, U256::from(8_000_000u64));
     assert_eq!(applied[0].feeMinor, U256::from(8_000_000u64));
-    assert!(applied[0].unpledgedGratisMinor.is_zero());
+    assert!(applied[0].freedCollateralMinor.is_zero());
     assert_eq!(
         applied[1].amountMinor,
         U256::from(8_000_000u64 + 100_000_000u64)
     );
     assert_eq!(applied[1].feeMinor, U256::from(8_000_000u64));
-    assert!(!applied[1].unpledgedGratisMinor.is_zero());
+    assert!(!applied[1].freedCollateralMinor.is_zero());
 }
 
 #[test]
@@ -1062,10 +1028,11 @@ fn repeated_partials_release_exactly_the_collateral() {
                     settlement_asset(),
                 )
                 .unwrap();
-                released += paid.unpledged_gratis_minor;
+                released += paid.freed_collateral_minor;
                 // Every unit of collateral is either released or still locked.
                 // No unit is double-counted or stranded mid-flight.
-                let locked = live(&credis, id).map_or(U256::ZERO, |r| r.outstanding_gratis_minor);
+                let locked =
+                    live(&credis, id).map_or(U256::ZERO, |r| r.outstanding_collateral_minor);
                 assert_eq!(released + locked, collateral());
                 day += 1;
             }
@@ -1091,7 +1058,7 @@ fn interest_rounds_down_to_asset_minor_units() {
         );
 
         // G/P = 2e9/1e9 = 2, so each minor unit of principal frees exactly 2
-        // gratis units and the release is exact here.
+        // COEN minors at scale 1e6 and the release is exact here.
         let paid = rules::settle(
             &mut credis,
             id,
@@ -1101,7 +1068,7 @@ fn interest_rounds_down_to_asset_minor_units() {
         )
         .unwrap();
         assert_eq!(paid.settled_amount_minor, U256::from(3u64));
-        assert_eq!(paid.unpledged_gratis_minor, U256::from(6u64));
+        assert_eq!(paid.freed_collateral_minor, coen(6));
     });
 }
 
@@ -1115,7 +1082,7 @@ fn rounded_up_returns_are_capped_and_final_settlement_returns_the_remainder() {
             let mut credis = CredisContract::new(storage);
             let mut terms = params(alice());
             terms.amount_minor = U256::from(10u64);
-            terms.gratis_minor = U256::from(6u64);
+            terms.collateral_minor = U256::from(6u64);
             let id = rules::issue(&mut credis, terms.clone()).unwrap();
             // A positive fractional interest obligation also floors to zero.
             assert_eq!(
@@ -1134,13 +1101,13 @@ fn rounded_up_returns_are_capped_and_final_settlement_returns_the_remainder() {
                     settlement_asset(),
                 )
                 .unwrap();
-                assert_eq!(result.unpledged_gratis_minor, U256::from(returned));
-                total_returned += result.unpledged_gratis_minor;
+                assert_eq!(result.freed_collateral_minor, U256::from(returned));
+                total_returned += result.freed_collateral_minor;
                 total_paid += result.settled_amount_minor;
                 let (gratis, amount) = live(&credis, id).map_or((U256::ZERO, U256::ZERO), |r| {
-                    (r.outstanding_gratis_minor, r.outstanding_amount_minor)
+                    (r.outstanding_collateral_minor, r.outstanding_amount_minor)
                 });
-                assert_eq!(total_returned + gratis, terms.gratis_minor);
+                assert_eq!(total_returned + gratis, terms.collateral_minor);
                 assert_eq!(total_paid + amount, terms.amount_minor);
             }
             assert!(live(&credis, id).is_none());
@@ -1311,8 +1278,8 @@ fn called_repayment_and_forfeit_have_complementary_deadline_boundaries() {
                 assert_eq!(
                     forfeit_lapsed(&mut credis, id, now)
                         .unwrap()
-                        .forfeited_gratis_minor,
-                    before.outstanding_gratis_minor
+                        .forfeited_collateral_minor,
+                    before.outstanding_collateral_minor
                 );
                 assert_ne!(
                     credis.called_group_slot.read(&group).unwrap(),
@@ -1383,7 +1350,7 @@ fn a_fully_unpaid_forfeit_burns_all_collateral() {
         call(&mut credis, id, at(10)).unwrap();
 
         let forfeit = forfeit_lapsed(&mut credis, id, at(24)).unwrap();
-        assert_eq!(forfeit.forfeited_gratis_minor, collateral());
+        assert_eq!(forfeit.forfeited_collateral_minor, collateral());
         assert_eq!(forfeit.forfeited_amount_minor, U256::from(PRINCIPAL));
         assert!(!credis.credis_exists(id).unwrap());
         id
@@ -1467,7 +1434,7 @@ fn the_owner_forfeits_an_issued_credis_out_of_the_call_index() {
         let record = credis.get_credis(id).unwrap();
 
         let forfeit = forfeit_by_owner(&storage, id, alice()).unwrap();
-        assert_eq!(forfeit.forfeited_gratis_minor, collateral());
+        assert_eq!(forfeit.forfeited_collateral_minor, collateral());
         assert_eq!(forfeit.forfeited_amount_minor, U256::from(PRINCIPAL));
         assert!(!credis.credis_exists(id).unwrap());
         assert!(bin_groups(&credis, &record).is_empty());
@@ -1549,8 +1516,8 @@ fn the_owners_forfeit_after_a_partial_settlement_burns_only_the_remainder() {
 
         let forfeit = forfeit_by_owner(&storage, id, alice()).unwrap();
         assert_eq!(
-            forfeit.forfeited_gratis_minor,
-            before.outstanding_gratis_minor
+            forfeit.forfeited_collateral_minor,
+            before.outstanding_collateral_minor
         );
         assert_eq!(
             forfeit.forfeited_amount_minor,
@@ -1807,7 +1774,7 @@ fn precompile_get_credis_returns_the_full_record() {
         assert_eq!(decoded.issuanceCurrency, 840);
         assert_eq!(decoded.referenceCurrency, 978);
         assert_eq!(decoded.amountMinor, U256::from(PRINCIPAL));
-        assert_eq!(decoded.gratisMinor, collateral());
+        assert_eq!(decoded.collateralMinor, collateral());
         assert_eq!(decoded.entryPriceMinor, entry_price());
         assert_eq!(decoded.call.callPriceMinor, U256::from(820_000u64));
         assert_eq!(decoded.issuedAt, ORIGINATED_AT);
@@ -2023,7 +1990,7 @@ fn a_credis_forfeited_by_its_owner_is_gone_from_every_read() {
 #[test]
 fn cca_weight_tracks_issuance_and_only_the_collateral_burned_on_forfeit() {
     let mut provider = credis_provider();
-    let initial = collateral();
+    let initial = weight(collateral());
     let day = timestamp_to_date_key(ORIGINATED_AT);
     let (id, deadline) = StorageHandle::enter(&mut provider, |storage| {
         let mut credis = CredisContract::new(storage.clone());
@@ -2064,7 +2031,7 @@ fn cca_weight_tracks_issuance_and_only_the_collateral_burned_on_forfeit() {
         let forfeit = forfeit_lapsed(&mut credis, id, deadline + 1).unwrap();
         assert_eq!(
             outbe_ccaregistry::api::reward_weight(&storage, cca(), forfeit_day).unwrap(),
-            initial - forfeit.forfeited_gratis_minor
+            initial - weight(forfeit.forfeited_collateral_minor)
         );
         assert_eq!(
             outbe_ccaregistry::api::reward_weight(&storage, cca(), day).unwrap(),
@@ -2073,7 +2040,7 @@ fn cca_weight_tracks_issuance_and_only_the_collateral_burned_on_forfeit() {
         assert!(forfeit_lapsed(&mut credis, id, deadline + 1).is_err());
         assert_eq!(
             outbe_ccaregistry::api::reward_weight(&storage, cca(), forfeit_day).unwrap(),
-            initial - forfeit.forfeited_gratis_minor
+            initial - weight(forfeit.forfeited_collateral_minor)
         );
     });
 }
@@ -2088,7 +2055,7 @@ fn cca_buckets_follow_current_utc_day_without_cycle_state() {
         assert_ne!(day, worldwide_day_from_timestamp(ORIGINATED_AT));
         assert_eq!(
             outbe_ccaregistry::api::reward_weight(&storage, cca(), day).unwrap(),
-            collateral()
+            weight(collateral())
         );
         assert_eq!(
             outbe_ccaregistry::api::reward_weight(
@@ -2110,11 +2077,11 @@ fn cca_buckets_follow_current_utc_day_without_cycle_state() {
     StorageHandle::enter(&mut provider, |storage| {
         assert_eq!(
             outbe_ccaregistry::api::reward_weight(&storage, cca(), day).unwrap(),
-            collateral()
+            weight(collateral())
         );
         assert_eq!(
             outbe_ccaregistry::api::reward_weight(&storage, cca(), next_day).unwrap(),
-            collateral()
+            weight(collateral())
         );
     });
     // An older origination timestamp must not select an older reward bucket.
@@ -2123,7 +2090,7 @@ fn cca_buckets_follow_current_utc_day_without_cycle_state() {
         let mut credis = CredisContract::new(storage.clone());
         assert_eq!(
             outbe_ccaregistry::api::reward_weight(&storage, cca(), next_day).unwrap(),
-            collateral() * U256::from(2)
+            weight(collateral() * U256::from(2))
         );
 
         call(&mut credis, id, midnight).unwrap();
@@ -2143,11 +2110,11 @@ fn cca_buckets_follow_current_utc_day_without_cycle_state() {
         );
         assert_eq!(
             outbe_ccaregistry::api::reward_weight(&storage, cca(), day).unwrap(),
-            collateral()
+            weight(collateral())
         );
         assert_eq!(
             outbe_ccaregistry::api::reward_weight(&storage, cca(), next_day).unwrap(),
-            collateral() * U256::from(2)
+            weight(collateral() * U256::from(2))
         );
     });
 }
@@ -2189,7 +2156,7 @@ fn oversized_timestamp_rolls_back_issuance_and_forfeit() {
         let day = timestamp_to_date_key(ORIGINATED_AT);
         assert_eq!(
             outbe_ccaregistry::api::reward_weight(&storage, cca(), day).unwrap(),
-            collateral()
+            weight(collateral())
         );
     });
 }
@@ -2486,10 +2453,10 @@ fn the_outcome_identities_hold_through_partial_settlements_and_forfeit() {
                 record.amount_minor
             );
             assert_eq!(
-                shown.unpledged_gratis_minor
-                    + shown.outstanding_gratis_minor
-                    + shown.forfeited_gratis_minor,
-                record.gratis_minor
+                shown.freed_collateral_minor
+                    + shown.outstanding_collateral_minor
+                    + shown.forfeited_collateral_minor,
+                record.collateral_minor
             );
             shown
         };
@@ -2622,7 +2589,7 @@ fn zero_policy_rate_charges_no_fee() {
         assert_eq!(repayment.settled_fee_minor, U256::ZERO);
         assert_eq!(repayment.settled_amount_minor, U256::from(PRINCIPAL));
         assert_eq!(repayment.amount_minor, U256::from(PRINCIPAL));
-        assert_eq!(repayment.unpledged_gratis_minor, collateral());
+        assert_eq!(repayment.freed_collateral_minor, collateral());
         assert!(repayment.closed);
 
         assert!(!CredisContract::new(storage).credis_exists(id).unwrap());
@@ -2643,10 +2610,10 @@ fn assert_parts_add_up(data: &ICredis::CredisData) {
             + data.outcome.forfeitedAmountMinor
     );
     assert_eq!(
-        data.gratisMinor,
-        data.outcome.unpledgedGratisMinor
-            + data.outstandingGratisMinor
-            + data.outcome.forfeitedGratisMinor
+        data.collateralMinor,
+        data.outcome.freedCollateralMinor
+            + data.outstandingCollateralMinor
+            + data.outcome.forfeitedCollateralMinor
     );
 }
 
@@ -2717,10 +2684,10 @@ fn credis_names_use_amount_and_fee() {
         assert_parts_add_up(&lapsed);
         assert_eq!(lapsed.state, CredisState::Forfeited as u8);
         assert_eq!(lapsed.outstandingAmountMinor, U256::ZERO);
-        assert_eq!(lapsed.outstandingGratisMinor, U256::ZERO);
+        assert_eq!(lapsed.outstandingCollateralMinor, U256::ZERO);
         assert_eq!(lapsed.outcome.settledAmountMinor, half);
         assert_eq!(lapsed.outcome.forfeitedAmountMinor, principal - half);
-        assert!(lapsed.outcome.forfeitedGratisMinor > U256::ZERO);
+        assert!(lapsed.outcome.forfeitedCollateralMinor > U256::ZERO);
         assert_eq!(lapsed.settledFeeMinor, lapsing_fee);
         assert_eq!(fee_of(&storage, lapsing), U256::ZERO);
 
@@ -2735,8 +2702,8 @@ fn credis_names_use_amount_and_fee() {
             lapsed.outcome.forfeitedAmountMinor
         );
         assert_eq!(
-            forfeit.forfeited_gratis_minor,
-            lapsed.outcome.forfeitedGratisMinor
+            forfeit.forfeited_collateral_minor,
+            lapsed.outcome.forfeitedCollateralMinor
         );
     });
 }

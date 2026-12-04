@@ -37,6 +37,8 @@ impl<'storage> CredisContract<'storage> {
         Ok(CredisView {
             terms: self.group_call_terms(group)?,
             called_at: self.group_called_at.read(&group)?,
+            closed_at: self.group_closed_at.read(&group)?,
+            call_group: group,
             record,
         })
     }
@@ -191,8 +193,23 @@ impl<'storage> CredisContract<'storage> {
             key,
             record.outstanding_amount_minor,
         )?;
+        add_to(
+            &self.group_outstanding_collateral_minor,
+            group,
+            record.outstanding_collateral_minor,
+        )?;
         self.group_index(group).insert(record.credis_id)?;
         Ok(newly_opened)
+    }
+
+    /// Takes collateral that a settlement freed or a forfeit burned out of the sum of the
+    /// call group of `record`.
+    pub fn take_group_collateral(&mut self, record: &Credis, amount: U256) -> Result<()> {
+        take_from(
+            &self.group_outstanding_collateral_minor,
+            self.group_of(record)?,
+            amount,
+        )
     }
 
     fn open_sub_series(&mut self, key: B256, group: B256, record: &Credis) -> Result<()> {
@@ -256,13 +273,6 @@ impl<'storage> CredisContract<'storage> {
         self.group_members.list(&group).len()
     }
 
-    pub fn group_member(&self, group: B256, index: u32) -> Result<U256> {
-        self.group_members
-            .list(&group)
-            .get(index)?
-            .ok_or_else(|| CredisError::IndexOutOfBounds.into())
-    }
-
     pub fn group_sub_series(&self, group: B256) -> Result<Vec<SubSeriesSummary>> {
         let keys = self.group_sub_series.list(&group).read_all()?;
         let mut out = Vec::with_capacity(keys.len());
@@ -299,10 +309,37 @@ impl<'storage> CredisContract<'storage> {
         Ok(deadline)
     }
 
-    pub fn hand_to_forfeit(&mut self, group: B256) -> Result<()> {
-        let deadline = self.called_deadline.read(&group)?;
-        deadline_queue::remove(&CloseQueue(self), group)?;
-        deadline_queue::push(&ForfeitQueue(self), group, deadline)
+    /// Closes a called group after its deadline: takes the sum of its outstanding collateral
+    /// for the burn, stores the close time and takes the group out of the close queue. It
+    /// deletes no record. Returns the sum.
+    pub fn close_group(&mut self, group: B256, now: u64) -> Result<U256> {
+        let collateral = self.group_outstanding_collateral_minor.read(&group)?;
+        self.group_outstanding_collateral_minor
+            .write(&group, U256::ZERO)?;
+        self.group_closed_at.write(&group, now)?;
+        self.remove_called(group)?;
+        Ok(collateral)
+    }
+
+    /// Burns the token and deletes the record of each named Credis whose call group is
+    /// closed. It moves no value. A Credis that does not exist, or whose group is not
+    /// closed, changes nothing.
+    pub fn cleanup_credis(&mut self, credis_ids: &[U256]) -> Result<()> {
+        if credis_ids.len() > crate::constants::MAX_CLEANUP_IDS {
+            return Err(CredisError::TooManyIds.into());
+        }
+        for &credis_id in credis_ids {
+            let Some(record) = self.records.get(credis_id)? else {
+                continue;
+            };
+            if self.group_closed_at.read(&self.group_of(&record)?)? == 0 {
+                continue;
+            }
+            self.leave_group(&record)?;
+            self.take_outstanding_amount(&record, record.outstanding_amount_minor)?;
+            self.delete_credis_record(credis_id)?;
+        }
+        Ok(())
     }
 
     pub fn push_called(&mut self, group: B256, deadline: u64) -> Result<()> {
@@ -353,22 +390,6 @@ outbe_core_common::impl_deadline_queue!(CloseQueue<B256> {
     deadline: called_deadline,
     sweep_day: close_pass_day,
     cursor: close_cursor,
-});
-
-/// Closed groups whose Credis wait to be deleted.
-pub struct ForfeitQueue<'a, 'storage>(pub &'a CredisContract<'storage>);
-
-outbe_core_common::impl_deadline_queue!(ForfeitQueue<B256> {
-    root: forfeit_tree_root,
-    mid: forfeit_tree_mid,
-    leaf: forfeit_tree_leaf,
-    len: forfeit_day_len,
-    live: forfeit_day_live,
-    at: forfeit_day_at,
-    slot: forfeit_group_slot,
-    deadline: forfeit_deadline,
-    sweep_day: forfeit_sweep_day,
-    cursor: forfeit_cursor,
 });
 
 /// One reference currency's uncalled groups, by call price.

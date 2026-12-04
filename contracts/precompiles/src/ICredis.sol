@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.30;
 
-/// @notice Amounts and fees are in the Credis asset's atomic units. Gratis
-///         amounts and prices are at scale 1e6.
+/// @notice Amounts and fees are in the Credis asset's atomic units. Collateral amounts
+///         are native COEN with 18 decimals. Prices are at scale 1e6.
 interface ICredis {
     error CredisNotFound();
     error InvalidStateValue(uint8 value);
@@ -11,6 +11,7 @@ interface ICredis {
     error NonTransferable();
     error UnknownProfileSelector(uint8 value);
     error DateStep(uint8 kind, uint32 dateKey);
+    error TooManyIds();
 
     /// Emitted when a Credis opens, and to address(0) when a forfeited Credis is deleted.
     event Transfer(address indexed from, address indexed to, uint256 indexed tokenId);
@@ -34,12 +35,11 @@ interface ICredis {
         address cca,
         address asset,
         uint256 amountMinor,
-        uint256 gratisMinor,
+        uint256 collateralMinor,
         uint256 policyRate
     );
 
-    /// @notice A forfeited Credis is deleted: by its owner, or by the cleanup after its group's
-    ///         deadline. Records the amount forfeited. Unpaid fee is left out of this
+    /// @notice The owner forfeited a Credis, which deletes it. Records the amount forfeited. Unpaid fee is left out of this
     ///         event and out of `settledFeeMinor`.
     event CredisForfeited(
         uint256 indexed credisId,
@@ -49,11 +49,11 @@ interface ICredis {
         address indexed cca,
         address asset,
         uint256 unsettledAmountMinor,
-        uint256 burnedGratisMinor
+        uint256 burnedCollateralMinor
     );
 
     /// @notice A settlement of a Credis. `amountMinor` is the whole payment, `feeMinor` its fee
-    ///         part, in the units of the Credis asset. `unpledgedGratisMinor` is free again in
+    ///         part, in the units of the Credis asset. `freedCollateralMinor` is free again in
     ///         the main account. `asset` is the asset paid in.
     event CredisSettled(
         uint256 indexed credisId,
@@ -63,7 +63,7 @@ interface ICredis {
         address asset,
         uint256 amountMinor,
         uint256 feeMinor,
-        uint256 unpledgedGratisMinor
+        uint256 freedCollateralMinor
     );
 
     /// @notice The full settlement deleted the Credis.
@@ -93,20 +93,22 @@ interface ICredis {
         uint64 calledAt;
         /// Inclusive deadline: 0 when uncalled.
         uint64 settlementDeadline;
+        /// Close time of the call group: 0 until the close.
+        uint64 closedAt;
     }
 
-    /// Where the amount and the pledged Gratis went, cumulative.
+    /// Where the amount and the collateral went, cumulative.
     struct Outcome {
         uint256 settledAmountMinor;
         /// Amount left unpaid at forfeiture.
         uint256 forfeitedAmountMinor;
-        uint256 unpledgedGratisMinor;
-        /// Gratis forfeited at forfeiture.
-        uint256 forfeitedGratisMinor;
+        uint256 freedCollateralMinor;
+        /// Collateral burned at forfeiture.
+        uint256 forfeitedCollateralMinor;
     }
 
     /// amountMinor = settledAmountMinor + outstandingAmountMinor + forfeitedAmountMinor
-    /// and gratisMinor = unpledgedGratisMinor + outstandingGratisMinor + forfeitedGratisMinor.
+    /// and collateralMinor = freedCollateralMinor + outstandingCollateralMinor + forfeitedCollateralMinor.
     struct CredisData {
         uint256 credisId;
         address owner;
@@ -121,10 +123,11 @@ interface ICredis {
         uint256 amountMinor;
         /// P_out - decreases with each settlement; 0 once Settled or Forfeited.
         uint256 outstandingAmountMinor;
-        /// G - the pledged Gratis at the 24-hour VWAP of the reservation hour.
-        uint256 gratisMinor;
+        /// G - the collateral in native COEN, which the Credis module holds. The reservation
+        /// fixes it.
+        uint256 collateralMinor;
         /// The share of G still locked; 0 once Settled or Forfeited.
-        uint256 outstandingGratisMinor;
+        uint256 outstandingCollateralMinor;
         /// r - the annual policy rate of the issuance currency, scale 1e6, fixed by the reservation.
         uint256 policyRate;
         /// Entry price, scale 1e6: the 24-hour VWAP in the reference currency at the reservation hour.
@@ -146,6 +149,8 @@ interface ICredis {
         bytes14 seriesId;
         /// The sub-series: the UTC hour of the reservation, 0-23.
         uint8 subSeries;
+        /// The call group of the series of the Credis.
+        bytes32 callGroupId;
     }
 
     function name() external view returns (string memory);
@@ -154,6 +159,12 @@ interface ICredis {
 
     function getCredis(uint256 credisId) external view returns (CredisData memory);
     function ownerOf(uint256 credisId) external view returns (address);
+
+    /// @notice Burn the token and delete the record of each named Credis whose call group is
+    ///         closed. Any address may send it. It moves no value. A Credis that does not
+    ///         exist, or whose call group is not closed, changes nothing. More than 64 ids
+    ///         revert with `TooManyIds`.
+    function cleanupCredis(uint256[] calldata credisIds) external;
 
     // ERC-721 transfer surface. A Credis is bound to its owner: transfers and
     // approvals always revert.

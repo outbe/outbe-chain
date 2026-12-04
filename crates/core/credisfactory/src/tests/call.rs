@@ -210,9 +210,8 @@ fn the_scan_follows_the_terms_sealed_on_the_group_not_the_profile() {
         let lapsed = at + DAY + CLOSED_DAY_DELAY;
         advance_to(&storage, lapsed);
         assert_eq!(expire(&storage, lapsed), 1);
-        assert!(is_deleted(&storage, credis_id));
+        assert!(is_forfeited(&storage, credis_id));
     });
-    teardown();
 }
 
 /// A Credis carrying zero terms is uncallable, not callable on every day.
@@ -234,7 +233,6 @@ fn a_credis_with_zero_call_terms_is_never_called() {
         );
         assert_eq!(state_of(&storage, credis_id), CredisState::Issued);
     });
-    teardown();
 }
 
 /// A Credis whose sealed window outruns the live profile still gets its whole
@@ -256,7 +254,6 @@ fn a_window_wider_than_the_profile_is_collected_in_full() {
         assert_eq!(scan(&storage, at), 1);
         assert_eq!(state_of(&storage, credis_id), CredisState::Called);
     });
-    teardown();
 }
 
 #[test]
@@ -293,7 +290,6 @@ fn a_node_local_failure_while_calling_a_credis_fails_the_scan() {
     StorageHandle::enter(&mut storage, |storage| {
         assert_eq!(state_of(&storage, credis_id), CredisState::Issued);
     });
-    teardown();
 }
 
 #[test]
@@ -327,7 +323,6 @@ fn a_full_window_above_the_call_price_calls_the_credis() {
             at
         );
     });
-    teardown();
 }
 
 /// The breach test is strictly above the call price, as it is for Nod, Gem and
@@ -356,7 +351,6 @@ fn a_full_window_exactly_at_the_call_price_does_not_call_the_credis() {
         assert_eq!(scan(&storage, at + DAY), 1);
         assert_eq!(state_of(&storage, credis_id), CredisState::Called);
     });
-    teardown();
 }
 
 #[test]
@@ -387,7 +381,6 @@ fn the_window_absorbs_below_call_days_up_to_the_slack() {
         assert_eq!(scan(&storage, at), 1);
         assert_eq!(state_of(&storage, credis_id), CredisState::Called);
     });
-    teardown();
 }
 
 #[test]
@@ -419,7 +412,6 @@ fn one_breach_day_short_of_the_threshold_does_not_call() {
         assert_eq!(scan(&storage, at + DAY), 1);
         assert_eq!(state_of(&storage, credis_id), CredisState::Called);
     });
-    teardown();
 }
 
 #[test]
@@ -449,7 +441,6 @@ fn missing_days_do_not_count_as_breaches() {
         assert_eq!(scan(&storage, at + DAY), 1);
         assert_eq!(state_of(&storage, credis_id), CredisState::Called);
     });
-    teardown();
 }
 
 #[test]
@@ -490,7 +481,6 @@ fn a_breach_run_that_predates_the_credis_does_not_call_it() {
         assert_eq!(scan(&storage, later), 1);
         assert_eq!(state_of(&storage, credis_id), CredisState::Called);
     });
-    teardown();
 }
 
 /// Both a Credis opened at 00:00 and one opened at 00:00:01 start counting on the
@@ -526,7 +516,6 @@ fn the_issuance_day_counts_only_for_a_credis_issued_at_midnight() {
             assert_eq!(scan(&storage, next), 1);
             assert_eq!(state_of(&storage, credis_id), CredisState::Called);
         });
-        teardown();
     }
 }
 
@@ -549,7 +538,6 @@ fn an_unfinalized_day_skips_the_run_without_touching_state() {
         assert_eq!(scan(&storage, at), 0);
         assert_eq!(state_of(&storage, credis_id), CredisState::Issued);
     });
-    teardown();
 }
 
 #[test]
@@ -579,20 +567,19 @@ fn the_call_and_the_forfeit_compose_across_runs() {
         let lapsed = at + NOTICE + CLOSED_DAY_DELAY;
         advance_to(&storage, lapsed);
         assert_eq!(expire(&storage, lapsed), 1);
-        assert!(is_deleted(&storage, credis_id));
+        assert!(is_forfeited(&storage, credis_id));
         assert_eq!(view_pledged(&storage, alice()), U256::ZERO);
+        assert_eq!(collateral_held(&storage), U256::ZERO);
         assert_eq!(
             outbe_promislimit::PromisLimitContract::new(storage.clone())
                 .promis_limit()
                 .unwrap(),
-            pledge_cost()
+            limit_minors(pledge_cost())
         );
 
-        // The close left the deadline queue and the forfeit pass deleted the group.
+        // The close left the deadline queue.
         assert_eq!(queued_at(&storage, group), 0);
-        assert_eq!(forfeit_queued_at(&storage, group), 0);
     });
-    teardown();
 }
 
 #[test]
@@ -632,7 +619,6 @@ fn each_reference_currency_prices_off_its_own_daily_series() {
         );
         assert_eq!(state_of(&storage, credis_id), CredisState::Issued);
     });
-    teardown();
 }
 
 /// The call is anchored to the reference currency, never to the issuance currency
@@ -664,7 +650,6 @@ fn the_call_follows_the_reference_series_and_ignores_the_issuance_one() {
         assert_eq!(scan(&storage, at), 1);
         assert_eq!(state_of(&storage, credis_id), CredisState::Called);
     });
-    teardown();
 
     // Breach published only on the issuance series -> nothing happens.
     let mut storage = env();
@@ -688,7 +673,6 @@ fn the_call_follows_the_reference_series_and_ignores_the_issuance_one() {
         );
         assert_eq!(state_of(&storage, credis_id), CredisState::Issued);
     });
-    teardown();
 }
 
 /// Opens one Credis for each of three distinct owners, each in a group of its own in
@@ -765,7 +749,6 @@ fn a_completed_pass_resets_the_cursor() {
         }
         assert_eq!(cursor_of(&storage), 0, "a completed pass resets the cursor");
     });
-    teardown();
 }
 
 fn sweep_state<'storage>(storage: &StorageHandle<'storage>) -> CredisContract<'storage> {
@@ -835,7 +818,6 @@ fn a_resumed_pass_starts_at_the_cursor_and_walks_down() {
         assert_eq!(scan(&storage, at + DAY), 1);
         assert_eq!(state_of(&storage, ids[2]), CredisState::Called);
     });
-    teardown();
 }
 
 #[test]
@@ -863,7 +845,6 @@ fn an_owner_forfeit_mid_pass_leaves_the_rest_of_the_bin_to_the_scan() {
         assert_eq!(state_of(&storage, ids[1]), CredisState::Called);
         assert_eq!(state_of(&storage, ids[2]), CredisState::Called);
     });
-    teardown();
 }
 
 #[test]
@@ -901,7 +882,6 @@ fn a_newer_closed_day_waits_for_the_pass_in_flight() {
         assert_eq!(state_of(&storage, ids[2]), CredisState::Called);
         assert_eq!(sweep_days(&storage), (0, last_closed_day(next)));
     });
-    teardown();
 }
 
 /// Days that closed while a pass was in flight are walked after it, in order, none
@@ -952,7 +932,6 @@ fn days_closed_behind_a_pass_in_flight_are_walked_in_order() {
             ]
         );
     });
-    teardown();
 }
 
 #[test]
@@ -966,7 +945,6 @@ fn an_empty_book_opens_no_sweep() {
         assert_eq!(scan(&storage, at), 0);
         assert_eq!(sweep_days(&storage), (0, last_closed_day(at)));
     });
-    teardown();
 }
 
 #[test]
@@ -987,7 +965,6 @@ fn a_pinned_day_the_oracle_has_not_finalized_holds_the_sweep() {
         );
         assert_eq!(cursor_of(&storage), 2);
     });
-    teardown();
 }
 
 /// Calls the groups of `ids` by hand at `called_at`, which queues them on their deadline.
@@ -1004,11 +981,11 @@ fn queued_at(storage: &StorageHandle<'_>, group: B256) -> u64 {
         .unwrap()
 }
 
-fn forfeit_queued_at(storage: &StorageHandle<'_>, group: B256) -> u64 {
-    CredisContract::new(storage.clone())
-        .forfeit_group_slot
-        .read(&group)
-        .unwrap()
+/// The Credis keeps its record, reads Forfeited, and its call group is closed.
+fn is_forfeited(storage: &StorageHandle<'_>, credis_id: U256) -> bool {
+    let credis = CredisContract::new(storage.clone());
+    let record = credis.get_credis(credis_id).unwrap();
+    record.closed_at != 0 && state_of(storage, credis_id) == CredisState::Forfeited
 }
 
 #[test]
@@ -1028,11 +1005,10 @@ fn forfeiting_several_credis_in_one_block_skips_none() {
         );
 
         for (id, group) in ids.iter().zip(&groups) {
-            assert!(is_deleted(&storage, *id));
+            assert!(is_forfeited(&storage, *id));
             assert_eq!(queued_at(&storage, *group), 0);
         }
     });
-    teardown();
 }
 
 #[test]
@@ -1052,14 +1028,13 @@ fn a_forfeit_waits_for_the_day_its_deadline_falls_in_to_close() {
 
         advance_to(&storage, deadline + 1);
         assert_eq!(expire(&storage, deadline + 1), 0);
-        assert!(!is_deleted(&storage, ids[0]));
+        assert!(!is_forfeited(&storage, ids[0]));
         assert_eq!(state_of(&storage, ids[0]), CredisState::Forfeited);
 
         advance_to(&storage, day_end);
         assert_eq!(expire(&storage, day_end), 1);
-        assert!(is_deleted(&storage, ids[0]));
+        assert!(is_forfeited(&storage, ids[0]));
     });
-    teardown();
 }
 
 #[test]
@@ -1072,10 +1047,9 @@ fn the_daily_pass_forfeits_without_the_daily_trigger() {
         let lapsed = CREATED_AT + NOTICE + CLOSED_DAY_DELAY;
         advance_to(&storage, lapsed);
         daily_pass(&storage, lapsed).unwrap();
-        assert!(is_deleted(&storage, ids[0]));
+        assert!(is_forfeited(&storage, ids[0]));
         assert_eq!(state_of(&storage, ids[1]), CredisState::Issued);
     });
-    teardown();
 }
 
 #[test]
@@ -1118,113 +1092,6 @@ fn settling_a_called_credis_in_full_leaves_the_queue() {
             "no day is left waiting"
         );
     });
-    teardown();
-}
-
-/// A group is closed at once, and its forfeit pass deletes what the block's write budget
-/// leaves, burning each Credis's Gratis into the reserve, and leaves the rest to the next block.
-#[test]
-fn the_cleanup_budget_bounds_one_block_and_the_next_block_drains_the_rest() {
-    let mut provider = env();
-    let budget = outbe_system_common::pass_budget::SWEEP_WRITES_PER_BLOCK;
-    let first_block = (budget - 1) / crate::PLEDGE_BURN_COST;
-    let total = first_block + budget / crate::PLEDGE_BURN_COST;
-    StorageHandle::enter(&mut provider, |storage| {
-        bootstrap_for(&storage, alice(), pledge_cost() * U256::from(total));
-    });
-    // Identical owner/CCA/asset tuples in successive blocks of one day share one group.
-    let ids: Vec<U256> = (1..=u64::from(total))
-        .map(|nonce| {
-            provider.set_block_number(BLOCK_NUMBER + nonce);
-            StorageHandle::enter(&mut provider, |storage| {
-                open_on_fixture_anchor(&storage, alice())
-            })
-        })
-        .collect();
-    StorageHandle::enter(&mut provider, |storage| {
-        let group = group_of(&storage, ids[0]);
-        assert!(ids.iter().all(|id| group_of(&storage, *id) == group));
-        call_by_hand(&storage, &ids[..1], CREATED_AT);
-        let lapsed = CREATED_AT + NOTICE + CLOSED_DAY_DELAY;
-        advance_to(&storage, lapsed);
-
-        // The pass is caught up to the day before, so one block works the deadline day.
-        daily_pass(&storage, lapsed - DAY).unwrap();
-        // Each deleted Credis burns its Gratis into the reserve as it goes.
-        let reserve = || {
-            outbe_promislimit::PromisLimitContract::new(storage.clone())
-                .promis_limit()
-                .unwrap()
-        };
-        assert_eq!(expire(&storage, lapsed), 1);
-        let deleted = ids.iter().filter(|id| is_deleted(&storage, **id)).count();
-        assert_eq!(
-            deleted, first_block as usize,
-            "one block deletes what its write budget leaves after the forfeit"
-        );
-        assert_eq!(reserve(), pledge_cost() * U256::from(deleted as u64));
-        assert_eq!(expire(&storage, lapsed), 0);
-        assert!(ids.iter().all(|id| is_deleted(&storage, *id)));
-        assert_eq!(forfeit_queued_at(&storage, group), 0);
-        assert_eq!(reserve(), pledge_cost() * U256::from(total));
-        assert_eq!(view_pledged(&storage, alice()), U256::ZERO);
-    });
-    teardown();
-}
-
-/// A forfeit pass that cannot burn on this node fails the block: the close rolls back with it,
-/// and the Credis stays queued until a pass with the enclave.
-#[test]
-fn a_failed_cleanup_fails_the_block_and_keeps_the_credis_queued() {
-    let mut storage = env();
-    StorageHandle::enter(&mut storage, |storage| {
-        let ids = open_three(&storage);
-        let group = group_of(&storage, ids[0]);
-        call_by_hand(&storage, &ids[..1], CREATED_AT);
-        let lapsed = CREATED_AT + NOTICE + CLOSED_DAY_DELAY;
-        advance_to(&storage, lapsed);
-
-        outbe_gratis::enclave_client::test_enclave::uninstall();
-        assert!(matches!(
-            daily_pass(&storage, lapsed),
-            Err(outbe_primitives::error::PrecompileError::EnclaveUnavailable(_))
-        ));
-        outbe_gratis::enclave_client::test_enclave::install();
-        assert!(!is_deleted(&storage, ids[0]));
-        assert_eq!(queued_for_close(&storage, lapsed).unwrap(), 1);
-        assert_eq!(forfeit_queued_at(&storage, group), 0);
-
-        assert_eq!(expire(&storage, lapsed), 1);
-        assert!(is_deleted(&storage, ids[0]));
-    });
-    teardown();
-}
-
-/// A failure every node hits alike, here a broken pledged-supply total, defers the forfeit pass.
-#[test]
-fn a_deterministic_cleanup_failure_defers_the_group() {
-    let mut storage = env();
-    StorageHandle::enter(&mut storage, |storage| {
-        let ids = open_three(&storage);
-        let group = group_of(&storage, ids[0]);
-        call_by_hand(&storage, &ids[..1], CREATED_AT);
-        let lapsed = CREATED_AT + NOTICE + CLOSED_DAY_DELAY;
-        advance_to(&storage, lapsed);
-
-        outbe_gratis::schema::Gratis::new(storage.clone())
-            .pledged_total_supply
-            .write(U256::ZERO)
-            .unwrap();
-        assert_eq!(expire(&storage, lapsed), 1);
-        assert!(!is_deleted(&storage, ids[0]));
-        let (day, _) =
-            outbe_core_common::deadline_queue::unpack_slot(forfeit_queued_at(&storage, group));
-        assert_eq!(
-            day,
-            outbe_core_common::deadline_queue::deadline_day(lapsed).unwrap()
-        );
-    });
-    teardown();
 }
 
 /// Creates three called Credis and catches up non-due days before their deadline day closes.
@@ -1270,79 +1137,7 @@ fn lapsed_group_of_three() -> (
     (provider, ids)
 }
 
-#[test]
-fn the_daily_pass_finishes_only_after_atomic_pledge_burns_and_credits() {
-    use outbe_system_common::pass_budget::BlockAllowance;
-
-    let (mut provider, ids) = lapsed_group_of_three();
-    StorageHandle::enter(&mut provider, |storage| {
-        let at = CREATED_AT + NOTICE + CLOSED_DAY_DELAY;
-        finalize_through(&storage, at);
-        let ctx = block_at(&storage, at);
-        let credis = CredisContract::new(storage.clone());
-        let day = last_closed_day(at);
-        crate::call::schedule_call_pass(&ctx).unwrap();
-        let mut allowance = BlockAllowance::new(ctx.block.block_number, day);
-        assert!(allowance.budget.admit_writes(
-            outbe_system_common::pass_budget::SWEEP_WRITES_PER_BLOCK - 1 - crate::PLEDGE_BURN_COST
-        ));
-        credis.daily_budget.write(allowance.pack()).unwrap();
-        let reserve = || {
-            outbe_promislimit::PromisLimitContract::new(storage.clone())
-                .promis_limit()
-                .unwrap()
-        };
-        let before = reserve();
-
-        assert_eq!(crate::call::run_call_pass(&ctx).unwrap(), 0);
-        assert_eq!(
-            credis.daily_phase.read().unwrap(),
-            2,
-            "the group marker is not economic completion"
-        );
-        assert_eq!(credis.call_sweep_day.read().unwrap(), day);
-        assert_eq!(
-            credis
-                .group_member_count(group_of(&storage, ids[0]))
-                .unwrap(),
-            2
-        );
-        assert_eq!(reserve() - before, pledge_cost());
-        assert_eq!(
-            view_pledged(&storage, alice()),
-            pledge_cost() * U256::from(2)
-        );
-        let saved = credis.daily_budget.read().unwrap();
-        assert_eq!(crate::call::run_call_pass(&ctx).unwrap(), 0);
-        let before_allowance = BlockAllowance::unpack(saved).unwrap().unwrap();
-        let after_allowance = BlockAllowance::unpack(credis.daily_budget.read().unwrap())
-            .unwrap()
-            .unwrap();
-        assert_eq!(after_allowance.height, before_allowance.height);
-        assert_eq!(after_allowance.day, before_allowance.day);
-        assert_eq!(after_allowance.budget.writes_left(), 0);
-        assert!(after_allowance.budget.visits_left() <= before_allowance.budget.visits_left());
-        assert_eq!(
-            reserve() - before,
-            pledge_cost(),
-            "same-height retry cannot burn or credit again"
-        );
-
-        let next = block_at(&storage, at);
-        assert_eq!(crate::call::run_call_pass(&next).unwrap(), 0);
-        assert_eq!(credis.call_sweep_day.read().unwrap(), 0);
-        assert_eq!(reserve() - before, pledge_cost() * U256::from(3));
-        assert_eq!(view_pledged(&storage, alice()), U256::ZERO);
-        for id in &ids {
-            assert!(is_deleted(&storage, *id));
-        }
-        assert_eq!(crate::call::run_call_pass(&next).unwrap(), 0);
-        assert_eq!(reserve() - before, pledge_cost() * U256::from(3));
-    });
-    teardown();
-}
-
-/// Runs one production block's pass, closes and forfeit pass, without a test-owned checkpoint.
+/// Runs the calls and the closes of one production block, without a test-owned checkpoint.
 /// Oracle finalization must already cover the closed day before fault injection.
 fn close_block(
     storage: &StorageHandle<'_>,
@@ -1353,16 +1148,17 @@ fn close_block(
     })
 }
 
-/// Every write of a group's close and of its forfeit pass (CCA default, pledge burn, credit,
-/// deletion, events) rolls back with the block. The retry credits the pledged Gratis once,
-/// and leaves the state a clean run leaves.
+/// Every write of a group's close (collateral burn, Promis Limit add, close time, events)
+/// rolls back with the block. The retry burns the collateral of the group once, and leaves
+/// the state a clean run leaves.
 #[test]
-fn every_credis_forfeit_and_cleanup_mutation_rolls_back_then_retries_once() {
+fn every_mutation_of_a_close_rolls_back_then_retries_once() {
     use alloy_sol_types::SolEvent;
-    use outbe_system_common::addresses::{CREDIS_ADDRESS, CREDIS_FACTORY_ADDRESS, GRATIS_ADDRESS};
+    use outbe_system_common::addresses::{CREDIS_ADDRESS, CREDIS_FACTORY_ADDRESS};
 
     let lapsed = CREATED_AT + NOTICE + CLOSED_DAY_DELAY;
-    let expected = pledge_cost() * U256::from(3u64);
+    let expected = pledge_cost() * U256::from(3u64)
+        / U256::from(outbe_system_common::units::UNITS_PER_PROTOCOL_MINOR);
     let reserve = |storage: &StorageHandle<'_>| {
         outbe_promislimit::PromisLimitContract::new(storage.clone())
             .promis_limit()
@@ -1422,14 +1218,7 @@ fn every_credis_forfeit_and_cleanup_mutation_rolls_back_then_retries_once() {
             })
             .filter(|event| event.to == Address::ZERO)
             .count();
-        let gratis_burns = provider
-            .get_events(GRATIS_ADDRESS)
-            .iter()
-            .filter(|log| {
-                outbe_gratis::precompile::IGratis::GratisBurned::decode_log_data(log).is_ok()
-            })
-            .count();
-        (groups, forfeited, burned_tokens, gratis_burns)
+        (groups, forfeited, burned_tokens)
     };
     assert_eq!(
         count(&clean),
@@ -1441,25 +1230,18 @@ fn every_credis_forfeit_and_cleanup_mutation_rolls_back_then_retries_once() {
                 3,
                 pledge_stables() * U256::from(3u64),
             )],
-            3,
-            3,
+            0,
             0,
         )
     );
-    // R5d: verify exact per-Credis forfeit effect log ordering.
-    // CredisSeriesClosed is emitted when the close pass closes the series, before
-    // forfeit of each member: CredisForfeited -> Transfer(..., 0x0, id). No Gratis event.
+    // The close emits the series event and no event of a Credis: the records stay.
     let cleanup_tags: Vec<&'static str> = clean
         .get_ordered_events()
         .iter()
         .filter_map(|log| {
             let addr = log.address;
             let data = &log.data;
-            if addr == GRATIS_ADDRESS
-                && outbe_gratis::precompile::IGratis::GratisBurned::decode_log_data(data).is_ok()
-            {
-                Some("GratisBurned")
-            } else if addr == CREDIS_ADDRESS
+            if addr == CREDIS_ADDRESS
                 && outbe_credis::precompile::ICredis::CredisForfeited::decode_log_data(data).is_ok()
             {
                 Some("CredisForfeited")
@@ -1478,31 +1260,16 @@ fn every_credis_forfeit_and_cleanup_mutation_rolls_back_then_retries_once() {
             }
         })
         .collect();
-    assert_eq!(
-        cleanup_tags,
-        vec![
-            "CredisSeriesClosed",
-            "CredisForfeited",
-            "BurnTransfer",
-            "CredisForfeited",
-            "BurnTransfer",
-            "CredisForfeited",
-            "BurnTransfer",
-        ]
-    );
+    assert_eq!(cleanup_tags, vec!["CredisSeriesClosed"]);
     StorageHandle::enter(&mut clean, |storage| {
         assert_eq!(reserve(&storage), expected);
         let credis = CredisContract::new(storage.clone());
-        assert!(ids.iter().all(|id| is_deleted(&storage, *id)));
-        assert_eq!(credis.credis_count_of(alice()).unwrap(), 0);
-        assert_eq!(credis.group_member_count(group).unwrap(), 0);
+        assert!(ids.iter().all(|id| is_forfeited(&storage, *id)));
+        assert_eq!(credis.credis_count_of(alice()).unwrap(), 3);
+        assert_eq!(credis.group_member_count(group).unwrap(), 3);
         assert_eq!(queued_at(&storage, group), 0);
-        assert_eq!(forfeit_queued_at(&storage, group), 0);
         assert_eq!(view_pledged(&storage, alice()), U256::ZERO);
-        assert_eq!(
-            outbe_gratis::api::pledged_total_supply(storage.clone()).unwrap(),
-            U256::ZERO
-        );
+        assert_eq!(collateral_held(&storage), U256::ZERO);
     });
 
     for operation in 0..mutations {
@@ -1544,7 +1311,7 @@ fn every_credis_forfeit_and_cleanup_mutation_rolls_back_then_retries_once() {
         );
     }
 
-    // R5d: also verify retrying the forfeit pass on the next UTC day (`lapsed + DAY`) after a rollback.
+    // A close that failed retries on the next UTC day (`lapsed + DAY`) after a rollback.
     let (mut next_day_provider, _) = lapsed_group_of_three();
     next_day_provider.fail_after_mutation_at(mutations - 1);
     let failed = StorageHandle::enter(&mut next_day_provider, |storage| {
@@ -1565,8 +1332,6 @@ fn every_credis_forfeit_and_cleanup_mutation_rolls_back_then_retries_once() {
         );
     });
     assert_eq!(count(&next_day_provider), count(&clean));
-
-    teardown();
 }
 
 #[test]
@@ -1618,7 +1383,6 @@ fn credis_call_runs_on_call_groups() {
         assert_eq!(ev.calledAt, at);
         assert_eq!(ev.settlementDeadline, at + NOTICE);
     }
-    teardown();
 }
 
 #[test]
@@ -1685,7 +1449,6 @@ fn sub_series_with_the_same_call_terms_are_in_one_call_group() {
     assert!(called
         .iter()
         .all(|ev| ev.calledAt == at && ev.settlementDeadline == at + NOTICE));
-    teardown();
 }
 
 #[test]
@@ -1731,7 +1494,7 @@ fn sub_series_that_was_not_called_does_not_forfeit() {
 
     StorageHandle::enter(&mut provider, |storage| {
         assert_eq!(lapse(&storage, unsettled), 1);
-        assert!(is_deleted(&storage, unsettled));
+        assert!(is_forfeited(&storage, unsettled));
         let credis = CredisContract::new(storage.clone());
         assert!(!credis.credis_exists(settled).unwrap());
         let record = credis.get_credis(uncalled).unwrap();
@@ -1755,5 +1518,4 @@ fn sub_series_that_was_not_called_does_not_forfeit() {
     assert_eq!(closed[0].subSeriesId, 1);
     assert_eq!(closed[0].forfeitedCount, 1);
     assert_eq!(closed[0].forfeitedAmountMinor, half);
-    teardown();
 }
