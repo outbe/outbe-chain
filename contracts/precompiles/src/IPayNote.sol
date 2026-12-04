@@ -12,7 +12,7 @@ pragma solidity ^0.8.0;
 /// prohibited, so Merkle membership attests both the asset and the amount.
 ///
 /// Spending consumes a frozen `outbe.paynote` UltraHonkKeccak proof.
-/// Only the settlement factories (NodFactory, GemFactory, IntexFactory)
+/// Only the settlement factories (NodFactory, GemFactory, IntexFactory, CredisFactory)
 /// may call `redeemPayNote`. An EOA settles with a note through the factory's
 /// `settle…WithPayNote` method. Any address may send a `withdraw`.
 ///
@@ -60,8 +60,8 @@ interface IPayNote {
     /// keys remain private. No tokens move and no settlement is performed.
     function mergePayNotes(bytes calldata proof) external;
 
-    /// @notice Spend one note for a settlement. Only NodFactory, GemFactory and
-    /// IntexFactory may call it.
+    /// @notice Spend one note for a settlement. Only NodFactory, GemFactory,
+    /// IntexFactory and CredisFactory may call it.
     /// @dev Accepts an `outbe.paynote` proof. A locked transfer note must be
     /// completed with `completePayNoteTransfer` first.
     /// Verifies the proof, nullifies the note, appends the change note, if

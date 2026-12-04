@@ -7883,6 +7883,7 @@ dependencies = [
  "outbe-credis",
  "outbe-macros",
  "outbe-oracle",
+ "outbe-paynote",
  "outbe-primitives",
  "outbe-promislimit",
  "outbe-system-common",

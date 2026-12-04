@@ -6,10 +6,12 @@ use crate::{
     sol_ext::{IReferenceCurrency, IERC20},
     token,
 };
-use alloy_primitives::{Address, U256};
+use alloy_primitives::{Address, B256, U256};
 use alloy_sol_types::SolCall;
 use outbe_credis::runtime::effective_state;
 use outbe_credis::{CredisContract, CredisState};
+use outbe_paynote::api::SettlementDomain;
+use outbe_paynote::errors::PayNoteError;
 
 use crate::rules::{self, Forfeit, IssueCredisParams};
 use outbe_credis::precompile::ICredis;
@@ -198,6 +200,80 @@ pub fn settle_credis(
     asset: Address,
     amount: U256,
 ) -> Result<(U256, U256)> {
+    settle_with(
+        &storage,
+        credis_id,
+        asset,
+        amount,
+        |before, paid_asset, repayment| {
+            let payment = payment_in(&storage, before, paid_asset, repayment.amount_minor)?;
+            outbe_vaultrouter::settlement::collect(&storage, caller, paid_asset, payment)?;
+            Ok(())
+        },
+    )
+}
+
+/// Settle a Credis with a PayNote. The pool spends the note and routes the spent amount into
+/// the reserve vault of its asset. The proof must bind this Credis, the note must be in the
+/// asset of the Credis, and the spent amount must be exactly what the settlement takes: the
+/// accrued fee plus a part of the outstanding amount, or all of it. Any address may relay
+/// the proof.
+///
+/// NB: `settle_credis` accepts another asset while the asset of the Credis has no vault.
+/// The pool routes a note only into a vault of its own asset, so this command does not.
+pub fn settle_credis_with_paynote(
+    storage: StorageHandle<'_>,
+    credis_id: U256,
+    paynote_proof: &[u8],
+) -> Result<(U256, U256)> {
+    storage.with_checkpoint(|| {
+        let claim = outbe_paynote::api::redeem_pay_note(&storage, paynote_proof)?;
+        let expected = outbe_paynote::api::settlement_context(
+            SettlementDomain::Credis,
+            B256::from(credis_id),
+            U256::ONE,
+            U256::ZERO,
+        )?;
+        if claim.context != expected {
+            return Err(PayNoteError::ContextMismatch {
+                expected,
+                actual: claim.context,
+            }
+            .into());
+        }
+        let spent = claim.spend_amount;
+        settle_with(
+            &storage,
+            credis_id,
+            claim.asset,
+            spent,
+            |before, asset, repayment| {
+                if asset != before.asset {
+                    return Err(CredisFactoryError::SettlementAssetNotAllowed.into());
+                }
+                // The pool routed the whole spend into the vault, so none can go back.
+                if repayment.amount_minor != spent {
+                    return Err(PayNoteError::CostMismatch {
+                        covered: spent,
+                        required: repayment.amount_minor,
+                    }
+                    .into());
+                }
+                Ok(())
+            },
+        )
+    })
+}
+
+/// One settlement of `credis_id` with `amount` as the maximum. `collect` moves the payment of
+/// the repayment, or rejects it. Then the freed share of the collateral goes to the owner.
+fn settle_with(
+    storage: &StorageHandle<'_>,
+    credis_id: U256,
+    asset: Address,
+    amount: U256,
+    collect: impl FnOnce(&outbe_credis::CredisView, Address, &rules::Repayment) -> Result<()>,
+) -> Result<(U256, U256)> {
     storage.with_checkpoint(|| {
         if amount.is_zero() {
             return Err(CredisFactoryError::InvalidAmount.into());
@@ -212,8 +288,7 @@ pub fn settle_credis(
         }
         let after = live_record(&credis, credis_id)?;
         let released = freed_collateral(&before, after.as_ref(), &repayment)?;
-        let payment = payment_in(&storage, &before, paid_asset, repayment.amount_minor)?;
-        outbe_vaultrouter::settlement::collect(&storage, caller, paid_asset, payment)?;
+        collect(&before, paid_asset, &repayment)?;
         if live_record(&credis, credis_id)? != after {
             return Err(CredisFactoryError::CredisChangedDuringPayment.into());
         }

@@ -111,6 +111,17 @@ pub fn dispatch(
                         settledFeeMinor: fee,
                     })
                 }),
+                settleCredisWithPayNote(c) => mutate(&storage, c, caller, |_, c| {
+                    let (amount, fee) = runtime::settle_credis_with_paynote(
+                        storage.clone(),
+                        c.credisId,
+                        &c.payNoteProof,
+                    )?;
+                    Ok(ICredisFactory::settleCredisWithPayNoteReturn {
+                        settledAmountMinor: amount,
+                        settledFeeMinor: fee,
+                    })
+                }),
                 quoteSettlement(c) => view(c, |c| {
                     let quote = runtime::quote_settlement(&storage, c.credisId)?;
                     Ok(ICredisFactory::quoteSettlementReturn {

@@ -14,7 +14,7 @@ use outbe_primitives::dispatch::{
 use outbe_primitives::error::Result;
 use outbe_primitives::storage::StorageHandle;
 use outbe_system_common::addresses::{
-    GEM_FACTORY_ADDRESS, INTEX_FACTORY_ADDRESS, NOD_FACTORY_ADDRESS,
+    CREDIS_FACTORY_ADDRESS, GEM_FACTORY_ADDRESS, INTEX_FACTORY_ADDRESS, NOD_FACTORY_ADDRESS,
 };
 
 use crate::errors::PayNoteError;
@@ -38,10 +38,11 @@ pub const PAYNOTE_MERGE_BASE_GAS: u64 =
 
 /// The modules that may spend a note. Each one checks the claim against the
 /// settlement it performs.
-const SPENDERS: [Address; 3] = [
+const SPENDERS: [Address; 4] = [
     NOD_FACTORY_ADDRESS,
     GEM_FACTORY_ADDRESS,
     INTEX_FACTORY_ADDRESS,
+    CREDIS_FACTORY_ADDRESS,
 ];
 
 /// Base gas for the read-only views: a handful of storage reads, plus the

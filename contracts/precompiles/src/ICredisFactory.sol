@@ -176,6 +176,17 @@ interface ICredisFactory {
     function settleCredis(uint256 credisId, address asset, uint256 amountCapMinor)
         external
         returns (uint256 settledAmountMinor, uint256 settledFeeMinor);
+    /// Settle a Credis with a PayNote. Any address may relay the proof. `payNoteProof` is an
+    /// `outbe.paynote` spend proof of a note in the asset of the Credis. Its context must be
+    /// the canonical BN254 element of
+    /// `keccak256(0x06 || bytes32(credisId) || bytes32(1) || bytes32(0))`. The pool routes
+    /// the spent amount into the reserve vault of the asset. The spent amount must be exactly
+    /// what the settlement takes: the accrued fee plus a part of the outstanding amount, or
+    /// `payoffMinor` of `quoteSettlement` for the full settlement. Freed collateral goes to
+    /// the owner as native COEN.
+    function settleCredisWithPayNote(uint256 credisId, bytes calldata payNoteProof)
+        external
+        returns (uint256 settledAmountMinor, uint256 settledFeeMinor);
     /// What paying the Credis off now takes: `payoffMinor` is its outstanding amount plus
     /// `feeMinor`, the fee accrued since the last settlement. `feeMinor` is also the smallest
     /// amount `settleCredis` takes. Both are zero once it is Forfeited by its deadline; a full

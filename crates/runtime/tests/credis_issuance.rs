@@ -1,15 +1,20 @@
 //! Real reservation, payment, issue and cancel of a Credis, with stateful ERC-20 and vault
 //! calls. The COEN of the CCA is the value of `createCredisReservation`, and the collateral
-//! is the value of `issueCredis`.
+//! is the value of `issueCredis`. A real PayNote proof settles a Credis.
 use alloy_primitives::{Address, Bytes, U256};
 use alloy_sol_types::{sol, SolCall};
 use evm2::evm::{AccountInfo, CacheDB, EmptyDB};
 use outbe_credisfactory::precompile::ICredisFactory;
 use outbe_evm::test_support::{install_code, runtime_code, seed_storage, EvmWorld};
 use outbe_oracle::{api::AddressPair, schema::OracleContract};
+use outbe_paynote::api::{settlement_context, withdraw_context, SettlementDomain};
+use outbe_paynote::precompile::IPayNote;
+use outbe_paynote::test_support::{change_note, deposit_call, spend_proof};
+use outbe_primitives::chain::CHAIN_ID;
 use outbe_primitives::storage::{StorageHandle, SubCallInput, SubCallOutput, SubCallStatus};
 use outbe_system_common::addresses::{
-    CCA_REGISTRY_ADDRESS, CREDIS_ADDRESS, CREDIS_FACTORY_ADDRESS, VAULT_ROUTER_ADDRESS,
+    CCA_REGISTRY_ADDRESS, CREDIS_ADDRESS, CREDIS_FACTORY_ADDRESS, PAYNOTE_ADDRESS,
+    VAULT_ROUTER_ADDRESS,
 };
 use outbe_vaultrouter::{
     precompile::IVaultRouter,
@@ -182,6 +187,131 @@ fn cancel_returns_the_whole_escrow() -> eyre::Result<()> {
     Ok(())
 }
 
+/// A PayNote settles half of a Credis. Any address relays the proof. The pool routes the
+/// spent amount into the vault and keeps the change as a note, and the Credis module sends
+/// half of the collateral to the owner. A proof for another Credis, a replay, a direct
+/// `redeemPayNote` and a `withdraw` of the same proof fail and spend no note.
+#[test]
+fn a_paynote_settles_half_of_a_credis() -> eyre::Result<()> {
+    let mut evm = world()?;
+    reserve(&mut evm)?;
+    let out = issue(&mut evm, coen(), true)?;
+    let credis_id = ICredisFactory::issueCredisCall::abi_decode_returns(&out.returndata)?.credisId;
+
+    // `PAYER` holds the amount of the asset and puts it into a note.
+    let (amount, half) = (U256::from(AMOUNT), U256::from(AMOUNT / 2));
+    let approve = IFixture::approveCall {
+        spender: PAYNOTE_ADDRESS,
+        amount,
+    };
+    fixture_call(&mut evm, PAYER, ASSET, approve)?;
+    let (deposit, note) = deposit_call(CHAIN_ID, 23, ASSET, amount);
+    let deposited = call!(evm, PAYER, PAYNOTE_ADDRESS, U256::ZERO, deposit);
+    assert!(succeeded(&deposited), "{:?}", deposited.returndata);
+    let mut tree = outbe_paynote::client::new_tree(CHAIN_ID).unwrap();
+    tree.append(note.commitment).unwrap();
+    let nullifier = outbe_zk::codec::field_to_b256(&note.nullifier).unwrap();
+    let bound = |id: U256| {
+        settlement_context(SettlementDomain::Credis, id.into(), U256::ONE, U256::ZERO).unwrap()
+    };
+    let prove = |context| -> Bytes { spend_proof(CHAIN_ID, &tree, 0, &note, context, half).into() };
+    let settle = |proof: Bytes| ICredisFactory::settleCredisWithPayNoteCall {
+        credisId: credis_id,
+        payNoteProof: proof,
+    };
+    let proof = prove(bound(credis_id));
+
+    // None of these moves value or spends the note.
+    let refused = [
+        call!(
+            evm,
+            OWNER,
+            CREDIS_FACTORY_ADDRESS,
+            U256::ZERO,
+            settle(prove(bound(credis_id + U256::ONE)))
+        ),
+        call!(
+            evm,
+            OWNER,
+            CREDIS_FACTORY_ADDRESS,
+            U256::ZERO,
+            settle(prove(withdraw_context(PAYER).unwrap()))
+        ),
+        call!(
+            evm,
+            PAYER,
+            PAYNOTE_ADDRESS,
+            U256::ZERO,
+            IPayNote::redeemPayNoteCall {
+                proof: proof.clone()
+            }
+        ),
+        call!(
+            evm,
+            PAYER,
+            PAYNOTE_ADDRESS,
+            U256::ZERO,
+            IPayNote::withdrawCall {
+                proof: proof.clone(),
+                recipient: PAYER
+            }
+        ),
+    ];
+    for out in &refused {
+        assert!(!succeeded(out));
+    }
+    assert!(!evm.view(OWNER, PAYNOTE_ADDRESS, IPayNote::isSpentCall { nullifier }));
+    assert_eq!(token_balance(&mut evm, ASSET, PAYNOTE_ADDRESS)?, amount);
+    assert_eq!(token_balance(&mut evm, ASSET, VAULT)?, U256::ZERO);
+    assert_eq!(native_balance(&mut evm, CREDIS_ADDRESS), coen());
+
+    // `OWNER` is neither the owner of the Credis nor the holder of the note.
+    let paid = call!(
+        evm,
+        OWNER,
+        CREDIS_FACTORY_ADDRESS,
+        U256::ZERO,
+        settle(proof.clone())
+    );
+    assert!(succeeded(&paid), "{:?}", paid.returndata);
+    let settled =
+        ICredisFactory::settleCredisWithPayNoteCall::abi_decode_returns(&paid.returndata)?;
+    assert_eq!(
+        (settled.settledAmountMinor, settled.settledFeeMinor),
+        (half, U256::ZERO)
+    );
+    assert!(evm.view(OWNER, PAYNOTE_ADDRESS, IPayNote::isSpentCall { nullifier }));
+    let change = change_note(CHAIN_ID, &note, half).unwrap();
+    let commitment = outbe_zk::codec::field_to_b256(&change.commitment).unwrap();
+    assert!(evm.view(
+        OWNER,
+        PAYNOTE_ADDRESS,
+        IPayNote::hasCommitmentCall { commitment }
+    ));
+    // The spend is in the vault, and the change stays in the pool.
+    assert_eq!(token_balance(&mut evm, ASSET, VAULT)?, half);
+    assert_eq!(
+        token_balance(&mut evm, ASSET, PAYNOTE_ADDRESS)?,
+        amount - half
+    );
+    // Half of the collateral is with the owner. The sender of the command got none.
+    let freed = coen() / U256::from(2);
+    assert_eq!(native_balance(&mut evm, CREDIS_ADDRESS), freed);
+    assert_eq!(native_balance(&mut evm, ACCOUNT), owner_coen() + freed);
+    assert_eq!(native_balance(&mut evm, OWNER), U256::ZERO);
+
+    let replay = call!(
+        evm,
+        OWNER,
+        CREDIS_FACTORY_ADDRESS,
+        U256::ZERO,
+        settle(proof)
+    );
+    assert!(!succeeded(&replay));
+    assert_eq!(native_balance(&mut evm, CREDIS_ADDRESS), freed);
+    Ok(())
+}
+
 /// A world where the vault can give the amount, the oracle prices COEN in USD, and each
 /// account holds what its step needs.
 fn world() -> eyre::Result<EvmWorld> {
@@ -263,6 +393,12 @@ fn seed_liquidity(storage: StorageHandle<'_>) -> eyre::Result<()> {
         &storage,
         CREDIS_FACTORY_ADDRESS,
         IVaultRouter::StablecoinTarget::Credis,
+    )?;
+    // The pool routes a spent note into the vault.
+    register_source(
+        &storage,
+        PAYNOTE_ADDRESS,
+        IVaultRouter::StablecoinSource::PayNoteDeposit,
     )?;
     Ok(())
 }

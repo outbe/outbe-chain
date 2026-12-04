@@ -865,7 +865,9 @@ fn client_witnesses_match_runtime_roots() {
 
 #[test]
 fn only_a_settlement_factory_may_consume_through_the_abi() {
-    use outbe_system_common::addresses::NOD_FACTORY_ADDRESS;
+    use outbe_system_common::addresses::{
+        CREDIS_FACTORY_ADDRESS, GEM_FACTORY_ADDRESS, INTEX_FACTORY_ADDRESS, NOD_FACTORY_ADDRESS,
+    };
 
     let mut provider = HashMapStorageProvider::new(CHAIN_ID);
     let (proof, public, tree) = prove_spend(CHAIN_ID, USDC, 100, 100);
@@ -885,14 +887,24 @@ fn only_a_settlement_factory_may_consume_through_the_abi() {
     });
     assert_eq!(provider.storage, before);
 
-    provider.enter(|storage| {
-        let ret = dispatch(storage, &data, NOD_FACTORY_ADDRESS, U256::ZERO).unwrap();
-        let ret = IPayNote::redeemPayNoteCall::abi_decode_returns(&ret).unwrap();
-        assert_eq!(ret.asset, USDC);
-        assert_eq!(ret.spendAmountMinor, U256::from(100));
-        assert_eq!(ret.context, statement());
-        assert_eq!(ret.nullifier, b256(public.nullifier));
-    });
+    // Each factory spends the note in a pool of its own.
+    for factory in [
+        NOD_FACTORY_ADDRESS,
+        GEM_FACTORY_ADDRESS,
+        INTEX_FACTORY_ADDRESS,
+        CREDIS_FACTORY_ADDRESS,
+    ] {
+        let mut provider = HashMapStorageProvider::new(CHAIN_ID);
+        seed_pool(&mut provider, CHAIN_ID, tree.leaves());
+        provider.enter(|storage| {
+            let ret = dispatch(storage, &data, factory, U256::ZERO).unwrap();
+            let ret = IPayNote::redeemPayNoteCall::abi_decode_returns(&ret).unwrap();
+            assert_eq!(ret.asset, USDC);
+            assert_eq!(ret.spendAmountMinor, U256::from(100));
+            assert_eq!(ret.context, statement());
+            assert_eq!(ret.nullifier, b256(public.nullifier));
+        });
+    }
 }
 
 #[test]
