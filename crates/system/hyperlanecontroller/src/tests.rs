@@ -990,15 +990,10 @@ mod liveness {
     }
 
     /// Activates v(2), v(3), v(4). With the fixture validator, the active set
-    /// has four validators and the threshold is three. The verdicts saw the
-    /// four validators active before: they get every miss.
+    /// has four validators and the threshold is three.
     fn four_validators(storage: StorageHandle<'_>) {
         for (i, addr) in [v(2), v(3), v(4)].into_iter().enumerate() {
             activate(storage.clone(), addr, i as u8 + 2).unwrap();
-        }
-        let c = HyperlaneControllerContract::new(storage);
-        for addr in four() {
-            c.active_rounds.write(&addr, 2).unwrap();
         }
     }
 
@@ -1544,38 +1539,65 @@ mod liveness {
     #[test]
     fn a_validator_that_was_not_active_gets_no_miss_for_the_time_before() {
         use crate::miss_reason::{NOT_DELIVERED, NOT_SERVING};
+        use outbe_validatorset::{write_committee_snapshot, CommitteeEntry, CommitteeSnapshot};
 
         let mut p = liveness_provider();
         p.set_block_number(1_000);
         StorageHandle::enter(&mut p, |storage| {
             four_validators(storage.clone());
-            let mut c = HyperlaneControllerContract::new(storage);
+            let mut c = HyperlaneControllerContract::new(storage.clone());
             voted_at_the_target(&c);
-            // v(4) was not active at the verdict before, for example it was
-            // in jail.
-            c.active_rounds.write(&v(4), 0).unwrap();
             // In each round a quorum names v(4) in both lists.
             let both = Report {
                 latest_index: 0,
                 not_serving: &[v(4)],
                 not_delivered: &[v(4)],
             };
-            let mut round = |root, misses: u32| {
+            // v(4) is not in the committee of epoch 2, for example it was in jail.
+            let committee = |epoch: u64| CommitteeSnapshot {
+                committee: four()
+                    .into_iter()
+                    .filter(|addr| *addr != v(4) || epoch != 2)
+                    .map(|address| CommitteeEntry {
+                        address,
+                        consensus_pubkey: [address[0]; 48],
+                    })
+                    .collect(),
+                vrf_material_version: 1,
+                vrf_group_public_key_bytes: Vec::new(),
+                vrf_public_polynomial_hash: B256::ZERO,
+            };
+            // The first block of `epoch`: the boundary step, then the verdict.
+            let mut verdict = |epoch: u64, root, misses: u32| {
+                start_epoch(storage.clone(), 1_000 * epoch);
+                write_committee_snapshot(storage.clone(), epoch, &committee(epoch)).unwrap();
                 for addr in four() {
                     c.record_submission(addr, LOCAL, 500, root, &both).unwrap();
                 }
                 c.check_liveness().unwrap();
-                assert_eq!(c.miss_count.read(&v(4)).unwrap(), misses);
+                assert_eq!(c.miss_count.read(&v(4)).unwrap(), misses, "epoch {epoch}");
             };
-            // The first verdict gives no miss. The second one gives no miss
-            // for the delivery. The third one gives every miss.
-            round(ROOT_B, 0);
-            round(ROOT_A, 1);
-            round(ROOT_B, 2);
+            // No committee of epoch 0: the verdict of epoch 1 excuses nobody.
+            verdict(1, ROOT_B, 1);
+            verdict(2, ROOT_A, 2);
+            // The jail is not a part of this test: the count starts again.
+            let reset = HyperlaneControllerContract::new(storage.clone());
+            reset.miss_count.write(&v(4), 0).unwrap();
+            // v(4) was not in the committee of epoch 2: no miss.
+            verdict(3, ROOT_B, 0);
+            // It was not in the committee of epoch 2: no miss for the delivery.
+            verdict(4, ROOT_A, 1);
+            verdict(5, ROOT_B, 2);
         });
+        let both = NOT_SERVING | NOT_DELIVERED;
         assert_eq!(
             miss_events(&p),
-            [(v(4), NOT_SERVING), (v(4), NOT_SERVING | NOT_DELIVERED)]
+            [
+                (v(4), both),
+                (v(4), both),
+                (v(4), NOT_SERVING),
+                (v(4), both)
+            ]
         );
     }
 
