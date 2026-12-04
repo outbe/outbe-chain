@@ -79,8 +79,8 @@ pub struct Credis {
     #[attribute(order = 4)]
     pub policy_rate: U256,
 
-    /// Entry price of the sub-series: the 24-hour COEN/`reference_currency` VWAP at the
-    /// reservation hour (scale `1e6`).
+    /// Entry price of this Credis: the COEN/`reference_currency` VWAP at its reservation
+    /// (scale `1e6`).
     #[attribute(order = 5)]
     pub entry_price_minor: U256,
 
@@ -328,8 +328,6 @@ pub struct CredisContract {
     pub sub_series_number: outbe_primitives::storage::dsl::Map<B256, u8>,
     #[attribute(order = 60)]
     pub sub_series_issuance_currency: outbe_primitives::storage::dsl::Map<B256, u16>,
-    #[attribute(order = 61)]
-    pub sub_series_entry_price_minor: outbe_primitives::storage::dsl::Map<B256, U256>,
     #[attribute(order = 62)]
     pub sub_series_call_price_minor: outbe_primitives::storage::dsl::Map<B256, U256>,
     #[attribute(order = 63)]

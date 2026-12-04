@@ -203,41 +203,12 @@ fn layout_preserves_old_slots_and_appends_pending_maps() {
             router.vault_reference_currencies.base_slot(),
             U256::from(11)
         );
-        assert_eq!(router.reservation_nonce.slot(), U256::from(12));
-        assert_eq!(router.reservations.base_slot(), U256::from(13));
-        assert_eq!(router.vault_assets.base_slot(), U256::from(36));
-        assert_eq!(router.vault_actions.base_slot(), U256::from(37));
-        assert_eq!(router.pending_vault_proposals.base_slot(), U256::from(40));
+        assert_eq!(router.vault_assets.base_slot(), U256::from(12));
+        assert_eq!(router.vault_actions.base_slot(), U256::from(13));
+        assert_eq!(router.pending_vault_proposals.base_slot(), U256::from(16));
         assert_eq!(
             storage.sload(VAULT_ROUTER_ADDRESS, U256::ZERO).unwrap(),
             U256::ZERO
-        );
-    });
-}
-
-#[test]
-fn approvals_do_not_overwrite_reservations_with_the_same_id() {
-    let mut provider = HashMapStorageProvider::new(CHAIN_ID);
-    stub_vault(&mut provider);
-    StorageHandle::enter(&mut provider, |storage| {
-        let router = VaultRouterContract::new(storage.clone());
-        let reservation = CredisReservation {
-            id: U256::ONE,
-            asset: asset(),
-            amount_minor: U256::from(123),
-            credis_owner: owner(),
-            ..Default::default()
-        };
-        router.hold_credis_reservation(&reservation).unwrap();
-        stage(&storage, 1, ADD_VAULT, 0);
-        assert_eq!(
-            router.reservations.get(U256::ONE).unwrap(),
-            Some(reservation.clone())
-        );
-        apply(&storage, 1).unwrap();
-        assert_eq!(
-            router.reservations.get(U256::ONE).unwrap(),
-            Some(reservation)
         );
     });
 }
@@ -684,124 +655,6 @@ fn expired_removal_cleans_pending_without_querying_live_shares_or_changing_regis
         provider.get_events(VAULT_ROUTER_ADDRESS),
         &vec![created(7, REMOVE_VAULT), expired(7)]
     );
-}
-
-#[test]
-fn pending_removal_blocks_new_reservations_even_after_expiry_until_cleanup() {
-    let window = outbe_chain_constants::get_governance_voting_window_blocks();
-    for block in [0, window, window + 1] {
-        with_reservable_vault_at_block(U256::from(100), block, |storage| {
-            stage(&storage, 9, ADD_VAULT, 0);
-            stage(&storage, 7, REMOVE_VAULT, 0);
-            let error = reserve_in(&storage, USD_ISO_CODE).unwrap_err();
-            let PrecompileError::RevertBytes(bytes) = error else {
-                panic!("expected ReserveVaultRemovalPending");
-            };
-            let error = IVaultRouter::ReserveVaultRemovalPending::abi_decode(&bytes).unwrap();
-            assert_eq!((error.vault, error.proposalId), (vault(), U256::from(7)));
-            let router = VaultRouterContract::new(storage.clone());
-            assert_eq!(router.reservation_nonce.read().unwrap(), U256::ZERO);
-            assert!(!router.reservations.exists(U256::ONE).unwrap());
-            assert!(state::vault_action(&storage, U256::from(7)).is_ok());
-            if block > window {
-                apply(&storage, 7).unwrap();
-                assert_eq!(reserve_in(&storage, USD_ISO_CODE).unwrap(), U256::ONE);
-            }
-        });
-    }
-}
-
-#[test]
-fn reservation_admission_uses_current_action_for_the_selected_vault_only() {
-    for scenario in 0..4 {
-        with_reservable_vault(U256::from(100), |storage| {
-            match scenario {
-                0 => {} // No pending action.
-                1 => stage(&storage, 1, ADD_VAULT, 0),
-                2 => {
-                    stage(&storage, 9, REMOVE_VAULT, 0);
-                    stage(&storage, 1, ADD_VAULT, 0);
-                }
-                _ => state::record_vault_action(&storage, U256::ONE, vault_to(), REMOVE_VAULT, 0)
-                    .unwrap(),
-            }
-            assert_eq!(reserve_in(&storage, USD_ISO_CODE).unwrap(), U256::ONE);
-        });
-    }
-}
-
-#[test]
-fn reservation_admission_fails_closed_on_corrupt_pending_records() {
-    for scenario in 0..3 {
-        with_reservable_vault(U256::from(100), |storage| {
-            stage(&storage, 7, ADD_VAULT, 0);
-            let router = VaultRouterContract::new(storage.clone());
-            let mut record = router.vault_actions.get(U256::from(7)).unwrap().unwrap();
-            router.vault_actions.delete(U256::from(7)).unwrap();
-            match scenario {
-                0 => {} // Dangling pending ID.
-                1 => {
-                    record.kind = 3;
-                    router.vault_actions.create(&record).unwrap();
-                }
-                _ => {
-                    record.vault = vault_to();
-                    router.vault_actions.create(&record).unwrap();
-                    router
-                        .pending_vault_proposals
-                        .write(&vault_to(), U256::from(7))
-                        .unwrap();
-                }
-            }
-            let error = reserve_in(&storage, USD_ISO_CODE).unwrap_err();
-            match scenario {
-                0 => assert_revert::<IVaultRouter::VaultActionNotFound>(&error),
-                1 => assert_revert::<IVaultRouter::InvalidVaultAction>(&error),
-                _ => assert_revert::<IVaultRouter::VaultActionIndexInconsistent>(&error),
-            }
-            assert_eq!(router.reservation_nonce.read().unwrap(), U256::ZERO);
-            assert!(!router.reservations.exists(U256::ONE).unwrap());
-            assert_eq!(
-                router.pending_vault_proposals.read(&vault()).unwrap(),
-                U256::from(7)
-            );
-        });
-    }
-}
-
-#[test]
-fn pending_removal_does_not_block_settlement_of_existing_reservations() {
-    for release in [false, true] {
-        with_reservable_vault(U256::from(100), |storage| {
-            let id = reserve_in(&storage, USD_ISO_CODE).unwrap();
-            stage(&storage, 7, REMOVE_VAULT, 0);
-            assert_revert::<IVaultRouter::ReserveVaultRemovalPending>(
-                &reserve_in(&storage, USD_ISO_CODE).unwrap_err(),
-            );
-            if release {
-                assert_eq!(
-                    runtime::redeem_credis_reservation(
-                        storage.clone(),
-                        id,
-                        U256::ONE,
-                        IVaultRouter::StablecoinTarget::Credis,
-                    )
-                    .unwrap(),
-                    U256::from(10)
-                );
-            } else {
-                assert_eq!(
-                    runtime::cancel_credis_reservation(storage.clone(), cca(), id).unwrap(),
-                    U256::from(100)
-                );
-            }
-            assert!(runtime::credis_reservation_of(&storage, id)
-                .unwrap()
-                .asset
-                .is_zero());
-            assert!(state::vault_action(&storage, U256::from(7)).is_ok());
-        });
-    }
 }
 
 #[test]

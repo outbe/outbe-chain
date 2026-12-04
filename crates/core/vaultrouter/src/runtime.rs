@@ -20,7 +20,6 @@ use crate::precompile::IVaultRouter;
 use crate::schema::VaultRouterContract;
 
 mod calls;
-mod credis_reservation;
 mod rebalance;
 mod stablecoin;
 mod vault_action;
@@ -28,11 +27,6 @@ mod vault_action;
 use calls::{
     asset_iso_code, erc20_approve, erc20_balance_of, erc20_transfer, erc20_transfer_from,
     vault_asset, vault_deposit, vault_owner, vault_preview_withdraw, vault_withdraw,
-};
-pub use credis_reservation::credis_reservation_of;
-pub(crate) use credis_reservation::{
-    cancel_credis_reservation, create_credis_reservation, expire_credis_reservation,
-    redeem_credis_reservation,
 };
 pub(crate) use rebalance::{preview_rebalance, rebalance};
 pub(crate) use stablecoin::{
@@ -147,14 +141,6 @@ pub(crate) fn remove_vault(storage: StorageHandle<'_>, vault: Address) -> Result
     let shares = erc20_balance_of(&storage, vault, SELF)?;
     if !shares.is_zero() {
         return Err(VaultRouterError::ReserveVaultHasShares { vault, shares }.into());
-    }
-    let reservations = contract.vault_open_reservations.read(&vault)?;
-    if reservations != 0 {
-        return Err(VaultRouterError::ReserveVaultHasReservations {
-            vault,
-            reservations,
-        }
-        .into());
     }
     contract.asset_vault_set(asset).remove(&vault)?;
     if contract.asset_vault_set(asset).is_empty()? {
@@ -302,9 +288,9 @@ pub fn shares_balance(storage: &StorageHandle<'_>, vault: Address) -> Result<U25
     erc20_balance_of(storage, vault, SELF)
 }
 
-/// `hasStablecoin`: whether `asset`'s vault could currently fund `amount`. An asset
+/// `hasBalance`: whether `asset`'s vault could currently fund `amount`. An asset
 /// with no vault answers `false` rather than reverting.
-pub fn has_stablecoin(storage: &StorageHandle<'_>, asset: Address, amount: U256) -> Result<bool> {
+pub fn has_balance(storage: &StorageHandle<'_>, asset: Address, amount: U256) -> Result<bool> {
     let contract = VaultRouterContract::new(storage.clone());
     let Some(vault) = contract.first_vault(asset)? else {
         return Ok(false);
@@ -323,19 +309,6 @@ fn withdraw_shares(
     let required = vault_preview_withdraw(storage, vault, amount)?;
     let available = erc20_balance_of(storage, vault, SELF)?;
     Ok((required, available))
-}
-
-/// Rejects a draw of `amount` the router's shares in `vault` cannot cover.
-fn ensure_shares_cover(storage: &StorageHandle<'_>, vault: Address, amount: U256) -> Result<()> {
-    let (required, available) = withdraw_shares(storage, vault, amount)?;
-    if available < required {
-        return Err(VaultRouterError::InsufficientSharesForWithdraw {
-            available,
-            required,
-        }
-        .into());
-    }
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------

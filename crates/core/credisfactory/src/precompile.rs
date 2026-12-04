@@ -1,20 +1,18 @@
-//! Credis factory ABI: issue against a reservation, settle repayments and
-//! let the owner forfeit.
+//! Credis factory ABI: make, fund and cancel a reservation, issue against it, settle
+//! repayments and let the owner forfeit.
 
 use alloy_primitives::{Address, Bytes, U256};
-use alloy_sol_types::SolInterface;
+use alloy_sol_types::{SolCall, SolInterface};
 
 use outbe_core_common::erc::ERC165_INTERFACE_ID;
-use outbe_primitives::dispatch::{dispatch_call, mutate, view};
+use outbe_primitives::dispatch::{
+    dispatch_call, mutate, mutate_payable, mutate_void, reject_value_unless_payable, view,
+    PayableCallContext,
+};
 use outbe_primitives::error::Result;
 use outbe_primitives::storage::StorageHandle;
 
-use crate::runtime;
-
-/// Selectors on this precompile that accept native value. The route table binds
-/// this to the address's `ValuePolicy` at compile time, so a selector added here
-/// without flipping the route fails the build.
-pub const PAYABLE_SELECTORS: &[[u8; 4]] = &[];
+use crate::{reservation, runtime};
 
 #[allow(clippy::too_many_arguments)]
 mod abi {
@@ -22,19 +20,54 @@ mod abi {
 }
 pub use abi::ICredisFactory;
 
+/// Selectors on this precompile that accept native value. `createCredisReservation` takes
+/// the COEN of the CCA. The route table binds this address to `ValuePolicy::Payable`.
+pub const PAYABLE_SELECTORS: &[[u8; 4]] = &[ICredisFactory::createCredisReservationCall::SELECTOR];
+
 pub fn dispatch(
     storage: StorageHandle<'_>,
     data: &[u8],
     caller: Address,
     value: U256,
 ) -> Result<Bytes> {
-    outbe_primitives::dispatch::reject_value(&value)?;
+    reject_value_unless_payable(data, PAYABLE_SELECTORS, &value)?;
     dispatch_call(
         data,
         ICredisFactory::ICredisFactoryCalls::abi_decode,
         |call| {
             use ICredisFactory::ICredisFactoryCalls::*;
             match call {
+                createCredisReservation(c) => mutate_payable(
+                    &storage,
+                    c,
+                    PayableCallContext {
+                        selectors: PAYABLE_SELECTORS,
+                        sender: caller,
+                        value,
+                    },
+                    |sender, c, value| {
+                        reservation::create_credis_reservation(storage.clone(), sender, c, value)
+                    },
+                ),
+                fundCredisReservation(c) => mutate_void(&storage, c, caller, |sender, c| {
+                    reservation::fund_credis_reservation(
+                        storage.clone(),
+                        sender,
+                        c.credisReservationId,
+                    )
+                }),
+                cancelCredisReservation(c) => mutate_void(&storage, c, caller, |sender, c| {
+                    reservation::cancel_credis_reservation(
+                        storage.clone(),
+                        sender,
+                        c.credisReservationId,
+                    )
+                }),
+                getCredisReservation(c) => view(c, |c| {
+                    let record =
+                        reservation::credis_reservation_of(&storage, c.credisReservationId)?;
+                    Ok(record.into())
+                }),
                 issueCredis(c) => mutate(&storage, c, caller, |sender, c| {
                     let (credis_id, amount_minor) = runtime::issue_credis(
                         storage.clone(),

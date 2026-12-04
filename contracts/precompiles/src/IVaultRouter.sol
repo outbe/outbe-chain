@@ -23,33 +23,6 @@ interface IVaultRouter {
         RemoveVault
     }
 
-    struct CredisReservation {
-        address asset;
-        /// @dev In `asset`'s own minor units.
-        uint256 amountMinor;
-        address credisOwner;
-        address cca;
-        address vault;
-        uint64 expiresAt;
-        uint256 gratisMinor;
-        uint256 snapshotId;
-        /// @dev 24-hour VWAP of COEN in `referenceCurrency` at the reservation hour, scale 1e6.
-        uint256 entryPriceMinor;
-        uint256 policyRate;
-        uint16 issuanceCurrency;
-        uint8 assetDecimals;
-        uint16 referenceCurrency;
-        bytes14 seriesId;
-        /// @dev UTC hour of the reservation, 0-23.
-        uint8 subSeries;
-        /// @dev WCOEN the CCA put in for the pledged Gratis, 18 decimals.
-        uint256 wcoenMinor;
-        /// @dev The account of the CCA that gets the stablecoins of the Credis owner.
-        address ccaReceiver;
-        /// @dev The account of the card issuer that gets the escrow.
-        address omnibus;
-    }
-
     error TokenOperationFailed();
     error InvalidStablecoinSource();
     error InvalidStablecoinTarget();
@@ -57,8 +30,6 @@ interface IVaultRouter {
     error ReserveVaultAlreadyAdded();
     error ReserveVaultNotFound();
     error ReserveVaultHasShares(address vault, uint256 shares);
-    error ReserveVaultHasReservations(address vault, uint32 reservations);
-    error ReserveVaultRemovalPending(address vault, uint256 proposalId);
     error ReserveVaultOwnerNotRenounced(address currentOwner);
     error StablecoinSourceNotFound();
     error StablecoinTargetNotFound();
@@ -68,24 +39,11 @@ interface IVaultRouter {
     error RebalanceVaultNotRegistered(address vault);
     error RebalanceInputExceedsMax(uint256 requiredMinor, uint256 maxAssetsToMinor);
     error UnsupportedAssetDecimals(uint8 decimals);
-    error ReservationExists(uint256 id);
-    error ReservationNotFound(uint256 id);
-    error ReservationExpired(uint256 id);
-    error InvalidReservationAmount();
     error ZeroAddress();
-    error Unauthorized();
     error ReceiverNotDeployed();
     error UndecodableReturn(string value);
-    error TimestampOverflow();
     error RouterCallUndecodable(string value);
     error IndexOutOfBounds();
-    error InvalidAsset();
-    error InvalidAssetDecimals();
-    error UnsupportedAssetDecimalsSimple();
-    error InvalidAssetCurrency();
-    error PledgePriceUnavailable();
-    error PolicyRateTooOld();
-    error ReferencePriceUnavailable();
     error AssetVaultsCount();
     error AssetNotRegistered(address asset);
     error CurrencyMismatch(uint16 isoCode);
@@ -100,7 +58,6 @@ interface IVaultRouter {
     error VaultActionNotFound(uint256 proposalId);
     error VaultActionIndexInconsistent(uint256 proposalId);
     error InvalidVaultAction();
-    error DateStep(uint8 kind, uint32 dateKey);
 
     event VaultAdded(uint16 indexed isoCode, address indexed asset, address indexed vault);
     event VaultRemoved(uint16 indexed isoCode, address indexed asset, address indexed vault);
@@ -148,45 +105,6 @@ interface IVaultRouter {
         uint256 mintedShares
     );
 
-    event CredisReservationCreated(
-        uint256 indexed credisReservationId,
-        address indexed owner,
-        address indexed cca,
-        address asset,
-        address vault,
-        uint256 amountMinor,
-        uint256 wcoenMinor,
-        uint256 burnedShares,
-        uint64 expiresAt
-    );
-    event CredisReservationRedeemed(
-        uint256 indexed credisReservationId,
-        address indexed owner,
-        uint256 indexed credisId,
-        address cca,
-        address ccaReceiver,
-        address omnibus,
-        address asset,
-        uint256 amountMinor
-    );
-    event CredisReservationCanceled(
-        uint256 indexed credisReservationId,
-        address indexed owner,
-        address indexed cca,
-        address asset,
-        address vault,
-        uint256 amountMinor,
-        uint256 mintedShares
-    );
-    event CredisReservationExpired(
-        uint256 indexed credisReservationId,
-        address indexed owner,
-        address indexed cca,
-        address asset,
-        address vault,
-        uint256 amountMinor,
-        uint256 mintedShares
-    );
 
     /// @notice Returns the number of assets.
     function assetsCount() external view returns (uint256);
@@ -286,50 +204,8 @@ interface IVaultRouter {
         view
         returns (address assetFrom, address assetTo, uint256 assetsToMinor);
 
-    /// @notice Whether the asset's reserve vault can currently fund a withdrawal of
-    ///         `amountMinor` of `asset`. This checks share coverage only; `createCredisReservation`
-    ///         also rejects pending vault removals. Returns false rather than reverting
-    ///         when `asset` has no vault.
-    function hasStablecoin(address asset, uint256 amountMinor) external view returns (bool sufficient);
-
-    /// @notice Takes the WCOEN for the pledged Gratis from the CCA and redeems `amountMinor` of
-    ///         `asset` from its origin vault into the escrow of the reservation for 15 minutes.
-    ///         Caller must be an active CCA and must have approved the WCOEN to this router.
-    ///         The quote fixes the Gratis quantity and the Credis call terms: `referenceCurrency`,
-    ///         its 24-hour VWAP at the current hour as the entry price, and the issuance
-    ///         currency's policy rate. Reverts if the selected vault has a pending removal vault
-    ///         action, even after its deadline, until the action is cleared or superseded.
-    function createCredisReservation(
-        address owner,
-        address asset,
-        uint256 amountMinor,
-        uint16 referenceCurrency,
-        address ccaReceiver,
-        address omnibus
-    ) external returns (uint256 credisReservationId);
-
-    /// @notice Deletes the reservation, takes `amountMinor` of the asset from the Credis owner to
-    ///         the receiving account of the CCA, sends the WCOEN to the Credis owner and the
-    ///         escrow to the omnibus account. The Credis owner must have approved the asset to
-    ///         this router. Reverts if the reservation is missing or expired.
-    /// @dev Only CredisFactory may call, in the issue of `credisId`.
-    function redeemCredisReservation(uint256 credisReservationId, uint256 credisId)
-        external
-        returns (uint256 amountMinor);
-
-    /// @notice The CCA ends its unused reservation up to `expiresAt`: the WCOEN goes back to the
-    ///         CCA and the escrow to its origin vault. Idempotent. An id that holds nothing
-    ///         returns 0.
-    function cancelCredisReservation(uint256 credisReservationId) external returns (uint256 mintedShares);
-
-    /// @notice Any account ends an unused reservation after `expiresAt`: the WCOEN goes back to
-    ///         the CCA and the escrow to its origin vault. Idempotent. An id that holds nothing
-    ///         returns 0.
-    function expireCredisReservation(uint256 credisReservationId) external returns (uint256 mintedShares);
-
-    /// @notice The reservation held under `credisReservationId`, or a zeroed struct if none.
-    function getCredisReservation(uint256 credisReservationId)
-        external
-        view
-        returns (CredisReservation memory reservation);
+    /// @notice Whether the reserve vault of `asset` can give `amountMinor` at this time. The
+    ///         reader reserves nothing, and a later block can give a different answer. It
+    ///         returns false when `asset` has no vault.
+    function hasBalance(address asset, uint256 amountMinor) external view returns (bool sufficient);
 }

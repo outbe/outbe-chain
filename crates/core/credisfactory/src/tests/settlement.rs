@@ -1,12 +1,10 @@
 //! Repayment and forfeiture of Credis backed by the pledge of a main account.
 use crate::{precompile::ICredisFactory, runtime, tests::*};
-use alloy_primitives::{Address, Bytes, U256};
+use alloy_primitives::{Address, U256};
 use alloy_sol_types::SolCall;
 use outbe_credis::{CredisContract, CredisState};
 use outbe_primitives::storage::StorageHandle;
 use outbe_promislimit::PromisLimitContract;
-use outbe_system_common::addresses::VAULT_ROUTER_ADDRESS;
-use outbe_vaultrouter::VaultRouterContract;
 
 fn unallocated(storage: &StorageHandle<'_>) -> U256 {
     PromisLimitContract::new(storage.clone())
@@ -102,18 +100,13 @@ fn rounded_returns_can_exhaust_collateral_before_repayment_or_forfeiture() {
         let collateral = U256::from(6u64);
         let principal = U256::from(13u64);
         let mut provider = env();
-        provider.stub_sub_call_at_selector(
-            VAULT_ROUTER_ADDRESS,
-            outbe_vaultrouter::precompile::IVaultRouter::redeemCredisReservationCall::SELECTOR,
-            Bytes::from(principal.to_be_bytes::<32>().to_vec()),
-        );
         let id = StorageHandle::enter(&mut provider, |storage| {
             bootstrap(&storage, collateral);
             let reservation_id = seed_reservation(&storage, alice(), principal);
             let mut reservation =
-                outbe_vaultrouter::api::credis_reservation_of(&storage, reservation_id).unwrap();
-            reservation.wcoen_minor = collateral;
-            VaultRouterContract::new(storage.clone())
+                crate::reservation::credis_reservation_of(&storage, reservation_id).unwrap();
+            reservation.collateral_minor = collateral;
+            crate::CredisFactoryContract::new(storage.clone())
                 .reservations
                 .update(&reservation)
                 .unwrap();
@@ -952,7 +945,7 @@ fn issue_at_expires_at_passes_and_a_second_later_fails() {
         bootstrap(&storage, pledge_cost() * U256::from(2u64));
         let late = seed_reservation(&storage, bob(), pledge_stables());
         let on_time = seed_reservation(&storage, alice(), pledge_stables());
-        let expires_at = outbe_vaultrouter::api::credis_reservation_of(&storage, on_time)
+        let expires_at = crate::reservation::credis_reservation_of(&storage, on_time)
             .unwrap()
             .expires_at;
         advance_to(&storage, expires_at);
@@ -976,10 +969,10 @@ fn issue_with_too_little_coen_changes_nothing() {
     StorageHandle::enter(&mut provider, |storage| {
         bootstrap(&storage, pledge_cost() - U256::ONE);
         let id = seed_reservation(&storage, bob(), pledge_stables());
-        let before = outbe_vaultrouter::api::credis_reservation_of(&storage, id).unwrap();
+        let before = crate::reservation::credis_reservation_of(&storage, id).unwrap();
         issue(&storage, id, alice()).unwrap_err();
         assert_eq!(
-            outbe_vaultrouter::api::credis_reservation_of(&storage, id).unwrap(),
+            crate::reservation::credis_reservation_of(&storage, id).unwrap(),
             before
         );
         assert_eq!(view_balance(&storage, alice()), pledge_cost() - U256::ONE);

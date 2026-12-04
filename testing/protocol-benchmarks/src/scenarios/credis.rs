@@ -5,14 +5,14 @@ use alloy_sol_types::SolValue;
 use alloy_sol_types::{sol, SolCall};
 use outbe_credis::CredisContract;
 use outbe_credisfactory::precompile::ICredisFactory;
+use outbe_credisfactory::{CredisFactoryContract, CredisReservation};
 use outbe_oracle::schema::OracleContract;
 use outbe_primitives::storage::{
     gas::PRECOMPILE_BASE_GAS, hashmap::HashMapStorageProvider, StorageHandle,
 };
-use outbe_system_common::addresses::{CREDIS_ADDRESS, PAYNOTE_ADDRESS, VAULT_ROUTER_ADDRESS};
+use outbe_system_common::addresses::{CREDIS_ADDRESS, CREDIS_FACTORY_ADDRESS, PAYNOTE_ADDRESS};
 use outbe_system_common::time::timestamp_to_date_key;
 use outbe_system_common::units::{checked_protocol_to_native, SCALE_1E6_U256};
-use outbe_vaultrouter::{CredisReservation, VaultRouterContract};
 
 use super::support::{capture_execution, elapsed_ns};
 use crate::{
@@ -36,6 +36,8 @@ const ASSET: Address = Address::new([
 sol! {
     interface IERC20Metadata {
         function decimals() external view returns (uint8);
+        function transfer(address to, uint256 amount) external returns (bool);
+        function transferFrom(address from, address to, uint256 amount) external returns (bool);
     }
 }
 
@@ -114,21 +116,26 @@ fn seed_world(storage: StorageHandle<'_>) -> Result<U256, String> {
         .map_err(|error| error.to_string())?;
     let reservation_day = timestamp_to_date_key(CREATED_AT);
 
-    let contract = VaultRouterContract::new(storage.clone());
+    let contract = CredisFactoryContract::new(storage.clone());
     let profile = outbe_credis::config::read(&storage).map_err(|error| error.to_string())?;
     let reservation_id = U256::from(1);
     contract
-        .hold_credis_reservation(&CredisReservation {
+        .reservations
+        .create(&CredisReservation {
             id: reservation_id,
             asset: ASSET,
             amount_minor: pledge_stables(),
-            credis_owner: ALICE,
+            owner: ALICE,
             cca: CCA,
-            vault: Address::repeat_byte(0x77),
             expires_at: CREATED_AT + 15 * 60,
-            gratis_minor: pledge_cost(),
+            collateral_minor: wcoen_minor(),
             snapshot_id: U256::from(17),
             entry_price_minor: oracle_rate(),
+            call_price_minor: outbe_credisfactory::rules::compute_call_price(
+                oracle_rate(),
+                profile.call_rate,
+            )
+            .map_err(|error| error.to_string())?,
             policy_rate: U256::from(43_000),
             issuance_currency: ISSUANCE_ISO,
             asset_decimals: 6,
@@ -142,13 +149,12 @@ fn seed_world(storage: StorageHandle<'_>) -> Result<U256, String> {
             sub_series: outbe_credis::CredisContract::sub_series_of(CREATED_AT),
             call_start_day: outbe_system_common::time::first_full_day(CREATED_AT)
                 .expect("date step"),
-            call_rate: profile.call_rate,
             call_window_seconds: profile.call_window_seconds,
             call_threshold_seconds: profile.call_threshold_seconds,
             call_notice_period_seconds: profile.call_notice_period_seconds,
-            wcoen_minor: wcoen_minor(),
             cca_receiver: CCA,
             omnibus: Address::repeat_byte(0x0b),
+            payer: Address::ZERO,
         })
         .map_err(|error| error.to_string())?;
     Ok(reservation_id)
@@ -172,11 +178,14 @@ impl BenchmarkScenario for CredisScenario {
         provider.set_timestamp(U256::from(CREATED_AT));
         provider.set_block_number(BLOCK_NUMBER);
         provider.enable_sub_call_stub();
-        provider.stub_sub_call_at(
-            VAULT_ROUTER_ADDRESS,
-            Bytes::from(pledge_stables().to_be_bytes::<32>()),
-        );
         provider.stub_sub_call_at(ASSET, iso_word(ISSUANCE_ISO));
+        // The transfers of the payment and of the amount of the vault succeed.
+        for selector in [
+            IERC20Metadata::transferCall::SELECTOR,
+            IERC20Metadata::transferFromCall::SELECTOR,
+        ] {
+            provider.stub_sub_call_at_selector(ASSET, selector, iso_word(1));
+        }
         provider.stub_sub_call_at_selector(
             ASSET,
             IERC20Metadata::decimalsCall::SELECTOR,
@@ -200,6 +209,8 @@ impl BenchmarkScenario for CredisScenario {
                 .into(),
         );
         provider.set_balance(CREDIS_ADDRESS, wcoen_minor());
+        // The escrow holds the COEN of the CCA.
+        provider.set_balance(CREDIS_FACTORY_ADDRESS, wcoen_minor());
         Ok(PreparedCredis {
             provider,
             reservation_id,

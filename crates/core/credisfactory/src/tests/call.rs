@@ -692,9 +692,9 @@ fn open_three(storage: &StorageHandle<'_>) -> Vec<U256> {
 /// day shares a series on.
 fn open_on_fixture_anchor(storage: &StorageHandle<'_>, owner: Address) -> U256 {
     let reservation_id = seed_reservation(storage, owner, pledge_stables());
-    let router = outbe_vaultrouter::VaultRouterContract::new(storage.clone());
+    let router = crate::CredisFactoryContract::new(storage.clone());
     let mut reservation = router.reservations.get(reservation_id).unwrap().unwrap();
-    reservation.entry_price_minor = oracle_rate();
+    reprice(storage, &mut reservation, oracle_rate());
     reservation.series_id = outbe_core_common::series_id::SeriesId::for_pair(
         last_closed_day(now_of(storage)),
         ISSUANCE_ISO,

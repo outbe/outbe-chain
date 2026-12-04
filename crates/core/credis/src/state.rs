@@ -58,20 +58,17 @@ impl<'storage> CredisContract<'storage> {
             .read(&Self::sub_series_key(record.series_id, record.sub_series))
     }
 
-    /// The entry and call price a sub-series sealed, `None` while it is not open.
-    pub fn sub_series_prices(
+    /// The call price a sub-series sealed, `None` while it is not open.
+    pub fn sub_series_call_price(
         &self,
         series_id: SeriesId,
         sub_series: u8,
-    ) -> Result<Option<(U256, U256)>> {
+    ) -> Result<Option<U256>> {
         let key = Self::sub_series_key(series_id, sub_series);
         if self.sub_series_group.read(&key)?.is_zero() {
             return Ok(None);
         }
-        Ok(Some((
-            self.sub_series_entry_price_minor.read(&key)?,
-            self.sub_series_call_price_minor.read(&key)?,
-        )))
+        Ok(Some(self.sub_series_call_price_minor.read(&key)?))
     }
 
     /// Records a new Credis, lists it, puts it in its sub-series and group, and emits the
@@ -218,8 +215,6 @@ impl<'storage> CredisContract<'storage> {
         self.sub_series_number.write(&key, record.sub_series)?;
         self.sub_series_issuance_currency
             .write(&key, record.issuance_currency)?;
-        self.sub_series_entry_price_minor
-            .write(&key, record.entry_price_minor)?;
         self.sub_series_call_price_minor
             .write(&key, record.call_price_minor)
     }

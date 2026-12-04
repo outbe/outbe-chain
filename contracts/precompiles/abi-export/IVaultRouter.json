@@ -89,69 +89,6 @@
   },
   {
     "type": "function",
-    "name": "cancelCredisReservation",
-    "inputs": [
-      {
-        "name": "credisReservationId",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "mintedShares",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "createCredisReservation",
-    "inputs": [
-      {
-        "name": "owner",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "asset",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "amountMinor",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "referenceCurrency",
-        "type": "uint16",
-        "internalType": "uint16"
-      },
-      {
-        "name": "ccaReceiver",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "omnibus",
-        "type": "address",
-        "internalType": "address"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "credisReservationId",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
     "name": "deposit",
     "inputs": [
       {
@@ -205,136 +142,6 @@
   },
   {
     "type": "function",
-    "name": "expireCredisReservation",
-    "inputs": [
-      {
-        "name": "credisReservationId",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "mintedShares",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "getCredisReservation",
-    "inputs": [
-      {
-        "name": "credisReservationId",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "reservation",
-        "type": "tuple",
-        "internalType": "struct IVaultRouter.CredisReservation",
-        "components": [
-          {
-            "name": "asset",
-            "type": "address",
-            "internalType": "address"
-          },
-          {
-            "name": "amountMinor",
-            "type": "uint256",
-            "internalType": "uint256"
-          },
-          {
-            "name": "credisOwner",
-            "type": "address",
-            "internalType": "address"
-          },
-          {
-            "name": "cca",
-            "type": "address",
-            "internalType": "address"
-          },
-          {
-            "name": "vault",
-            "type": "address",
-            "internalType": "address"
-          },
-          {
-            "name": "expiresAt",
-            "type": "uint64",
-            "internalType": "uint64"
-          },
-          {
-            "name": "gratisMinor",
-            "type": "uint256",
-            "internalType": "uint256"
-          },
-          {
-            "name": "snapshotId",
-            "type": "uint256",
-            "internalType": "uint256"
-          },
-          {
-            "name": "entryPriceMinor",
-            "type": "uint256",
-            "internalType": "uint256"
-          },
-          {
-            "name": "policyRate",
-            "type": "uint256",
-            "internalType": "uint256"
-          },
-          {
-            "name": "issuanceCurrency",
-            "type": "uint16",
-            "internalType": "uint16"
-          },
-          {
-            "name": "assetDecimals",
-            "type": "uint8",
-            "internalType": "uint8"
-          },
-          {
-            "name": "referenceCurrency",
-            "type": "uint16",
-            "internalType": "uint16"
-          },
-          {
-            "name": "seriesId",
-            "type": "bytes14",
-            "internalType": "bytes14"
-          },
-          {
-            "name": "subSeries",
-            "type": "uint8",
-            "internalType": "uint8"
-          },
-          {
-            "name": "wcoenMinor",
-            "type": "uint256",
-            "internalType": "uint256"
-          },
-          {
-            "name": "ccaReceiver",
-            "type": "address",
-            "internalType": "address"
-          },
-          {
-            "name": "omnibus",
-            "type": "address",
-            "internalType": "address"
-          }
-        ]
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
     "name": "getVaultAction",
     "inputs": [
       {
@@ -364,7 +171,7 @@
   },
   {
     "type": "function",
-    "name": "hasStablecoin",
+    "name": "hasBalance",
     "inputs": [
       {
         "name": "asset",
@@ -453,30 +260,6 @@
     "outputs": [
       {
         "name": "assetsToMinor",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "redeemCredisReservation",
-    "inputs": [
-      {
-        "name": "credisReservationId",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "credisId",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "amountMinor",
         "type": "uint256",
         "internalType": "uint256"
       }
@@ -695,220 +478,6 @@
       }
     ],
     "stateMutability": "nonpayable"
-  },
-  {
-    "type": "event",
-    "name": "CredisReservationCanceled",
-    "inputs": [
-      {
-        "name": "credisReservationId",
-        "type": "uint256",
-        "indexed": true,
-        "internalType": "uint256"
-      },
-      {
-        "name": "owner",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "cca",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "asset",
-        "type": "address",
-        "indexed": false,
-        "internalType": "address"
-      },
-      {
-        "name": "vault",
-        "type": "address",
-        "indexed": false,
-        "internalType": "address"
-      },
-      {
-        "name": "amountMinor",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      },
-      {
-        "name": "mintedShares",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
-    "name": "CredisReservationCreated",
-    "inputs": [
-      {
-        "name": "credisReservationId",
-        "type": "uint256",
-        "indexed": true,
-        "internalType": "uint256"
-      },
-      {
-        "name": "owner",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "cca",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "asset",
-        "type": "address",
-        "indexed": false,
-        "internalType": "address"
-      },
-      {
-        "name": "vault",
-        "type": "address",
-        "indexed": false,
-        "internalType": "address"
-      },
-      {
-        "name": "amountMinor",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      },
-      {
-        "name": "wcoenMinor",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      },
-      {
-        "name": "burnedShares",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      },
-      {
-        "name": "expiresAt",
-        "type": "uint64",
-        "indexed": false,
-        "internalType": "uint64"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
-    "name": "CredisReservationExpired",
-    "inputs": [
-      {
-        "name": "credisReservationId",
-        "type": "uint256",
-        "indexed": true,
-        "internalType": "uint256"
-      },
-      {
-        "name": "owner",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "cca",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "asset",
-        "type": "address",
-        "indexed": false,
-        "internalType": "address"
-      },
-      {
-        "name": "vault",
-        "type": "address",
-        "indexed": false,
-        "internalType": "address"
-      },
-      {
-        "name": "amountMinor",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      },
-      {
-        "name": "mintedShares",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
-    "name": "CredisReservationRedeemed",
-    "inputs": [
-      {
-        "name": "credisReservationId",
-        "type": "uint256",
-        "indexed": true,
-        "internalType": "uint256"
-      },
-      {
-        "name": "owner",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "credisId",
-        "type": "uint256",
-        "indexed": true,
-        "internalType": "uint256"
-      },
-      {
-        "name": "cca",
-        "type": "address",
-        "indexed": false,
-        "internalType": "address"
-      },
-      {
-        "name": "ccaReceiver",
-        "type": "address",
-        "indexed": false,
-        "internalType": "address"
-      },
-      {
-        "name": "omnibus",
-        "type": "address",
-        "indexed": false,
-        "internalType": "address"
-      },
-      {
-        "name": "asset",
-        "type": "address",
-        "indexed": false,
-        "internalType": "address"
-      },
-      {
-        "name": "amountMinor",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
   },
   {
     "type": "event",
@@ -1302,22 +871,6 @@
   },
   {
     "type": "error",
-    "name": "DateStep",
-    "inputs": [
-      {
-        "name": "kind",
-        "type": "uint8",
-        "internalType": "uint8"
-      },
-      {
-        "name": "dateKey",
-        "type": "uint32",
-        "internalType": "uint32"
-      }
-    ]
-  },
-  {
-    "type": "error",
     "name": "IndexOutOfBounds",
     "inputs": []
   },
@@ -1344,27 +897,7 @@
   },
   {
     "type": "error",
-    "name": "InvalidAsset",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "InvalidAssetCurrency",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "InvalidAssetDecimals",
-    "inputs": []
-  },
-  {
-    "type": "error",
     "name": "InvalidRebalanceAmount",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "InvalidReservationAmount",
     "inputs": []
   },
   {
@@ -1385,16 +918,6 @@
   {
     "type": "error",
     "name": "OracleUnavailable",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "PledgePriceUnavailable",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "PolicyRateTooOld",
     "inputs": []
   },
   {
@@ -1431,62 +954,8 @@
   },
   {
     "type": "error",
-    "name": "ReferencePriceUnavailable",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "ReservationExists",
-    "inputs": [
-      {
-        "name": "id",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ]
-  },
-  {
-    "type": "error",
-    "name": "ReservationExpired",
-    "inputs": [
-      {
-        "name": "id",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ]
-  },
-  {
-    "type": "error",
-    "name": "ReservationNotFound",
-    "inputs": [
-      {
-        "name": "id",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ]
-  },
-  {
-    "type": "error",
     "name": "ReserveVaultAlreadyAdded",
     "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "ReserveVaultHasReservations",
-    "inputs": [
-      {
-        "name": "vault",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "reservations",
-        "type": "uint32",
-        "internalType": "uint32"
-      }
-    ]
   },
   {
     "type": "error",
@@ -1522,22 +991,6 @@
         "name": "currentOwner",
         "type": "address",
         "internalType": "address"
-      }
-    ]
-  },
-  {
-    "type": "error",
-    "name": "ReserveVaultRemovalPending",
-    "inputs": [
-      {
-        "name": "vault",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "proposalId",
-        "type": "uint256",
-        "internalType": "uint256"
       }
     ]
   },
@@ -1596,17 +1049,7 @@
   },
   {
     "type": "error",
-    "name": "TimestampOverflow",
-    "inputs": []
-  },
-  {
-    "type": "error",
     "name": "TokenOperationFailed",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "Unauthorized",
     "inputs": []
   },
   {
@@ -1630,11 +1073,6 @@
         "internalType": "uint8"
       }
     ]
-  },
-  {
-    "type": "error",
-    "name": "UnsupportedAssetDecimalsSimple",
-    "inputs": []
   },
   {
     "type": "error",

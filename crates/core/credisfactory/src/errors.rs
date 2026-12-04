@@ -1,7 +1,7 @@
 //! Error types for the CredisFactory precompile.
 
 use crate::precompile::ICredisFactory;
-use alloy_primitives::Bytes;
+use alloy_primitives::{Bytes, U256};
 use alloy_sol_types::SolError;
 use outbe_primitives::error::PrecompileError;
 use thiserror::Error;
@@ -64,6 +64,32 @@ pub enum CredisFactoryError {
     CredisChangedDuringPayment,
     #[error("forfeiture collateral mismatch")]
     ForfeitureCollateralMismatch,
+    #[error("zero address")]
+    ZeroAddress,
+    #[error("asset has no code")]
+    InvalidAsset,
+    #[error("unsupported asset decimals")]
+    UnsupportedAssetDecimals,
+    #[error("no COEN price in the issuance currency")]
+    CollateralPriceUnavailable,
+    #[error("no COEN price in the reference currency")]
+    ReferencePriceUnavailable,
+    #[error("policy rate too old")]
+    PolicyRateTooOld,
+    #[error("timestamp overflow")]
+    TimestampOverflow,
+    #[error("reservation id overflow")]
+    ReservationIdOverflow,
+    #[error("value {sent} is below the COEN quantity {required}")]
+    CollateralValueTooLow { required: U256, sent: U256 },
+    #[error("reservation already holds a payment")]
+    ReservationAlreadyFunded,
+    #[error("only the CCA of the reservation can cancel it until it expires")]
+    NotReservationCca,
+    #[error("asset token call failed")]
+    TokenCallFailed,
+    #[error("asset transfer amount mismatch")]
+    TransferAmountMismatch,
 }
 
 fn revert_with<E: SolError>(error: E) -> PrecompileError {
@@ -125,6 +151,29 @@ impl From<CredisFactoryError> for PrecompileError {
             CredisFactoryError::ForfeitureCollateralMismatch => {
                 revert_with(I::ForfeitureCollateralMismatch {})
             }
+            CredisFactoryError::ZeroAddress => revert_with(I::ZeroAddress {}),
+            CredisFactoryError::InvalidAsset => revert_with(I::InvalidAsset {}),
+            CredisFactoryError::UnsupportedAssetDecimals => {
+                revert_with(I::UnsupportedAssetDecimals {})
+            }
+            CredisFactoryError::CollateralPriceUnavailable => {
+                revert_with(I::CollateralPriceUnavailable {})
+            }
+            CredisFactoryError::ReferencePriceUnavailable => {
+                revert_with(I::ReferencePriceUnavailable {})
+            }
+            CredisFactoryError::PolicyRateTooOld => revert_with(I::PolicyRateTooOld {}),
+            CredisFactoryError::TimestampOverflow => revert_with(I::TimestampOverflow {}),
+            CredisFactoryError::ReservationIdOverflow => revert_with(I::ReservationIdOverflow {}),
+            CredisFactoryError::CollateralValueTooLow { required, sent } => {
+                revert_with(I::CollateralValueTooLow { required, sent })
+            }
+            CredisFactoryError::ReservationAlreadyFunded => {
+                revert_with(I::ReservationAlreadyFunded {})
+            }
+            CredisFactoryError::NotReservationCca => revert_with(I::NotReservationCca {}),
+            CredisFactoryError::TokenCallFailed => revert_with(I::TokenCallFailed {}),
+            CredisFactoryError::TransferAmountMismatch => revert_with(I::TransferAmountMismatch {}),
         }
     }
 }

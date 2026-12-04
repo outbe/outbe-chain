@@ -30,6 +30,81 @@ interface ICredisFactory {
     error CannotForfeitInIssueBlock();
     error CannotFullySettleInIssueBlock();
     error SettlementAssetNotAllowed();
+    error ZeroAddress();
+    error InvalidAsset();
+    error UnsupportedAssetDecimals();
+    error CollateralPriceUnavailable();
+    error ReferencePriceUnavailable();
+    error PolicyRateTooOld();
+    error TimestampOverflow();
+    error ReservationIdOverflow();
+    /// The value of `createCredisReservation` is below the COEN quantity.
+    error CollateralValueTooLow(uint256 required, uint256 sent);
+    error ReservationAlreadyFunded();
+    /// Until `expiresAt`, only the CCA of the reservation can cancel it.
+    error NotReservationCca();
+    error TokenCallFailed();
+    error TransferAmountMismatch();
+
+    /// One Credis reservation. It fixes every term of its Credis. This factory holds its
+    /// escrow: `amountMinor` of `asset` from the vault, `collateralMinor` of native COEN
+    /// from the CCA and, once `payer` is set, the payment of `amountMinor` of `asset`.
+    struct CredisReservation {
+        /// The account that made the reservation.
+        address cca;
+        /// The main account. It becomes the owner of the Credis.
+        address owner;
+        address asset;
+        /// In the minor units of `asset`.
+        uint256 amountMinor;
+        /// The COEN quantity in native units (18 decimals): the COEN of the CCA, and the
+        /// collateral of the Credis at the issue.
+        uint256 collateralMinor;
+        uint16 issuanceCurrency;
+        uint16 referenceCurrency;
+        /// VWAP of COEN in `referenceCurrency` at the reservation, scale 1e6.
+        uint256 entryPriceMinor;
+        /// The call price of the series, scale 1e6.
+        uint256 callPriceMinor;
+        uint256 policyRate;
+        uint8 assetDecimals;
+        uint256 snapshotId;
+        bytes14 seriesId;
+        /// The UTC hour of the reservation, 0-23.
+        uint8 subSeries;
+        /// The account of the CCA that gets the payment.
+        address ccaReceiver;
+        /// The account of the card issuer that gets the amount of the vault.
+        address omnibus;
+        uint64 expiresAt;
+        /// The sender of `fundCredisReservation`. Zero while the escrow holds no payment.
+        address payer;
+    }
+
+    event CredisReservationCreated(
+        uint256 indexed credisReservationId,
+        address indexed owner,
+        address indexed cca,
+        address asset,
+        uint256 amountMinor,
+        uint256 collateralMinor,
+        uint64 expiresAt
+    );
+    event CredisReservationFunded(
+        uint256 indexed credisReservationId, address indexed payer, address asset, uint256 amountMinor
+    );
+    event CredisReservationCanceled(
+        uint256 indexed credisReservationId,
+        address indexed owner,
+        address indexed cca,
+        address asset,
+        uint256 amountMinor,
+        uint256 collateralMinor
+    );
+    /// The issue of `credisId` used the reservation. `payer` paid the payment.
+    event CredisReservationIssued(
+        uint256 indexed credisReservationId, uint256 indexed credisId, address indexed payer
+    );
 
     event CredisSeriesOpened(
         bytes14 indexed seriesId,
@@ -61,9 +136,39 @@ interface ICredisFactory {
         uint256 forfeitedAmountMinor
     );
 
+    /// An active CCA fixes the terms of one Credis for `owner`, for 900 seconds. The value of
+    /// the command is the COEN of the CCA, as a maximum: this factory takes exactly the COEN
+    /// quantity of the quote and returns the rest to the sender. A value below the quantity
+    /// reverts. The reserve vault of `asset` gives `amountMinor` into the escrow. The quote
+    /// fixes the COEN quantity, the entry price and the call price in `referenceCurrency`,
+    /// and the policy rate of the currency of `asset`.
+    function createCredisReservation(
+        address owner,
+        address asset,
+        uint256 amountMinor,
+        uint16 referenceCurrency,
+        address ccaReceiver,
+        address omnibus
+    ) external payable returns (uint256 credisReservationId);
+    /// The sender pays the payment of the reservation into the escrow, ahead of the issue:
+    /// exactly its `amountMinor` of its asset. The sender must have approved this factory.
+    /// One reservation takes one payment. Reverts after `expiresAt`.
+    function fundCredisReservation(uint256 credisReservationId) external;
+    /// End an unused reservation: its CCA at any time, any address after `expiresAt`. The
+    /// COEN goes back to the CCA, the amount of the vault to the vault and the payment to
+    /// its payer, all or none.
+    function cancelCredisReservation(uint256 credisReservationId) external;
+    /// The reservation held under `credisReservationId`, or a zeroed struct if none.
+    function getCredisReservation(uint256 credisReservationId)
+        external
+        view
+        returns (CredisReservation memory reservation);
+
     /// Issue the Credis of the reservation with every term it fixed, the call terms included.
-    /// The caller must be its Credis owner and must have approved the amount of the asset to
-    /// the VaultRouter. `payNoteProof` is an `outbe.paynote` spend proof of a native COEN
+    /// The caller must be the owner that the reservation names. If the reservation holds no
+    /// payment, the caller pays it and must have approved the amount of the asset to this
+    /// factory. The payment goes to the receiving account of the CCA, the COEN of the CCA to
+    /// the caller and the amount of the vault to the omnibus account. `payNoteProof` is an `outbe.paynote` spend proof of a native COEN
     /// note. It must spend exactly the collateral of the reservation, and its context must
     /// be the canonical BN254 element of
     /// `keccak256(0x06 || bytes32(credisReservationId) || bytes32(collateral) || bytes32(0))`.

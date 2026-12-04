@@ -24,8 +24,6 @@ pub enum VaultRouterError {
     TokenOperationFailed,
     #[error("zero address")]
     ZeroAddress,
-    #[error("unauthorized")]
-    Unauthorized,
     #[error("invalid stablecoin source")]
     InvalidStablecoinSource,
     #[error("invalid stablecoin target")]
@@ -38,10 +36,6 @@ pub enum VaultRouterError {
     ReserveVaultNotFound,
     #[error("reserve vault has router shares: vault={vault}, shares={shares}")]
     ReserveVaultHasShares { vault: Address, shares: U256 },
-    #[error("reserve vault holds the escrow of open reservations: vault={vault}, reservations={reservations}")]
-    ReserveVaultHasReservations { vault: Address, reservations: u32 },
-    #[error("reserve vault removal pending: vault={vault}, proposal_id={proposal_id}")]
-    ReserveVaultRemovalPending { vault: Address, proposal_id: U256 },
     #[error("reserve vault owner not renounced: {0}")]
     ReserveVaultOwnerNotRenounced(Address),
     #[error("stablecoin source not found")]
@@ -64,43 +58,10 @@ pub enum VaultRouterError {
     RebalanceInputExceedsMax { required: U256, max_amount_to: U256 },
     #[error("unsupported asset decimals: {0}")]
     UnsupportedAssetDecimals(u8),
-    #[error("invalid reservation amount")]
-    InvalidReservationAmount,
-    #[error("reservation exists: {0}")]
-    ReservationExists(U256),
-    #[error("reservation not found: {0}")]
-    ReservationNotFound(U256),
-    #[error("reservation expired: {0}")]
-    ReservationExpired(U256),
-    #[error("block timestamp does not fit unix seconds")]
-    TimestampOverflow,
     #[error("{0} undecodable")]
     RouterCallUndecodable(&'static str),
     #[error("index out of bounds")]
     IndexOutOfBounds,
-    #[error("invalid asset")]
-    InvalidAsset,
-    #[error("invalid asset decimals")]
-    InvalidAssetDecimals,
-    #[error("unsupported asset decimals")]
-    UnsupportedAssetDecimalsSimple,
-    #[error("invalid asset currency")]
-    InvalidAssetCurrency,
-    #[error("pledge price unavailable")]
-    PledgePriceUnavailable,
-    #[error("policy rate is older than the maximum rate age")]
-    PolicyRateTooOld,
-    #[error("reference price unavailable")]
-    ReferencePriceUnavailable,
-    #[error("date step kind {kind} from date key {date_key}")]
-    DateStep { kind: u8, date_key: u32 },
-}
-
-pub(crate) fn date_step_error(err: outbe_system_common::time::TimeError) -> PrecompileError {
-    match err.date_step() {
-        Some((kind, date_key)) => VaultRouterError::DateStep { kind, date_key }.into(),
-        None => PrecompileError::Fatal(err.to_string()),
-    }
 }
 
 /// Reverts with the ABI encoding of a declared `IVaultRouter` error.
@@ -136,19 +97,6 @@ impl From<VaultRouterError> for PrecompileError {
             VaultRouterError::ReserveVaultHasShares { vault, shares } => {
                 revert_with(I::ReserveVaultHasShares { vault, shares })
             }
-            VaultRouterError::ReserveVaultHasReservations {
-                vault,
-                reservations,
-            } => revert_with(I::ReserveVaultHasReservations {
-                vault,
-                reservations,
-            }),
-            VaultRouterError::ReserveVaultRemovalPending { vault, proposal_id } => {
-                revert_with(I::ReserveVaultRemovalPending {
-                    vault,
-                    proposalId: proposal_id,
-                })
-            }
             VaultRouterError::ReserveVaultOwnerNotRenounced(current_owner) => {
                 revert_with(I::ReserveVaultOwnerNotRenounced {
                     currentOwner: current_owner,
@@ -182,40 +130,17 @@ impl From<VaultRouterError> for PrecompileError {
             VaultRouterError::UnsupportedAssetDecimals(decimals) => {
                 revert_with(I::UnsupportedAssetDecimals { decimals })
             }
-            VaultRouterError::ReservationExists(id) => revert_with(I::ReservationExists { id }),
-            VaultRouterError::ReservationNotFound(id) => revert_with(I::ReservationNotFound { id }),
-            VaultRouterError::ReservationExpired(id) => revert_with(I::ReservationExpired { id }),
-            VaultRouterError::InvalidReservationAmount => {
-                revert_with(I::InvalidReservationAmount {})
-            }
             VaultRouterError::ZeroAddress => revert_with(I::ZeroAddress {}),
-            VaultRouterError::Unauthorized => revert_with(I::Unauthorized {}),
             VaultRouterError::ReceiverNotDeployed => revert_with(I::ReceiverNotDeployed {}),
             VaultRouterError::UndecodableReturn(value) => revert_with(I::UndecodableReturn {
                 value: value.to_string(),
             }),
-            VaultRouterError::TimestampOverflow => revert_with(I::TimestampOverflow {}),
             VaultRouterError::RouterCallUndecodable(value) => {
                 revert_with(I::RouterCallUndecodable {
                     value: value.to_string(),
                 })
             }
             VaultRouterError::IndexOutOfBounds => revert_with(I::IndexOutOfBounds {}),
-            VaultRouterError::InvalidAsset => revert_with(I::InvalidAsset {}),
-            VaultRouterError::InvalidAssetDecimals => revert_with(I::InvalidAssetDecimals {}),
-            VaultRouterError::UnsupportedAssetDecimalsSimple => {
-                revert_with(I::UnsupportedAssetDecimalsSimple {})
-            }
-            VaultRouterError::InvalidAssetCurrency => revert_with(I::InvalidAssetCurrency {}),
-            VaultRouterError::PledgePriceUnavailable => revert_with(I::PledgePriceUnavailable {}),
-            VaultRouterError::PolicyRateTooOld => revert_with(I::PolicyRateTooOld {}),
-            VaultRouterError::ReferencePriceUnavailable => {
-                revert_with(I::ReferencePriceUnavailable {})
-            }
-            VaultRouterError::DateStep { kind, date_key } => revert_with(I::DateStep {
-                kind,
-                dateKey: date_key,
-            }),
         }
     }
 }

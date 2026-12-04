@@ -1,6 +1,9 @@
 //! Credis factory precompile (`0x1009`). Runs the steps of a Credis. Its collateral is
 //! native COEN that the Credis module holds:
 //!
+//! - `createCredisReservation` fixes the terms of one Credis. The factory holds its escrow:
+//!   the amount of the vault, the COEN of the CCA and, after `fundCredisReservation`, the
+//!   payment. `cancelCredisReservation` returns the three.
 //! - `issueCredis` issues the Credis of a reservation. A PayNote spend moves the collateral
 //!   to the Credis module.
 //! - `settleCredis` applies fee-first payments and sends the freed collateral to the owner.
@@ -17,11 +20,16 @@ pub mod close;
 pub mod errors;
 pub mod hooks;
 pub mod precompile;
+pub mod reservation;
 pub mod rules;
 pub mod runtime;
+pub mod schema;
 mod sol_ext;
+mod state;
+mod token;
 
 pub use hooks::CredisFactoryModule;
+pub use schema::{CredisFactoryContract, CredisReservation};
 
 #[cfg(test)]
 mod tests;

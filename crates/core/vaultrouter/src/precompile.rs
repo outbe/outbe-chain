@@ -120,35 +120,8 @@ pub fn dispatch(
 
             // --- views over external state ---
             sharesBalance(c) => view(c, |c| runtime::shares_balance(&storage, c.vault)),
-            hasStablecoin(c) => view(c, |c| {
-                runtime::has_stablecoin(&storage, c.asset, c.amountMinor)
-            }),
-            getCredisReservation(c) => view(c, |c| {
-                let record = runtime::credis_reservation_of(&storage, c.credisReservationId)?;
-                Ok(record.into())
-            }),
-
-            // --- reservations ---
-            createCredisReservation(c) => mutate(&storage, c, caller, |sender, c| {
-                runtime::create_credis_reservation(storage.clone(), sender, c)
-            }),
-            redeemCredisReservation(c) => mutate(&storage, c, caller, |sender, c| {
-                if sender != outbe_system_common::addresses::CREDIS_FACTORY_ADDRESS {
-                    return Err(crate::errors::VaultRouterError::Unauthorized.into());
-                }
-                let target = runtime::registered_stablecoin_target(&storage, sender)?;
-                runtime::redeem_credis_reservation(
-                    storage.clone(),
-                    c.credisReservationId,
-                    c.credisId,
-                    target,
-                )
-            }),
-            cancelCredisReservation(c) => mutate(&storage, c, caller, |sender, c| {
-                runtime::cancel_credis_reservation(storage.clone(), sender, c.credisReservationId)
-            }),
-            expireCredisReservation(c) => mutate(&storage, c, caller, |_, c| {
-                runtime::expire_credis_reservation(storage.clone(), c.credisReservationId)
+            hasBalance(c) => view(c, |c| {
+                runtime::has_balance(&storage, c.asset, c.amountMinor)
             }),
 
             // --- rebalance (CCA-gated; caller supplies the destination asset) ---

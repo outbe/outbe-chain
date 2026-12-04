@@ -55,7 +55,8 @@ pub struct IssueCredisParams {
     /// UTC hour of the reservation, 0-23.
     pub sub_series: u8,
     pub call_start_day: u32,
-    pub call_rate: u16,
+    /// The call price of the series, scale 1e6.
+    pub call_price_minor: U256,
     pub call_window_seconds: u32,
     pub call_threshold_seconds: u32,
     pub call_notice_period_seconds: u32,
@@ -116,10 +117,13 @@ pub fn issue(credis: &mut CredisContract<'_>, mut params: IssueCredisParams) -> 
     }
     if params.call_window_seconds == 0 {
         let call_terms = outbe_credis::config::read(&credis.storage)?;
-        params.call_rate = call_terms.call_rate;
         params.call_window_seconds = call_terms.call_window_seconds;
         params.call_threshold_seconds = call_terms.call_threshold_seconds;
         params.call_notice_period_seconds = call_terms.call_notice_period_seconds;
+    }
+    if params.call_price_minor.is_zero() {
+        let call_rate = outbe_credis::config::read(&credis.storage)?.call_rate;
+        params.call_price_minor = compute_call_price(params.entry_price_minor, call_rate)?;
     }
     let (id, _) = issue_in_series(credis, params)?;
     Ok(id)
@@ -137,6 +141,7 @@ pub fn issue_in_series(
             params.amount_minor,
             params.collateral_minor,
             params.entry_price_minor,
+            params.call_price_minor,
         ];
         if terms.iter().any(U256::is_zero) {
             return Err(CredisFactoryError::ZeroIssueTerm.into());
@@ -147,15 +152,12 @@ pub fn issue_in_series(
 
         let series_id = params.series_id;
         let call_start_day = params.call_start_day;
-        // An open sub-series keeps the prices its first Credis sealed.
-        let (entry_price_minor, call_price_minor) =
-            match credis.sub_series_prices(series_id, params.sub_series)? {
-                Some(prices) => prices,
-                None => (
-                    params.entry_price_minor,
-                    compute_call_price(params.entry_price_minor, params.call_rate)?,
-                ),
-            };
+        // Each Credis keeps its own entry price. An open sub-series keeps the call price
+        // that its first Credis sealed.
+        let entry_price_minor = params.entry_price_minor;
+        let call_price_minor = credis
+            .sub_series_call_price(series_id, params.sub_series)?
+            .unwrap_or(params.call_price_minor);
 
         let credis_id =
             CredisContract::generate_credis_id(series_id, params.owner, storage.block_number()?);

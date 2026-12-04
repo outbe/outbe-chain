@@ -5,7 +5,6 @@ use outbe_credis::CredisContract;
 use outbe_primitives::storage::StorageHandle;
 use outbe_promislimit::PromisLimitContract;
 use outbe_system_common::addresses::CREDIS_ADDRESS;
-use outbe_vaultrouter::VaultRouterContract;
 
 fn expect_issue_error(
     storage: &StorageHandle<'_>,
@@ -40,7 +39,7 @@ fn the_owner_issues_the_credis_with_one_command() {
         );
         assert_eq!(view_pledged(&storage, alice()), U256::ZERO);
 
-        let reservation = outbe_vaultrouter::api::credis_reservation_of(&storage, id).unwrap();
+        let reservation = crate::reservation::credis_reservation_of(&storage, id).unwrap();
         let (credis_id, amount) = issue(&storage, id, alice()).unwrap();
         assert_eq!(amount, reservation.amount_minor);
         assert_eq!(view_balance(&storage, alice()), pledge_cost());
@@ -227,9 +226,9 @@ fn issuance_uses_reserved_terms_across_midnight_and_oracle_changes() {
         let midnight = (CREATED_AT / DAY + 1) * DAY;
         advance_to(&storage, midnight - 300);
         let id = seed_reservation(&storage, alice(), pledge_stables());
-        let mut reservation = outbe_vaultrouter::api::credis_reservation_of(&storage, id).unwrap();
-        reservation.entry_price_minor = U256::from(2_500_000u64);
-        VaultRouterContract::new(storage.clone())
+        let mut reservation = crate::reservation::credis_reservation_of(&storage, id).unwrap();
+        reprice(&storage, &mut reservation, U256::from(2_500_000u64));
+        crate::CredisFactoryContract::new(storage.clone())
             .reservations
             .update(&reservation)
             .unwrap();
@@ -243,7 +242,7 @@ fn issuance_uses_reserved_terms_across_midnight_and_oracle_changes() {
         let (credis_id, principal) = issue(&storage, id, alice()).unwrap();
         let record = CredisContract::new(storage).get_credis(credis_id).unwrap();
         assert_eq!(principal, reservation.amount_minor);
-        assert_eq!(record.collateral_minor, reservation.wcoen_minor);
+        assert_eq!(record.collateral_minor, reservation.collateral_minor);
         assert_eq!(record.entry_price_minor, reservation.entry_price_minor);
         assert_eq!(record.reference_currency, reservation.reference_currency);
         assert_eq!(record.policy_rate, reservation.policy_rate);
@@ -277,11 +276,11 @@ fn credis_series_lifecycle_emits_open_issue_settle_call_close_and_forfeit_events
      -> (U256, outbe_core_common::series_id::SeriesId) {
         let reservation_id = seed_reservation(storage, who, pledge_stables());
         let mut reservation =
-            outbe_vaultrouter::api::credis_reservation_of(storage, reservation_id).unwrap();
+            crate::reservation::credis_reservation_of(storage, reservation_id).unwrap();
         if let Some(series_id) = shared_series {
             reservation.series_id = series_id;
-            reservation.entry_price_minor = oracle_rate();
-            VaultRouterContract::new(storage.clone())
+            reprice(storage, &mut reservation, oracle_rate());
+            crate::CredisFactoryContract::new(storage.clone())
                 .reservations
                 .update(&reservation)
                 .unwrap();

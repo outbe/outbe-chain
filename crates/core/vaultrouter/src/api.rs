@@ -65,32 +65,6 @@ pub fn asset_vaults_count(storage: &StorageHandle<'_>, asset: Address) -> Result
         .map_err(|_| VaultRouterError::RouterCallUndecodable("assetVaultsCount").into())
 }
 
-/// Direct storage read of a reservation. Same-process precompiles use this
-/// rather than a staticcall so tests sharing the provider can seed and inspect
-/// holds without routing through the EVM stub.
-pub fn credis_reservation_of(
-    storage: &StorageHandle<'_>,
-    id: U256,
-) -> Result<crate::schema::CredisReservation> {
-    crate::runtime::credis_reservation_of(storage, id)
-}
-
-/// `redeemCredisReservation`: at the issue of `credis_id`, move the reservation's assets
-/// through an EVM sub-call to the vault router. Returns the amount.
-pub fn redeem_credis_reservation(
-    storage: &StorageHandle<'_>,
-    id: U256,
-    credis_id: U256,
-) -> Result<U256> {
-    call_router(
-        storage,
-        IVaultRouter::redeemCredisReservationCall {
-            credisReservationId: id,
-            credisId: credis_id,
-        },
-    )
-}
-
 /// `withdraw`: redeem `amount` of `asset` from its reserve vault and transfer
 /// it to `receiver` via an EVM sub-call to the vault router. Returns the
 /// burned shares.

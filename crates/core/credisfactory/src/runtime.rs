@@ -2,7 +2,9 @@
 use crate::{
     errors::CredisFactoryError,
     precompile::ICredisFactory,
+    schema::{CredisFactoryContract, CredisReservation},
     sol_ext::{IReferenceCurrency, IERC20},
+    token,
 };
 use alloy_primitives::{Address, U256};
 use alloy_sol_types::SolCall;
@@ -13,7 +15,6 @@ use crate::rules::{self, Forfeit, IssueCredisParams};
 use outbe_credis::precompile::ICredis;
 use outbe_primitives::{error::Result, storage::StorageHandle};
 use outbe_system_common::addresses::{CREDIS_ADDRESS, CREDIS_FACTORY_ADDRESS};
-use outbe_vaultrouter::CredisReservation;
 
 /// The caller's live reservation. Returns it with the block time.
 fn live_reservation(
@@ -21,11 +22,9 @@ fn live_reservation(
     caller: Address,
     reservation_id: U256,
 ) -> Result<(CredisReservation, u64)> {
-    let r = outbe_vaultrouter::api::credis_reservation_of(storage, reservation_id)?;
+    let r = CredisFactoryContract::new(storage.clone()).reservation(reservation_id)?;
     let now = storage.now_secs()?;
-    let error = if r.asset.is_zero() {
-        CredisFactoryError::ReservationNotFound
-    } else if r.credis_owner != caller {
+    let error = if r.owner != caller {
         CredisFactoryError::ReservationOwnerMismatch
     } else if now > r.expires_at {
         CredisFactoryError::ReservationExpired
@@ -55,7 +54,8 @@ fn ensure_asset_metadata(storage: &StorageHandle<'_>, r: &CredisReservation) -> 
 /// The owner issues the Credis of its reservation. The collateral is native COEN from a
 /// PayNote: `paynote_proof` spends exactly the collateral of the reservation, and the pool
 /// moves it to the Credis module. Every term, the call terms included, comes from the
-/// reservation.
+/// reservation. The same step moves the payment to the receiving account of the CCA, the COEN
+/// of the CCA to the owner and the amount of the vault to the omnibus account.
 pub fn issue_credis(
     storage: StorageHandle<'_>,
     caller: Address,
@@ -85,14 +85,13 @@ pub(crate) fn issue_reserved(
         let (r, now) = live_reservation(&storage, caller, reservation_id)?;
         outbe_ccaregistry::api::require_active_cca(&storage, r.cca)?;
         ensure_asset_metadata(&storage, &r)?;
-        // The collateral is the COEN quantity of the reservation, with 18 decimals.
-        let collateral_minor = r.wcoen_minor;
+        let collateral_minor = r.collateral_minor;
         take_collateral(&storage, collateral_minor)?;
         let mut credis = CredisContract::new(storage.clone());
         let (id, newly_opened) = rules::issue_in_series(
             &mut credis,
             IssueCredisParams {
-                owner: r.credis_owner,
+                owner: r.owner,
                 cca: r.cca,
                 asset: r.asset,
                 asset_decimals: r.asset_decimals,
@@ -106,17 +105,38 @@ pub(crate) fn issue_reserved(
                 series_id: r.series_id,
                 sub_series: r.sub_series,
                 call_start_day: r.call_start_day,
-                call_rate: r.call_rate,
+                call_price_minor: r.call_price_minor,
                 call_window_seconds: r.call_window_seconds,
                 call_threshold_seconds: r.call_threshold_seconds,
                 call_notice_period_seconds: r.call_notice_period_seconds,
             },
         )?;
         let opened = credis.get_credis(id)?;
-        let paid = outbe_vaultrouter::api::redeem_credis_reservation(&storage, reservation_id, id)?;
-        if paid != r.amount_minor || credis.get_credis(id)? != opened {
+        CredisFactoryContract::new(storage.clone())
+            .reservations
+            .delete(reservation_id)?;
+        // The payment comes from the escrow, or from the owner when the escrow holds none.
+        let payer = if r.payer.is_zero() {
+            token::transfer_from(&storage, r.asset, r.owner, r.cca_receiver, r.amount_minor)?;
+            r.owner
+        } else {
+            token::transfer(&storage, r.asset, r.cca_receiver, r.amount_minor)?;
+            r.payer
+        };
+        // The COEN of the CCA goes to the owner as ordinary funds.
+        storage.transfer_balance(CREDIS_FACTORY_ADDRESS, r.owner, collateral_minor)?;
+        token::transfer(&storage, r.asset, r.omnibus, r.amount_minor)?;
+        if credis.get_credis(id)? != opened {
             return Err(CredisFactoryError::CredisChangedDuringIssuance.into());
         }
+        crate::call::emit(
+            &storage,
+            &ICredisFactory::CredisReservationIssued {
+                credisReservationId: reservation_id,
+                credisId: id,
+                payer,
+            },
+        )?;
         if newly_opened {
             storage.emit_event(
                 CREDIS_FACTORY_ADDRESS,
@@ -137,7 +157,7 @@ pub(crate) fn issue_reserved(
             CREDIS_ADDRESS,
             alloy_sol_types::SolEvent::encode_log_data(&ICredis::CredisIssued {
                 credisId: id,
-                owner: r.credis_owner,
+                owner: r.owner,
                 seriesId: opened.series_id.into(),
                 subSeriesId: u16::from(opened.sub_series),
                 issuanceCurrency: opened.issuance_currency,

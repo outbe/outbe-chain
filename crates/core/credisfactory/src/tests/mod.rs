@@ -8,11 +8,13 @@
 mod call;
 mod credis_records;
 mod e2e;
+mod reservation;
 mod settlement;
 
 use alloy_primitives::{address, Address, Bytes, B256, U256};
 use outbe_system_common::addresses::{CREDIS_ADDRESS, CREDIS_FACTORY_ADDRESS};
 
+use crate::{CredisFactoryContract, CredisReservation};
 use alloy_sol_types::SolCall;
 use outbe_credis::CredisContract;
 use outbe_oracle::schema::OracleContract;
@@ -22,7 +24,6 @@ use outbe_primitives::storage::StorageHandle;
 use outbe_system_common::addresses::VAULT_ROUTER_ADDRESS;
 use outbe_system_common::time::{previous_date_key, timestamp_to_date_key};
 use outbe_system_common::units::{checked_protocol_to_native, SCALE_1E6_U256};
-use outbe_vaultrouter::{CredisReservation, VaultRouterContract};
 
 use crate::runtime;
 
@@ -112,6 +113,19 @@ pub fn omnibus() -> Address {
     address!("0x0000000000000000000000000000000000000b0b")
 }
 
+/// Where an owner spends the COEN of the CCA that an issue gave it.
+pub fn spent_cca_coen() -> Address {
+    address!("0x0000000000000000000000000000000000000c0e")
+}
+
+/// Moves the entry price of a seeded reservation, with the call price that a quote takes
+/// from it.
+pub fn reprice(storage: &StorageHandle<'_>, reservation: &mut CredisReservation, entry: U256) {
+    let call_rate = outbe_credis::config::read(storage).unwrap().call_rate;
+    reservation.entry_price_minor = entry;
+    reservation.call_price_minor = crate::rules::compute_call_price(entry, call_rate).unwrap();
+}
+
 pub fn open(storage: &StorageHandle<'_>) -> U256 {
     open_for(storage, alice())
 }
@@ -127,26 +141,34 @@ pub fn issue(
     reservation_id: U256,
     main_account: Address,
 ) -> outbe_primitives::error::Result<(U256, U256)> {
-    let owner = outbe_vaultrouter::api::credis_reservation_of(storage, reservation_id)
-        .unwrap()
-        .credis_owner;
-    runtime::issue_reserved(
+    let reservation = crate::reservation::credis_reservation_of(storage, reservation_id).unwrap();
+    let (owner, cca_coen) = (reservation.owner, reservation.collateral_minor);
+    // The escrow holds the COEN of the CCA.
+    storage
+        .set_balance(CREDIS_FACTORY_ADDRESS, cca_coen)
+        .unwrap();
+    let issued = runtime::issue_reserved(
         storage.clone(),
         owner,
         reservation_id,
         |storage, collateral| storage.transfer_balance(main_account, CREDIS_ADDRESS, collateral),
-    )
+    )?;
+    // The issue sent the COEN of the CCA to the owner. These tests follow the collateral
+    // only, so the owner spends that COEN at once.
+    storage.transfer_balance(owner, spent_cca_coen(), cca_coen)?;
+    Ok(issued)
 }
 
-/// Parks a live vault reservation for `credis_owner` so `issue_credis` can consume it. This helper writes the hold through VaultRouter
-/// storage, not the ABI, because these tests stub EVM sub-calls into the router.
+/// Parks a live reservation for `credis_owner` so the issue can consume it. This helper writes
+/// the record through the storage of the factory, not the ABI: these tests need no vault and
+/// no oracle price for it. [`issue`] puts the COEN of the CCA into the escrow.
 ///
 /// Each reservation's entry price sits a minor unit below the last one's, so every
 /// Credis opens a group of its own unless a test shares one.
 pub fn seed_reservation(storage: &StorageHandle<'_>, credis_owner: Address, amount: U256) -> U256 {
     let now = storage.now_secs().unwrap();
     let expires_at = now + 15 * 60;
-    let contract = VaultRouterContract::new(storage.clone());
+    let contract = CredisFactoryContract::new(storage.clone());
     let nonce = contract
         .reservation_nonce
         .read()
@@ -154,6 +176,7 @@ pub fn seed_reservation(storage: &StorageHandle<'_>, credis_owner: Address, amou
         .saturating_add(U256::from(1));
     contract.reservation_nonce.write(nonce).unwrap();
     let id = nonce;
+    let entry_price_minor = oracle_rate() - (nonce - U256::from(1));
     let mut day = last_closed_day(now);
     for _ in 1..nonce.to::<u64>() {
         day = previous_date_key(day).expect("date step");
@@ -164,17 +187,23 @@ pub fn seed_reservation(storage: &StorageHandle<'_>, credis_owner: Address, amou
     let call_start_day = outbe_system_common::time::first_full_day(now).expect("date step");
     let call_terms = outbe_credis::config::read(storage).expect("call terms");
     contract
-        .hold_credis_reservation(&CredisReservation {
+        .reservations
+        .create(&CredisReservation {
             id,
             asset: settlement_asset(),
             amount_minor: amount,
-            credis_owner,
+            owner: credis_owner,
             cca: cca(),
-            vault: address!("0x0000000000000000000000000000000000000777"),
             expires_at,
-            gratis_minor: amount / U256::from(2),
+            collateral_minor: checked_protocol_to_native(amount / U256::from(2))
+                .expect("reservation COEN fits"),
             snapshot_id: U256::from(17),
-            entry_price_minor: oracle_rate() - (nonce - U256::from(1)),
+            entry_price_minor,
+            call_price_minor: crate::rules::compute_call_price(
+                entry_price_minor,
+                call_terms.call_rate,
+            )
+            .unwrap(),
             policy_rate: policy_rate(),
             issuance_currency: ISSUANCE_ISO,
             asset_decimals: 6,
@@ -182,14 +211,12 @@ pub fn seed_reservation(storage: &StorageHandle<'_>, credis_owner: Address, amou
             series_id,
             sub_series: CredisContract::sub_series_of(now),
             call_start_day,
-            call_rate: call_terms.call_rate,
             call_window_seconds: call_terms.call_window_seconds,
             call_threshold_seconds: call_terms.call_threshold_seconds,
             call_notice_period_seconds: call_terms.call_notice_period_seconds,
-            wcoen_minor: checked_protocol_to_native(amount / U256::from(2))
-                .expect("reservation WCOEN fits"),
             cca_receiver: cca(),
             omnibus: omnibus(),
+            ..Default::default()
         })
         .unwrap();
     id
@@ -223,7 +250,7 @@ pub fn seed_reservation_at(
     at: Placement,
 ) -> U256 {
     let id = seed_reservation(storage, credis_owner, pledge_stables());
-    let router = VaultRouterContract::new(storage.clone());
+    let router = CredisFactoryContract::new(storage.clone());
     let mut reservation = router.reservations.get(id).unwrap().unwrap();
     reservation.series_id = outbe_core_common::series_id::SeriesId::for_pair(
         at.day,
@@ -234,7 +261,7 @@ pub fn seed_reservation_at(
     reservation.issuance_currency = at.issuance_currency;
     reservation.asset = at.asset;
     reservation.sub_series = at.hour;
-    reservation.entry_price_minor = at.entry_price_minor;
+    reprice(storage, &mut reservation, at.entry_price_minor);
     router.reservations.update(&reservation).unwrap();
     id
 }
@@ -251,6 +278,14 @@ pub fn stub_asset(provider: &mut HashMapStorageProvider, asset: Address, iso: u1
         crate::sol_ext::IERC20::decimalsCall::SELECTOR,
         iso_word(6),
     );
+    // The transfers of the issue succeed.
+    for selector in [
+        crate::sol_ext::IERC20::transferCall::SELECTOR,
+        crate::sol_ext::IERC20::transferFromCall::SELECTOR,
+        crate::sol_ext::IERC20::approveCall::SELECTOR,
+    ] {
+        provider.stub_sub_call_at_selector(asset, selector, iso_word(1));
+    }
 }
 
 pub fn factory_events<E: alloy_sol_types::SolEvent>(provider: &HashMapStorageProvider) -> Vec<E> {
@@ -703,17 +738,7 @@ pub fn env() -> HashMapStorageProvider {
     storage.set_block_number(BLOCK_NUMBER);
     storage.enable_sub_call_stub();
     storage.stub_sub_call_at(VAULT_ROUTER_ADDRESS, zero_word());
-    storage.stub_sub_call_at(settlement_asset(), iso_word(ISSUANCE_ISO));
-    storage.stub_sub_call_at_selector(
-        VAULT_ROUTER_ADDRESS,
-        outbe_vaultrouter::precompile::IVaultRouter::redeemCredisReservationCall::SELECTOR,
-        Bytes::from(pledge_stables().to_be_bytes::<32>().to_vec()),
-    );
-    storage.stub_sub_call_at_selector(
-        settlement_asset(),
-        crate::sol_ext::IERC20::decimalsCall::SELECTOR,
-        iso_word(6),
-    );
+    stub_asset(&mut storage, settlement_asset(), ISSUANCE_ISO);
     StorageHandle::enter(&mut storage, |handle| {
         // These tests exercise the production call terms.
         CredisContract::new(handle.clone())
