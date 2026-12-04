@@ -126,10 +126,11 @@ fn the_genesis_interval_leaves_the_clearing_poll_alone() {
             clearing.period_seconds(),
             find(TaskId::AdvanceAuctions).period_seconds()
         );
-        assert_eq!(clearing.period_seconds(), 3_600);
+        assert_eq!(clearing.period_seconds(), SECONDS_PER_DAY);
         assert_eq!(
             clearing.start_offset_seconds,
-            outbe_cycle::tasks::PROCESS_EMISSION_DAY_START_OFFSET_SECONDS
+            outbe_desis::constants::BIDS_FANIN_TIMEOUT_SECS
+                + outbe_cycle::tasks::PROCESS_EMISSION_DAY_START_OFFSET_SECONDS
         );
         assert!(!clearing.requires_accounting_window);
     }

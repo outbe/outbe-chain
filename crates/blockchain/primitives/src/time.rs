@@ -10,6 +10,9 @@ pub fn timestamp_secs(timestamp: U256) -> Result<u64, crate::errors::TimestampOv
     u64::try_from(timestamp).map_err(|_| crate::errors::TimestampOverflow)
 }
 
+/// Seconds in one hour.
+pub const SECONDS_PER_HOUR: u64 = 3_600;
+
 /// Seconds in one calendar day.
 pub const SECONDS_PER_DAY: u64 = 86_400;
 

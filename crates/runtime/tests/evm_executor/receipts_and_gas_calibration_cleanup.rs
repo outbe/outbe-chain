@@ -30,6 +30,18 @@ pub(super) fn verify_accepted_auction_cleanup(
             std::sync::Arc::clone(&host),
         );
         StorageHandle::enter(&mut provider, |storage| {
+            let before = storage.gas_used().unwrap();
+            outbe_desis::precompile::dispatch(
+                storage.clone(),
+                &outbe_desis::precompile::IDesis::cleanupCall {}.abi_encode(),
+                Address::repeat_byte(0x5c),
+                U256::ZERO,
+            )
+            .unwrap();
+            eprintln!(
+                "ACCEPTED1088 cleanup call block={block}, gross={}",
+                storage.gas_used().unwrap() - before
+            );
             let auction = outbe_desis::DesisContract::new(storage.clone());
             let key = outbe_desis::DesisContract::chain_key(day, 1);
             assert_eq!(auction.auction_stage.read(&day).unwrap(), stage as u8);
@@ -41,14 +53,13 @@ pub(super) fn verify_accepted_auction_cleanup(
                 U256::ZERO
             );
             assert_eq!(auction.clearing_initiated.read(&day).unwrap(), 0);
-            assert_eq!(auction.gate_active_count.read().unwrap(), 0);
             assert_eq!(auction.sched_active_count.read().unwrap(), 0);
             assert!(remaining < previous || remaining == 0);
             if block == 2 {
                 assert_eq!(
                     remaining,
                     bids.saturating_sub(248),
-                    "first Cycle page is bounded"
+                    "the first cleanup page is bounded"
                 );
             }
             previous = remaining;
@@ -56,26 +67,6 @@ pub(super) fn verify_accepted_auction_cleanup(
             let balance = promis.promis_limit().unwrap();
             assert_eq!(balance, returned);
             assert_eq!(*credit.get_or_insert(balance), balance);
-            let runtime = BlockRuntimeContext::new(
-                BlockContext {
-                    block_gas_limit: 0,
-                    user_gas_used: 0,
-                    block_number: block,
-                    timestamp: timestamp + block,
-                    chain_id: CHAIN_ID,
-                    genesis_hash: B256::ZERO,
-                    genesis_timestamp: GENESIS,
-                    proposer: test_evm_signer().address(),
-                    validators: vec![test_evm_signer().address()],
-                },
-                storage.clone(),
-            );
-            let before = storage.gas_used().unwrap();
-            outbe_cycle::runtime::handle_cycle_tick(&runtime, 1).unwrap();
-            eprintln!(
-                "ACCEPTED1088 cleanup Cycle block={block}, gross={}",
-                storage.gas_used().unwrap() - before
-            );
             if block == 8 {
                 assert_eq!(auction.chain_bid_count.read(&key).unwrap(), 0);
                 assert_eq!(auction.bids_completed.read(&key).unwrap(), 0);

@@ -80,17 +80,13 @@ fn advance_auctions_moves_each_due_auction() {
     });
     metered(&mut provider);
     StorageHandle::enter(&mut provider, |s| {
-        s.with_trigger_budget(ADVANCE_BUDGET, || {
-            runtime::advance_intex_auctions_at(&s, NOW)
-        })
-        .unwrap();
+        s.with_trigger_budget(ADVANCE_BUDGET, || runtime::advance_desis_at(&s, NOW))
+            .unwrap();
         assert_eq!(stage(&s, EMISSION_DAY), AuctionStage::CommittingBids);
         assert_eq!(stage(&s, COMMITTING), AuctionStage::RevealingBids);
         assert_eq!(stage(&s, REVEALING), AuctionStage::CollectingBids);
         assert_eq!(stage(&s, WAITING), AuctionStage::CollectingBids);
         let contract = s.contract::<DesisContract>();
-        assert_ne!(contract.gate_active_slot.read(&REVEALING).unwrap(), 0);
-        assert_eq!(contract.gate_active_slot.read(&WAITING).unwrap(), 0);
         assert_eq!(contract.sched_active_count.read().unwrap(), 4);
         assert_eq!(contract.sched_poll_cursor.read().unwrap(), 0);
     });
@@ -119,12 +115,12 @@ fn a_reverting_day_does_not_stop_the_other_days() {
         schedule_revealing(&s, 0);
         schedule_committing(&s);
         brief(&s, true);
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
         assert_eq!(stage(&s, REVEALING), AuctionStage::RevealingBids);
         assert!(is_scheduled(&s, REVEALING));
         assert_eq!(
             s.contract::<DesisContract>()
-                .gate_active_slot
+                .clearing_initiated
                 .read(&REVEALING)
                 .unwrap(),
             0
@@ -141,7 +137,7 @@ fn a_day_above_the_target_cap_reverts_and_the_other_days_move() {
         schedule_revealing(&s, PROMIS_LOAD_MINOR);
         schedule_committing(&s);
         brief(&s, true);
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
         assert_eq!(stage(&s, REVEALING), AuctionStage::RevealingBids);
         assert!(is_scheduled(&s, REVEALING));
         assert_eq!(stage(&s, COMMITTING), AuctionStage::RevealingBids);
@@ -164,7 +160,7 @@ fn the_own_chain_asks_for_the_same_round_gas_as_another_chain() {
         schedule_revealing(&s, PROMIS_LOAD_MINOR);
     });
     StorageHandle::enter(&mut provider, |s| {
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap()
+        runtime::advance_desis_at(&s, NOW).unwrap()
     });
     let asks: Vec<_> = outbox_of_type(
         &mut provider,
@@ -193,10 +189,9 @@ fn a_small_budget_stops_before_overrun_and_the_next_run_moves_the_rest() {
     StorageHandle::enter(&mut provider, |s| {
         // Below the bound of the first day: the run moves no day and spends no write.
         let before = s.gas_used().unwrap();
-        s.with_trigger_budget(commit_end - 1, || {
-            runtime::advance_intex_auctions_at(&s, NOW)
-        })
-        .unwrap();
+        assert!(!s
+            .with_trigger_budget(commit_end - 1, || runtime::advance_desis_at(&s, NOW))
+            .unwrap());
         assert!(s.gas_used().unwrap() - before < commit_end);
         assert_eq!(stage(&s, COMMITTING), AuctionStage::CommittingBids);
         assert_eq!(
@@ -210,8 +205,9 @@ fn a_small_budget_stops_before_overrun_and_the_next_run_moves_the_rest() {
         // Pays for the commit end, not for the reveal end of the second day.
         let small = commit_end + 1_000;
         let before = s.gas_used().unwrap();
-        s.with_trigger_budget(small, || runtime::advance_intex_auctions_at(&s, NOW))
-            .unwrap();
+        assert!(!s
+            .with_trigger_budget(small, || runtime::advance_desis_at(&s, NOW))
+            .unwrap());
         assert!(s.gas_used().unwrap() - before <= small);
         assert_eq!(stage(&s, COMMITTING), AuctionStage::RevealingBids);
         assert_eq!(stage(&s, REVEALING), AuctionStage::RevealingBids);
@@ -225,10 +221,9 @@ fn a_small_budget_stops_before_overrun_and_the_next_run_moves_the_rest() {
             1
         );
 
-        s.with_trigger_budget(ADVANCE_BUDGET, || {
-            runtime::advance_intex_auctions_at(&s, NOW + 3_600)
-        })
-        .unwrap();
+        assert!(s
+            .with_trigger_budget(ADVANCE_BUDGET, || runtime::advance_desis_at(&s, NOW + 2))
+            .unwrap());
         assert_eq!(stage(&s, REVEALING), AuctionStage::CollectingBids);
         assert_eq!(stage(&s, EMISSION_DAY), AuctionStage::CommittingBids);
         assert_eq!(stage(&s, COMMITTING), AuctionStage::RevealingBids);
@@ -264,15 +259,13 @@ fn a_brief_cancel_of_a_started_day_is_budgeted_as_a_cancel() {
         // Enough for a commit end, not for the cancel the brief asks for.
         let small = commit_end + 1_000;
         let before = s.gas_used().unwrap();
-        s.with_trigger_budget(small, || runtime::advance_intex_auctions_at(&s, NOW))
+        s.with_trigger_budget(small, || runtime::advance_desis_at(&s, NOW))
             .unwrap();
         assert!(s.gas_used().unwrap() - before <= small);
         assert_eq!(stage(&s, COMMITTING), AuctionStage::CommittingBids);
 
-        s.with_trigger_budget(ADVANCE_BUDGET, || {
-            runtime::advance_intex_auctions_at(&s, NOW)
-        })
-        .unwrap();
+        s.with_trigger_budget(ADVANCE_BUDGET, || runtime::advance_desis_at(&s, NOW))
+            .unwrap();
         assert_eq!(stage(&s, COMMITTING), AuctionStage::Canceled);
     });
 }
@@ -285,7 +278,7 @@ fn a_canceled_started_day_queues_its_bid_intake_cleanup() {
             .cancel_reason
             .write(&REVEALING, crate::constants::CANCELED_NO_LIMIT)
             .unwrap();
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
         assert_eq!(stage(&s, REVEALING), AuctionStage::Canceled);
         assert_eq!(
             s.contract::<DesisContract>()
@@ -323,7 +316,7 @@ fn a_brief_above_the_auction_domain_is_returned_once_and_cancels_the_day() {
             receipt,
             DesisLimitReceipt::ReturnedToPromisLimit { .. }
         ));
-        runtime::advance_intex_auctions_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, NOW).unwrap();
         assert_eq!(stage(&s, COMMITTING), AuctionStage::Canceled);
         assert_eq!(promis_limit(&s), limit_before);
     });

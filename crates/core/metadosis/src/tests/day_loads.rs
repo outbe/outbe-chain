@@ -414,3 +414,52 @@ fn an_unreadable_day_sum_fails_the_day_with_no_credit() {
     assert_eq!(record.nods, u128::from(LIMIT));
     assert_eq!(promis_limit(&mut provider), before);
 }
+
+/// A started auction whose Desis limit is below one Intex unit is canceled in the step, and its
+/// limit goes to the Promis Limit once.
+#[test]
+fn a_desis_limit_below_one_unit_cancels_the_started_auction_and_returns_once() {
+    use outbe_desis::schema::{AuctionStage, DesisContract};
+    let day = outbe_system_common::time::EmissionDate::new(DAY);
+    let mut baseline = fixture(LIMIT, &[NOMINAL]);
+    let mut started = fixture(LIMIT, &[NOMINAL]);
+    for (provider, start) in [(&mut baseline, false), (&mut started, true)] {
+        StorageHandle::enter(provider, |storage| {
+            outbe_desis::test_support::take_day(storage.clone(), day).unwrap();
+            if start {
+                let desis = DesisContract::new(storage);
+                desis
+                    .auction_stage
+                    .write(&day, AuctionStage::CommittingBids as u8)
+                    .unwrap();
+                desis
+                    .config_promis_load_minor
+                    .write(&day, U256::from(u128::MAX))
+                    .unwrap();
+            }
+        });
+    }
+    let baseline_before = promis_limit(&mut baseline);
+    let started_before = promis_limit(&mut started);
+    run(&mut baseline).unwrap();
+    run(&mut started).unwrap();
+    let desis_limit = pending_desis_limit(&mut baseline);
+    assert!(!desis_limit.is_zero());
+
+    assert_eq!(completed(&started).len(), 1);
+    assert_eq!(pending_desis_limit(&mut started), U256::ZERO);
+    assert_eq!(
+        promis_limit(&mut started) - started_before,
+        promis_limit(&mut baseline) - baseline_before + desis_limit
+    );
+    StorageHandle::enter(&mut started, |storage| {
+        assert_eq!(
+            DesisContract::new(storage)
+                .auction_stage
+                .read(&day)
+                .unwrap(),
+            AuctionStage::Canceled as u8
+        );
+    });
+    outbe_emission::api::check_conservation(&record(&mut started)).unwrap();
+}
