@@ -11,7 +11,7 @@
 //! - Node code makes the owner calls through `outbe_system_common::crosschain_bridge`:
 //!   the HyperlaneController (`0x...EE14`) for its ISM rotation, bootstrap and
 //!   Hyperlane chain votes, Update for an approved `upgradeContracts` proposal,
-//!   Desis and IntexFactory for their Intex messages. The precompile admits an
+//!   and the Intex messages of Desis and IntexFactory. The precompile admits an
 //!   owner call only from a frame in [`constants::ALLOWED_CALLERS`].
 //!
 //! It has no vote target and no storage of its own.
