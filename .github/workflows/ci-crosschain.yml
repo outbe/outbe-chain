@@ -7,6 +7,7 @@ on:
       - ".github/actions/**"
       - ".github/workflows/_contract-ci.yml"
       - "contracts/crosschain/**"
+      - "contracts/hyperlane/**"
       - "contracts/precompiles/**"
       - "contracts/shared/**"
   pull_request:
@@ -15,6 +16,7 @@ on:
       - ".github/actions/**"
       - ".github/workflows/_contract-ci.yml"
       - "contracts/crosschain/**"
+      - "contracts/hyperlane/**"
       - "contracts/precompiles/**"
       - "contracts/shared/**"
 
