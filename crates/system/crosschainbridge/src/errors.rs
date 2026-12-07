@@ -1,6 +1,6 @@
 //! Typed error definitions for the CrosschainBridge system precompile.
 
-use alloy_primitives::{Bytes, U256};
+use alloy_primitives::{Address, Bytes, U256};
 use alloy_sol_types::SolError;
 use outbe_primitives::error::PrecompileError;
 use thiserror::Error;
@@ -11,8 +11,8 @@ use crate::precompile::ICrosschainBridge;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum CrosschainBridgeError {
-    #[error("an owner call needs the ticket of its calldata")]
-    NotOwnerCall,
+    #[error("caller {caller} is not in the allowed-caller list")]
+    CallerNotAllowed { caller: Address },
 
     #[error("the Hyperlane registry is not initialized")]
     NotInitialized,
@@ -42,7 +42,9 @@ pub enum CrosschainBridgeError {
 impl From<CrosschainBridgeError> for PrecompileError {
     fn from(error: CrosschainBridgeError) -> Self {
         let bytes = match error {
-            CrosschainBridgeError::NotOwnerCall => ICrosschainBridge::NotOwnerCall {}.abi_encode(),
+            CrosschainBridgeError::CallerNotAllowed { caller } => {
+                ICrosschainBridge::CallerNotAllowed { caller }.abi_encode()
+            }
             CrosschainBridgeError::NotInitialized => {
                 ICrosschainBridge::NotInitialized {}.abi_encode()
             }

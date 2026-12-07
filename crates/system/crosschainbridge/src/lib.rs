@@ -12,11 +12,11 @@
 //!   the HyperlaneController (`0x...EE14`) for its ISM rotation, bootstrap and
 //!   Hyperlane chain votes, Update for an approved `upgradeContracts` proposal,
 //!   Desis and IntexFactory for their Intex messages. The precompile admits an
-//!   owner call only with the transient ticket of its calldata.
+//!   owner call only from a frame in [`constants::ALLOWED_CALLERS`].
 //!
-//! It has no vote target and no persistent storage; transient slot 0 holds the
-//! ticket of the next owner call.
+//! It has no vote target and no storage of its own.
 
+pub mod constants;
 pub mod errors;
 pub mod precompile;
 pub mod runtime;

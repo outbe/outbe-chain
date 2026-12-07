@@ -9,22 +9,20 @@ use alloy_sol_types::SolCall;
 use outbe_hyperlanecontroller::sol_ext::IInterchainAccountRouter;
 use outbe_hyperlanecontroller::HyperlaneControllerContract;
 use outbe_primitives::error::Result;
-use outbe_system_common::addresses::CROSSCHAIN_BRIDGE_ADDRESS;
-use outbe_system_common::crosschain_bridge::{ticket, Call, TICKET_SLOT};
+use outbe_system_common::crosschain_bridge::Call;
 
+use crate::constants::ALLOWED_CALLERS;
 use crate::errors::CrosschainBridgeError;
 use crate::precompile::ICrosschainBridge;
 use crate::schema::CrosschainBridgeContract;
 
 impl<'a> CrosschainBridgeContract<'a> {
-    /// Admits `calldata` once: it must match the ticket that
-    /// `outbe_system_common::crosschain_bridge` put for it, and the ticket goes.
-    pub fn take_ticket(&self, calldata: &[u8]) -> Result<()> {
-        if self.storage.tload(CROSSCHAIN_BRIDGE_ADDRESS, TICKET_SLOT)? != ticket(calldata) {
-            return Err(CrosschainBridgeError::NotOwnerCall.into());
+    /// Requires that `caller` may make an owner call.
+    pub fn require_allowed_caller(caller: Address) -> Result<()> {
+        if !ALLOWED_CALLERS.contains(&caller) {
+            return Err(CrosschainBridgeError::CallerNotAllowed { caller }.into());
         }
-        self.storage
-            .tstore(CROSSCHAIN_BRIDGE_ADDRESS, TICKET_SLOT, U256::ZERO)
+        Ok(())
     }
 
     /// The Hyperlane registry, read only: the ICA router.

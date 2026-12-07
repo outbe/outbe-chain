@@ -1,10 +1,10 @@
 //! Owner calls through CrosschainBridge (`CROSSCHAIN_BRIDGE_ADDRESS`), the owner of every
-//! multi-chain contract. Node code calls these functions directly. Each one puts a one-time
-//! transient ticket for its calldata and calls the bridge, so the bridge runs the call in its
-//! own frame and the callee sees the bridge as `msg.sender`. A call that comes without the
-//! ticket, for example from a transaction, reverts.
+//! multi-chain contract. Node code calls these functions directly. Each one calls the bridge,
+//! so the bridge runs the call in its own frame and the callee sees the bridge as
+//! `msg.sender`. The bridge admits the call only when the frame of the caller is in its
+//! allowed-caller list.
 
-use alloy_primitives::{keccak256, Address, Bytes, B256, U256};
+use alloy_primitives::{Address, Bytes, B256, U256};
 use alloy_sol_types::{sol, SolCall};
 use outbe_primitives::error::{PrecompileError, Result};
 use outbe_primitives::storage::StorageHandle;
@@ -36,17 +36,9 @@ pub use ICrosschainBridgeOwnerCalls::{
     callLocalCall, callRemoteCall, Call, ICrosschainBridgeOwnerCallsCalls as OwnerCalls,
 };
 
-/// Transient slot of the bridge that holds the ticket of the next owner call.
-pub const TICKET_SLOT: U256 = U256::ZERO;
-
 /// Destination gas of a remote call without its own limit. The IGP default of 50000 is less
 /// than an Interchain Account call uses.
 pub const DEFAULT_REMOTE_GAS_LIMIT: u64 = 200_000;
-
-/// The ticket that admits `calldata` once.
-pub fn ticket(calldata: &[u8]) -> U256 {
-    U256::from_be_bytes(keccak256(calldata).0)
-}
 
 /// A zero-value call of `to`.
 pub fn call(to: Address, data: impl Into<Bytes>) -> Call {
@@ -87,10 +79,5 @@ pub fn call_remote_with_gas_limit(
 }
 
 fn enter(storage: &StorageHandle<'_>, data: Vec<u8>) -> Result<Bytes> {
-    storage.tstore(CROSSCHAIN_BRIDGE_ADDRESS, TICKET_SLOT, ticket(&data))?;
-    let result = storage.call(CROSSCHAIN_BRIDGE_ADDRESS, U256::ZERO, data.into());
-    let cleared = storage.tstore(CROSSCHAIN_BRIDGE_ADDRESS, TICKET_SLOT, U256::ZERO);
-    let returned = result?;
-    cleared?;
-    Ok(returned)
+    storage.call(CROSSCHAIN_BRIDGE_ADDRESS, U256::ZERO, data.into())
 }

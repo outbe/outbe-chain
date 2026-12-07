@@ -20,7 +20,7 @@ pub const PAYABLE_SELECTORS: &[[u8; 4]] = &[ICrosschainBridge::fundCall::SELECTO
 sol! {
     #![sol(alloy_sol_types = alloy_sol_types, extra_derives(Debug, PartialEq))]
     interface ICrosschainBridge {
-        error NotOwnerCall();
+        error CallerNotAllowed(address caller);
         error NotInitialized();
         error InvalidAddress();
         error InvalidDomain();
@@ -81,10 +81,10 @@ pub fn dispatch(
     )
 }
 
-/// An owner call of node code, admitted once by the ticket of its calldata.
+/// An owner call of node code, admitted from a frame in the allowed-caller list.
 fn dispatch_owner_call(storage: StorageHandle, data: &[u8], caller: Address) -> Result<Bytes> {
+    CrosschainBridgeContract::require_allowed_caller(caller)?;
     let mut bridge = CrosschainBridgeContract::new(storage.clone());
-    bridge.take_ticket(data)?;
     dispatch_call(data, OwnerCalls::abi_decode, |call| match call {
         OwnerCalls::callLocal(c) => mutate(&storage, c, caller, |_, c| {
             bridge.call_local(c.call.to, c.call.value, c.call.data)
