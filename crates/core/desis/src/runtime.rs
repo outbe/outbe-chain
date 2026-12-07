@@ -27,7 +27,7 @@ use crate::schema::{
     AuctionConfig, AuctionStage, ClearingResult, DesisContract, IntexAuctionBidData,
     ReferenceCurrencyPrice,
 };
-use outbe_intexfactory::transport::outbox::Label;
+use outbe_intexfactory::transport::send::Label;
 use outbe_intexfactory::transport::wire::{
     MSG_INTEX_AUCTION_CANCEL, MSG_INTEX_AUCTION_CLEARING_START, MSG_INTEX_AUCTION_RESULT,
     MSG_INTEX_AUCTION_START, MSG_INTEX_AUCTION_WINNERS,
@@ -400,7 +400,7 @@ pub(crate) struct IntexAuctionStart<'a> {
     pub(crate) issuance_end: u32,
 }
 
-/// Puts AUCTION_STAGE_START into the outbox for every chain in Auctions, which become the
+/// Sends AUCTION_STAGE_START to every chain in Auctions, which become the
 /// chains of the day.
 fn send_intex_auction_start(
     storage: &StorageHandle<'_>,
@@ -409,7 +409,7 @@ fn send_intex_auction_start(
     let message = intex_auction_start_params(start)?;
     let payload = outbe_intexfactory::transport::wire::encode_intex_auction_start(&message)?;
     let chains = outbe_intexfactory::targets::freeze_day_targets(storage, start.emission_day)?;
-    crate::outbox::push_to(
+    crate::send::send_to(
         storage,
         &chains,
         Label::new(MSG_INTEX_AUCTION_START, message.emission_day, [0; 3]),
@@ -418,14 +418,14 @@ fn send_intex_auction_start(
     )
 }
 
-/// Puts AUCTION_CANCEL into the outbox for every chain the day started on.
+/// Sends AUCTION_CANCEL to every chain the day started on.
 fn send_intex_auction_cancel(
     storage: &StorageHandle<'_>,
     emission_day: EmissionDate,
     reason: u8,
 ) -> Result<()> {
     let chains = outbe_intexfactory::targets::day_targets(storage, emission_day)?;
-    crate::outbox::push_to(
+    crate::send::send_to(
         storage,
         &chains,
         Label::new(MSG_INTEX_AUCTION_CANCEL, emission_day.value(), [0; 3]),

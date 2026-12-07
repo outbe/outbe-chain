@@ -31,7 +31,6 @@ interface IDesis {
     error DateStep(uint8 kind, uint32 dateKey);
     error TargetChainModeUnchanged(uint32 chainId, uint8 mode);
     error TargetChainUnknownToHyperlane(uint32 chainId);
-    error TargetChainOutboxNotEmpty(uint32 chainId);
     error TargetChainNotInSeries(uint32 chainId);
     error TargetChainInOpenDay(uint32 chainId, uint32 emissionDay);
 
@@ -59,22 +58,11 @@ interface IDesis {
     ///         Reverts only for a caller other than the hub and for a day before its reveal.
     function receiveMessage(bytes32 receiveId, bytes calldata sender, bytes calldata payload) external returns (bytes4);
 
-    /// @notice Sends the due messages of the outbox to the target chains and drops those of a
-    ///         chain in Off. Anyone may call it.
-    function flush() external;
-
     /// @notice Removes one bounded page of the bids of closed days. Any account may call it.
     function cleanup() external;
 
     /// @notice How many closed days wait for `cleanup`, and the day the next call works on (0 when none).
     function desisCleanupQueue() external view returns (uint32 queuedDays, uint32 nextDay);
-
-    /// @notice The first message of the outbox of `chainId`: its type and day, the messages
-    ///         that wait for that chain, the failed tries of the first one and its next try.
-    function outboxHead(uint32 chainId)
-        external
-        view
-        returns (uint8 msgType, uint32 emissionDay, uint32 pending, uint32 failures, uint64 nextTry);
 
     // --- Events ---
     event DesisLimitSet(uint32 indexed emissionDay, uint256 amountMinor);
@@ -130,23 +118,12 @@ interface IDesis {
         uint32 winnersCount
     );
 
-    /// @notice A message to `dstChainId` was dropped unsent: the chain is Off.
-    event IntexAuctionMessageDropped(uint32 indexed dstChainId, uint8 msgType, uint32 emissionDay);
-
-    /// @notice A try to send the message failed; `failures` counts the failed tries in a row.
-    event IntexAuctionStartSendFailed(
-        uint32 indexed emissionDay, uint32 indexed dstChainId, uint32 failures, bytes errorData
-    );
-    event IntexAuctionCancelSendFailed(
-        uint32 indexed emissionDay, uint32 indexed dstChainId, uint32 failures, bytes errorData
-    );
-    event IntexAuctionClearingStartSendFailed(
-        uint32 indexed emissionDay, uint32 indexed dstChainId, uint32 failures, bytes errorData
-    );
-    event IntexAuctionResultSendFailed(
-        uint32 indexed emissionDay, uint32 indexed dstChainId, uint32 failures, bytes errorData
-    );
+    /// @notice The send of the message reverted; the message is not sent again.
+    event IntexAuctionStartSendFailed(uint32 indexed emissionDay, uint32 indexed dstChainId, bytes errorData);
+    event IntexAuctionCancelSendFailed(uint32 indexed emissionDay, uint32 indexed dstChainId, bytes errorData);
+    event IntexAuctionClearingStartSendFailed(uint32 indexed emissionDay, uint32 indexed dstChainId, bytes errorData);
+    event IntexAuctionResultSendFailed(uint32 indexed emissionDay, uint32 indexed dstChainId, bytes errorData);
     event IntexAuctionWinnersSendFailed(
-        uint32 indexed emissionDay, uint32 indexed dstChainId, uint32 pageIndex, uint32 failures, bytes errorData
+        uint32 indexed emissionDay, uint32 indexed dstChainId, uint32 pageIndex, bytes errorData
     );
 }

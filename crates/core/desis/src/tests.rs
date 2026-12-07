@@ -144,25 +144,42 @@ fn seed_targets_for(storage: &mut HashMapStorageProvider, chains: &[u32], days: 
     });
 }
 
-/// Every message in the outbox of Desis, chain by chain.
-fn outbox_messages(
-    storage: &mut HashMapStorageProvider,
-) -> Vec<outbe_intexfactory::transport::outbox::Message> {
-    StorageHandle::enter(storage, |s| {
-        let outbox = s.contract::<DesisContract>().outbox();
-        outbe_intexfactory::targets::series_target_chains(&s)
-            .unwrap()
-            .into_iter()
-            .flat_map(|chain| outbox.messages(chain).unwrap())
-            .collect()
-    })
+/// A message that Desis sent through CrosschainBridge: its chain, its type and day, the
+/// destination gas of the Interchain Account call and its bytes.
+struct SentMessage {
+    chain_id: u32,
+    label: outbe_intexfactory::transport::send::Label,
+    gas_limit: u64,
+    payload: alloy_primitives::Bytes,
 }
 
-fn outbox_of_type(
-    storage: &mut HashMapStorageProvider,
-    msg_type: u8,
-) -> Vec<outbe_intexfactory::transport::outbox::Message> {
-    outbox_messages(storage)
+/// Every message sent through CrosschainBridge, in order, sent or failed.
+fn sent_messages(storage: &mut HashMapStorageProvider) -> Vec<SentMessage> {
+    use alloy_sol_types::SolCall;
+    use outbe_intexfactory::transport::send::{receiveFromOutbeCall, Label};
+    use outbe_system_common::crosschain_bridge::callRemoteCall;
+    storage
+        .sub_call_inputs()
+        .iter()
+        .filter(|input| input.target == outbe_system_common::addresses::CROSSCHAIN_BRIDGE_ADDRESS)
+        .filter_map(|input| callRemoteCall::abi_decode(&input.calldata).ok())
+        .map(|call| {
+            let payload = receiveFromOutbeCall::abi_decode(&call.calls[0].data)
+                .unwrap()
+                .message;
+            let day = u32::from_be_bytes(payload[2..6].try_into().unwrap());
+            SentMessage {
+                chain_id: call.domain,
+                label: Label::new(payload[1], day, [0; 3]),
+                gas_limit: call.gasLimit.to::<u64>(),
+                payload,
+            }
+        })
+        .collect()
+}
+
+fn sent_of_type(storage: &mut HashMapStorageProvider, msg_type: u8) -> Vec<SentMessage> {
+    sent_messages(storage)
         .into_iter()
         .filter(|message| message.label.msg_type == msg_type)
         .collect()
@@ -919,9 +936,9 @@ fn invalid_day_and_anchor_overflow_are_errors_without_business_events() {
 
 // --- Start by the date and cancel before the result ---
 
-/// The reason of every AUCTION_CANCEL in the outbox.
+/// The reason of every AUCTION_CANCEL sent.
 fn sent_cancels(storage: &mut HashMapStorageProvider) -> Vec<u8> {
-    outbox_of_type(
+    sent_of_type(
         storage,
         outbe_intexfactory::transport::wire::MSG_INTEX_AUCTION_CANCEL,
     )
@@ -930,9 +947,9 @@ fn sent_cancels(storage: &mut HashMapStorageProvider) -> Vec<u8> {
     .collect()
 }
 
-/// Whether a COLLECTING_BIDS round is in the outbox.
+/// Whether a COLLECTING_BIDS round was sent.
 fn sent_clearing_start(storage: &mut HashMapStorageProvider) -> bool {
-    !outbox_of_type(
+    !sent_of_type(
         storage,
         outbe_intexfactory::transport::wire::MSG_INTEX_AUCTION_CLEARING_START,
     )
@@ -1508,7 +1525,7 @@ fn a_started_day_with_no_result_fails_at_its_last_clearing_time_without_a_messag
             AuctionStage::CollectingBids
         );
     });
-    let router_sends = |storage: &mut HashMapStorageProvider| outbox_messages(storage).len();
+    let router_sends = |storage: &mut HashMapStorageProvider| sent_messages(storage).len();
     let sends_before = router_sends(&mut storage);
     StorageHandle::enter(&mut storage, |s| {
         use outbe_promislimit::PromisLimitContract;
@@ -1630,7 +1647,7 @@ fn failed_auction_needs_no_message() {
             AuctionStage::CollectingBids
         );
     });
-    let sends = |storage: &mut HashMapStorageProvider| outbox_messages(storage).len();
+    let sends = |storage: &mut HashMapStorageProvider| sent_messages(storage).len();
     let sends_before = sends(&mut storage);
     StorageHandle::enter(&mut storage, |s| {
         runtime::advance_desis_at(&s, LAST_CLEARING).unwrap();
@@ -2279,9 +2296,9 @@ fn a_zero_limit_briefed_with_a_limit_is_cancelled_below_one_unit() {
     assert!(returns.is_empty());
 }
 
-/// The emission day of every AUCTION_STAGE_START message in the outbox.
+/// The emission day of every AUCTION_STAGE_START message sent.
 fn sent_starts(storage: &mut HashMapStorageProvider) -> Vec<u32> {
-    outbox_of_type(
+    sent_of_type(
         storage,
         outbe_intexfactory::transport::wire::MSG_INTEX_AUCTION_START,
     )

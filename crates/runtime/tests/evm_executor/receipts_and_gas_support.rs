@@ -641,6 +641,14 @@ fn assert_deferred_task_logs(logs: &[Log], samples: &[(u32, u64)], system_gross_
     assert!(consumed > budget / 2 && consumed <= budget);
     assert!(system_gross_gas > consumed);
     assert!(!cycle_task_completed(logs, TaskId::CompleteAuctions));
+    assert!(
+        !logs.iter().any(|log| {
+            use outbe_desis::precompile::IDesis;
+            IDesis::IntexAuctionResultSent::decode_log(log).is_ok()
+                || IDesis::IntexAuctionResultSendFailed::decode_log(log).is_ok()
+        }),
+        "a rolled-back clearing sends no result"
+    );
     for task in [TaskId::ScheduleCredisCallPass, TaskId::ScheduleNodCallPass] {
         assert!(cycle_task_completed(logs, task));
     }
@@ -673,19 +681,6 @@ fn assert_deferred_state(
             assert_eq!(cycle.last_executed_at.read(&id).unwrap(), scheduled);
             assert_eq!(cycle.last_executed_block_number.read(&id).unwrap(), block);
         }
-        let rolled_back = outbe_desis::DesisContract::new(storage.clone())
-            .outbox()
-            .messages(1)
-            .unwrap()
-            .into_iter()
-            .any(|message| {
-                message.label.msg_type
-                    == outbe_intexfactory::transport::wire::MSG_INTEX_AUCTION_RESULT
-            });
-        assert!(
-            !rolled_back,
-            "a rolled-back clearing leaves no result in the outbox"
-        );
         let auction = outbe_desis::DesisContract::new(storage);
         let day = EmissionDate::new(20240101);
         assert_eq!(

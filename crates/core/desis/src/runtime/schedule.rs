@@ -520,7 +520,7 @@ fn arm_clearing(storage: &StorageHandle<'_>, emission_day: EmissionDate, now: u6
         contract
             .clearing_gas
             .write(&DesisContract::chain_key(emission_day, chain_id), gas)?;
-        crate::outbox::push_to(storage, &[chain_id], label, gas, &payload)?;
+        crate::send::send_to(storage, &[chain_id], label, gas, &payload)?;
     }
     Ok(())
 }

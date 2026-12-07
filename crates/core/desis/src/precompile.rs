@@ -6,9 +6,7 @@
 use alloy_primitives::{Address, Bytes, U256};
 use alloy_sol_types::{SolCall, SolInterface};
 use outbe_core_common::erc::ERC165_INTERFACE_ID;
-use outbe_primitives::dispatch::{
-    dispatch_call, metadata, mutate, mutate_void, reject_value, view,
-};
+use outbe_primitives::dispatch::{dispatch_call, mutate, mutate_void, reject_value, view};
 use outbe_primitives::error::Result;
 use outbe_primitives::storage::StorageHandle;
 
@@ -110,7 +108,6 @@ pub fn dispatch(
                     IDesis::receiveMessageCall::SELECTOR,
                 ))
             }),
-            flush(c) => mutate_void(&storage, c, caller, |_, _| crate::outbox::flush(&storage)),
             cleanup(c) => mutate_void(&storage, c, caller, |_, _| {
                 crate::run_cleanup(storage.clone())
             }),
@@ -120,9 +117,6 @@ pub fn dispatch(
                     queuedDays: contract.cleanup_count.read()?,
                     nextDay: contract.cleanup_head.read()?,
                 })
-            }),
-            outboxHead(c) => metadata::<IDesis::outboxHeadCall>(|| {
-                crate::outbox::outbox_head(&storage, c.chainId)
             }),
         }
     })

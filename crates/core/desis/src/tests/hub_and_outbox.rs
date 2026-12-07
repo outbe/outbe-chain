@@ -1,4 +1,4 @@
-//! Desis takes the bids from the ERC-7786 hub and sends its messages from its outbox.
+//! Desis takes the bids from the ERC-7786 hub and sends its messages through CrosschainBridge.
 
 use super::*;
 use alloy_primitives::B256;
@@ -224,9 +224,9 @@ fn a_pause_queues_the_next_round_with_the_gas_of_the_first() {
         open_clearing(&s, 10);
         from_intex_auction_target_router(&s, bids_pause());
     });
-    let rounds = outbox_of_type(&mut storage, MSG_INTEX_AUCTION_CLEARING_START);
+    let rounds = sent_of_type(&mut storage, MSG_INTEX_AUCTION_CLEARING_START);
     assert_eq!(rounds.len(), 2);
-    assert_eq!(rounds[0].message_gas, rounds[1].message_gas);
+    assert_eq!(rounds[0].gas_limit, rounds[1].gas_limit);
     assert_eq!(rounds[1].payload, rounds[0].payload);
 }
 
@@ -240,7 +240,7 @@ fn a_pause_after_the_intake_closed_is_ignored() {
         from_intex_auction_target_router(&s, bids_pause());
     });
     assert_eq!(
-        outbox_of_type(&mut storage, MSG_INTEX_AUCTION_CLEARING_START).len(),
+        sent_of_type(&mut storage, MSG_INTEX_AUCTION_CLEARING_START).len(),
         1
     );
     assert_eq!(
@@ -264,7 +264,7 @@ fn a_day_with_no_chain_in_auctions_is_canceled_before_its_start() {
         .map(|event| event.reason)
         .collect();
     assert_eq!(cancels, vec![crate::constants::CANCELED_NO_TARGETS]);
-    assert!(outbox_messages(&mut storage).is_empty());
+    assert!(sent_messages(&mut storage).is_empty());
 }
 
 #[test]
@@ -284,7 +284,7 @@ fn the_start_freezes_only_the_chains_in_auctions() {
             vec![SRC_CHAIN]
         );
     });
-    let starts = outbox_of_type(&mut storage, MSG_INTEX_AUCTION_START);
+    let starts = sent_of_type(&mut storage, MSG_INTEX_AUCTION_START);
     assert_eq!(
         starts.iter().map(|m| m.chain_id).collect::<Vec<_>>(),
         vec![SRC_CHAIN]
@@ -292,7 +292,7 @@ fn the_start_freezes_only_the_chains_in_auctions() {
 }
 
 #[test]
-fn flush_sends_with_the_bridge_and_emits_the_sent_event() {
+fn a_start_goes_out_through_the_bridge_and_emits_the_sent_event() {
     let mut storage = fixture_provider(&[SRC_CHAIN]);
     storage.stub_sub_call_at(
         CROSSCHAIN_BRIDGE_ADDRESS,
@@ -301,9 +301,8 @@ fn flush_sends_with_the_bridge_and_emits_the_sent_event() {
     StorageHandle::enter(&mut storage, |s| {
         brief(&s, true);
         runtime::advance_desis_at(&s, NOW).unwrap();
-        crate::outbox::flush(&s).unwrap();
     });
-    assert!(outbox_messages(&mut storage).is_empty());
+    assert_eq!(sent_messages(&mut storage).len(), 1);
     let sent: Vec<_> = storage
         .get_events(DESIS_ADDRESS)
         .iter()
@@ -316,21 +315,19 @@ fn flush_sends_with_the_bridge_and_emits_the_sent_event() {
 }
 
 #[test]
-fn a_failed_send_emits_its_send_failed_event_and_stays() {
+fn a_failed_send_emits_its_send_failed_event_and_the_day_still_starts() {
     let mut storage = fixture_provider(&[SRC_CHAIN]);
     StorageHandle::enter(&mut storage, |s| {
         brief(&s, true);
         runtime::advance_desis_at(&s, NOW).unwrap();
-        crate::outbox::flush(&s).unwrap();
+        assert_eq!(stage_of(&s), AuctionStage::CommittingBids);
     });
-    assert_eq!(outbox_messages(&mut storage).len(), 1);
     let failed: Vec<_> = storage
         .get_events(DESIS_ADDRESS)
         .iter()
         .filter_map(|log| IDesis::IntexAuctionStartSendFailed::decode_log_data(log).ok())
         .collect();
     assert_eq!(failed.len(), 1);
-    assert_eq!(failed[0].failures, 1);
     assert_eq!(failed[0].dstChainId, SRC_CHAIN);
 }
 

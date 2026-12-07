@@ -342,7 +342,7 @@ fn pause_bids(
     } else {
         stored
     };
-    crate::outbox::push_to(
+    crate::send::send_to(
         storage,
         &[src_chain_id],
         Label::new(

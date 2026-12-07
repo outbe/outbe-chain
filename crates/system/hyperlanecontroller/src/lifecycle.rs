@@ -22,9 +22,6 @@ fn should_propagate_hyperlane_error(error: &PrecompileError) -> bool {
 
 /// Mirrors the active validator set into the Hyperlane ISMs by sub-calling
 /// the controller's `sync()`. The epoch boundary step is the only caller.
-/// The sub-call uses a child frame, so the controller, not the system tx, is
-/// the `msg.sender` of its `callLocal` and `callRemote` calls to the owner
-/// (`CROSSCHAIN_BRIDGE_ADDRESS`).
 pub fn sync_validators(ctx: &BlockRuntimeContext) -> Result<()> {
     let call = IHyperlaneController::syncCall {}.abi_encode().into();
     if let Err(error) = ctx

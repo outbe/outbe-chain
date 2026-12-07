@@ -206,7 +206,7 @@ fn clear_inner(
             clearing_rate: u64::from(result.clearing_rate),
             total_demand,
         };
-        crate::outbox::push_to(
+        crate::send::send_to(
             &storage,
             &[chain_id],
             Label::new(
@@ -238,7 +238,7 @@ fn clear_inner(
                 partial_index: page.partial_index,
                 partial_won: page.partial_won,
             };
-            crate::outbox::push_to(
+            crate::send::send_to(
                 &storage,
                 &[chain_id],
                 Label::new(

@@ -2,8 +2,7 @@
 pragma solidity 0.8.30;
 
 import {Test} from "forge-std/Test.sol";
-import {CROSSCHAIN_BRIDGE} from "@precompiles/ICrosschainBridge.sol";
-import {DeployScript} from "../src/DeployScript.sol";
+import {CROSSCHAIN_BRIDGE, DeployScript} from "../src/DeployScript.sol";
 import {SALT_VERSION} from "../src/SaltVersion.sol";
 
 contract DeployScriptHarness is DeployScript {

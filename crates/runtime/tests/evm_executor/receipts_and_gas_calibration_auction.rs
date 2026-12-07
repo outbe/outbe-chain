@@ -49,6 +49,8 @@ fn oversized_clearing_defers_atomically_and_deterministically_without_blocking_u
 }
 
 fn populated_auction(chain_count: u32) -> Calibration {
+    use outbe_hyperlanecontroller::sol_ext::IInterchainAccountRouter;
+    let router = Address::repeat_byte(0xb2);
     let targets: Vec<u32> = (1..=chain_count).collect();
     let proposer = test_evm_signer().address();
     let timestamp = GENESIS + SECONDS_PER_DAY + 60;
@@ -63,6 +65,11 @@ fn populated_auction(chain_count: u32) -> Calibration {
         ),
         |storage| {
             seed_cycle_tick_genesis(storage.clone(), GENESIS, proposer).unwrap();
+            // The sends of the clearing go through a router that does the work of a dispatch.
+            outbe_hyperlanecontroller::schema::HyperlaneControllerContract::new(storage.clone())
+                .ica_router
+                .write(router)
+                .unwrap();
             let day = EmissionDate::new(20240101);
             record_started_day(&storage, day);
             seed_intex_targets(&storage, &targets, &[day, EmissionDate::new(20240102)]);
@@ -122,7 +129,16 @@ fn populated_auction(chain_count: u32) -> Calibration {
                     .unwrap();
             }
         },
-        vec![(RELAY, Bytecode::new_legacy(bridge_work(false).into()))],
+        vec![
+            (
+                router,
+                returning_contract(vec![(
+                    IInterchainAccountRouter::quoteGasPaymentCall::SELECTOR,
+                    IInterchainAccountRouter::quoteGasPaymentCall::abi_encode_returns(&U256::ZERO),
+                )]),
+            ),
+            (RELAY, Bytecode::new_legacy(bridge_work(false).into())),
+        ],
         None,
         chain_count > 16,
     )
@@ -258,6 +274,8 @@ fn max_targets() -> Vec<u32> {
 /// One `advance_auctions` run at 00:00 over `steps`, with the most target chains Desis takes.
 /// Returns the gross gas of the run and the logs of the block.
 fn due_auctions(steps: &[DueStep]) -> (u64, Vec<Log>) {
+    use outbe_hyperlanecontroller::sol_ext::IInterchainAccountRouter;
+    let router = Address::repeat_byte(0xb2);
     let proposer = test_evm_signer().address();
     let midnight = GENESIS + SECONDS_PER_DAY;
     let timestamp = midnight + 60;
@@ -269,6 +287,11 @@ fn due_auctions(steps: &[DueStep]) -> (u64, Vec<Log>) {
         ),
         |storage| {
             seed_cycle_tick_genesis(storage.clone(), GENESIS, proposer).unwrap();
+            // The sends of the task go through a router that does the work of a dispatch.
+            outbe_hyperlanecontroller::schema::HyperlaneControllerContract::new(storage.clone())
+                .ica_router
+                .write(router)
+                .unwrap();
             let days: Vec<EmissionDate> = steps
                 .iter()
                 .filter(|step| !matches!(step, DueStep::Start))
@@ -310,9 +333,18 @@ fn due_auctions(steps: &[DueStep]) -> (u64, Vec<Log>) {
                     .unwrap();
             }
         },
-        vec![(RELAY, Bytecode::new_legacy(bridge_work(false).into()))],
+        vec![
+            (
+                router,
+                returning_contract(vec![(
+                    IInterchainAccountRouter::quoteGasPaymentCall::SELECTOR,
+                    IInterchainAccountRouter::quoteGasPaymentCall::abi_encode_returns(&U256::ZERO),
+                )]),
+            ),
+            (RELAY, Bytecode::new_legacy(bridge_work(false).into())),
+        ],
         None,
-        (false, |state: &mut CalibrationState, _: &[Log]| {
+        (false, |state: &mut CalibrationState, logs: &[Log]| {
             let read_ctx = BlockContext {
                 block_gas_limit: 0,
                 user_gas_used: 0,
@@ -336,13 +368,13 @@ fn due_auctions(steps: &[DueStep]) -> (u64, Vec<Log>) {
                     );
                 }
                 if steps.iter().any(|step| matches!(step, DueStep::RevealEnd)) {
-                    let outbox = auction.outbox();
-                    let collecting = max_targets()
-                        .into_iter()
-                        .flat_map(|chain| outbox.messages(chain).unwrap())
-                        .filter(|message| {
-                            message.label.msg_type
-                                == outbe_intexfactory::transport::wire::MSG_INTEX_AUCTION_CLEARING_START
+                    // A send of a Cycle task leaves from the system transaction: the bridge
+                    // admits that frame, so every chain gets its round.
+                    use outbe_desis::precompile::IDesis;
+                    let collecting = logs
+                        .iter()
+                        .filter(|log| {
+                            IDesis::IntexAuctionClearingStartSent::decode_log(log).is_ok()
                         })
                         .count();
                     assert_eq!(collecting, outbe_desis::constants::MAX_TARGET_CHAINS);

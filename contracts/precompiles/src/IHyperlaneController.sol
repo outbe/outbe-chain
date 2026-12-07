@@ -11,8 +11,8 @@ address constant HYPERLANE_CONTROLLER = 0x000000000000000000000000000000000000EE
 /// address, a `domain -> StorageMessageIdMultisigIsm` table (the Outbe chain
 /// included under its own domain), and the liveness of the validator agents.
 /// Validator sets live in the ISMs themselves. It owns no contract: the owner
-/// is `CROSSCHAIN_BRIDGE`. This precompile makes every ISM and router call through
-/// `CROSSCHAIN_BRIDGE.callLocal` and `CROSSCHAIN_BRIDGE.callRemote`. Its vote target adds and
+/// is `CROSSCHAIN_BRIDGE`. This precompile makes every ISM and router call as an owner call
+/// of `CROSSCHAIN_BRIDGE`. Its vote target adds and
 /// removes the Hyperlane chains (`addHyperlaneChain`, `removeHyperlaneChain`).
 interface IHyperlaneController {
     /// Caller-facing domain revert.

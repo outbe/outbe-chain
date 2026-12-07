@@ -12,7 +12,7 @@ use crate::constants::MAX_SERIES_PER_MESSAGE;
 use crate::errors::IntexFactoryError;
 use crate::runtime::to_wire_price;
 use crate::schema::IntexFactoryContract;
-use crate::transport::outbox::Label;
+use crate::transport::send::Label;
 use crate::transport::wire::{
     encode_intex_series_sync, IntexSeriesPayload as IntexSeriesParams, MSG_INTEX_SERIES_SYNC,
 };
@@ -33,7 +33,7 @@ pub(crate) fn stop(storage: &StorageHandle<'_>, chain_id: u32) -> Result<()> {
     factory.sync_cursor.clear(&chain_id)
 }
 
-/// Puts the next sync messages of each joining chain into the outbox, one write of the sweep
+/// Sends the next sync messages of each joining chain, one write of the sweep
 /// budget per message. A series moved by a removal is at most sent twice, never skipped.
 pub fn send_series_sync(ctx: &BlockRuntimeContext) -> Result<()> {
     let storage = &ctx.storage;
@@ -72,7 +72,7 @@ struct Batch {
 
 impl Batch {
     fn push(&self, storage: &StorageHandle<'_>, chain_id: u32) -> Result<()> {
-        crate::outbox::push_to(
+        crate::send::send_to(
             storage,
             &[chain_id],
             Label::new(MSG_INTEX_SERIES_SYNC, 0, [self.series.len() as u32, 0, 0]),

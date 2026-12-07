@@ -14,11 +14,16 @@ use outbe_hyperlanecontroller::sol_ext::{
 };
 use outbe_hyperlanecontroller::HyperlaneControllerContract;
 
-use crate::precompile::ICrosschainBridge::Call;
+use outbe_primitives::addresses::OUTBE_SYSTEM_TX_ADDRESS;
+use outbe_primitives::error::PrecompileError;
 use outbe_primitives::storage::hashmap::HashMapStorageProvider;
 use outbe_primitives::storage::StorageHandle;
-use outbe_system_common::addresses::{CROSSCHAIN_BRIDGE_ADDRESS, HYPERLANE_CONTROLLER_ADDRESS};
+use outbe_system_common::addresses::CROSSCHAIN_BRIDGE_ADDRESS;
+use outbe_system_common::crosschain_bridge::{
+    callLocalCall, callRemoteCall, Call, DEFAULT_REMOTE_GAS_LIMIT,
+};
 
+use crate::constants::ALLOWED_CALLERS;
 use crate::precompile::{dispatch, ICrosschainBridge};
 use crate::schema::CrosschainBridgeContract;
 
@@ -99,6 +104,11 @@ fn stub_pre_initialize(p: &mut HashMapStorageProvider) {
         IOwnable::ownerCall::SELECTOR,
         word_addr(CROSSCHAIN_BRIDGE_ADDRESS),
     );
+    // The owner calls of the controller reach the bridge, which returns a message id.
+    p.stub_sub_call_at(
+        CROSSCHAIN_BRIDGE_ADDRESS,
+        Bytes::from(B256::repeat_byte(0xaa).abi_encode()),
+    );
     p.enable_sub_call_stub();
 }
 
@@ -175,9 +185,22 @@ fn topics(p: &HashMapStorageProvider) -> Vec<B256> {
         .collect()
 }
 
-fn revert_selector(err: outbe_primitives::error::PrecompileError) -> [u8; 4] {
+/// An owner call from an allowed frame that also carries value.
+fn owner_call_with_value(
+    storage: StorageHandle<'_>,
+    data: &Bytes,
+) -> Result<Bytes, PrecompileError> {
+    dispatch(storage, data, OUTBE_SYSTEM_TX_ADDRESS, U256::from(1))
+}
+
+/// Dispatches `data` from the system transaction, as a Cycle task does.
+fn owner_call(storage: StorageHandle<'_>, data: &Bytes) -> Result<Bytes, PrecompileError> {
+    dispatch(storage, data, OUTBE_SYSTEM_TX_ADDRESS, U256::ZERO)
+}
+
+fn revert_selector(err: PrecompileError) -> [u8; 4] {
     match err {
-        outbe_primitives::error::PrecompileError::RevertBytes(bytes) if bytes.len() >= 4 => {
+        PrecompileError::RevertBytes(bytes) if bytes.len() >= 4 => {
             bytes[..4].try_into().expect("selector")
         }
         other => panic!("expected typed revert, got {other:?}"),
@@ -191,10 +214,16 @@ fn fund_is_the_only_payable_selector() {
         let fund: Bytes = ICrosschainBridge::fundCall {}.abi_encode().into();
         dispatch(storage.clone(), &fund, stranger(), U256::from(5)).unwrap();
         assert!(dispatch(storage.clone(), &fund, stranger(), U256::ZERO).is_err());
-        let view: Bytes = ICrosschainBridge::remoteAccountCall { domain: SEPOLIA }
-            .abi_encode()
-            .into();
-        assert!(dispatch(storage, &view, stranger(), U256::from(1)).is_err());
+        let owner_call: Bytes = callLocalCall {
+            call: Call {
+                to: local_ism(),
+                value: U256::ZERO,
+                data: Bytes::new(),
+            },
+        }
+        .abi_encode()
+        .into();
+        assert!(owner_call_with_value(storage, &owner_call).is_err());
     });
     assert_eq!(
         *topics(&p).last().unwrap(),
@@ -216,6 +245,7 @@ fn a_remote_call_without_fee_balance_changes_nothing() {
                     value: U256::ZERO,
                     data: Bytes::new(),
                 }],
+                U256::from(DEFAULT_REMOTE_GAS_LIMIT),
             )
             .unwrap_err();
         assert_eq!(
@@ -231,7 +261,8 @@ fn remote_and_local_generic_calls() {
     let mut p = initialized_provider();
     stub_router_and_ism(&mut p, U256::ZERO, &[v(1)], 1);
     StorageHandle::enter(&mut p, |storage| {
-        let mut gov = CrosschainBridgeContract::new(storage);
+        let mut bridge = CrosschainBridgeContract::new(storage);
+        let gas_limit = U256::from(DEFAULT_REMOTE_GAS_LIMIT);
         let calls = [Call {
             to: sepolia_ism(),
             value: U256::ZERO,
@@ -240,19 +271,20 @@ fn remote_and_local_generic_calls() {
                 .into(),
         }];
         assert_eq!(
-            gov.call_remote(SEPOLIA, &calls).unwrap(),
+            bridge.call_remote(SEPOLIA, &calls, gas_limit).unwrap(),
             B256::repeat_byte(0xaa)
         );
         // The local domain is a valid target: the Interchain Account of the owner on Outbe.
         assert_eq!(
-            gov.call_remote(LOCAL, &calls).unwrap(),
+            bridge.call_remote(LOCAL, &calls, gas_limit).unwrap(),
             B256::repeat_byte(0xaa)
         );
-        assert!(gov.call_remote(SEPOLIA, &[]).is_err());
+        assert!(bridge.call_remote(SEPOLIA, &[], gas_limit).is_err());
 
-        gov.call_local(local_ism(), U256::ZERO, Bytes::from_static(&[1, 2, 3, 4]))
+        bridge
+            .call_local(local_ism(), U256::ZERO, Bytes::from_static(&[1, 2, 3, 4]))
             .unwrap();
-        assert!(gov
+        assert!(bridge
             .call_local(local_ism(), U256::from(1), Bytes::new())
             .is_err());
     });
@@ -288,19 +320,13 @@ fn a_remote_call_pays_for_its_gas_limit() {
     stub_router_and_ism(&mut p, U256::ZERO, &[v(1)], 1);
     p.clear_events(CROSSCHAIN_BRIDGE_ADDRESS);
     let start = p.sub_call_inputs().len();
-    let calls = vec![ICrosschainBridge::Call {
+    let calls = vec![Call {
         to: sepolia_ism(),
         value: U256::ZERO,
         data: Bytes::new(),
     }];
-    let default: Bytes = ICrosschainBridge::callRemoteCall {
-        domain: SEPOLIA,
-        calls: calls.clone(),
-    }
-    .abi_encode()
-    .into();
     let with_limit = |gas_limit: u64| -> Bytes {
-        ICrosschainBridge::callRemoteWithGasLimitCall {
+        callRemoteCall {
             domain: SEPOLIA,
             calls: calls.clone(),
             gasLimit: U256::from(gas_limit),
@@ -309,19 +335,12 @@ fn a_remote_call_pays_for_its_gas_limit() {
         .into()
     };
     StorageHandle::enter(&mut p, |storage| {
-        let caller = HYPERLANE_CONTROLLER_ADDRESS;
-        dispatch(storage.clone(), &default, caller, U256::ZERO).unwrap();
-        dispatch(storage.clone(), &with_limit(750_000), caller, U256::ZERO).unwrap();
-
-        let err = dispatch(storage.clone(), &with_limit(0), caller, U256::ZERO).unwrap_err();
+        owner_call(storage.clone(), &with_limit(DEFAULT_REMOTE_GAS_LIMIT)).unwrap();
+        owner_call(storage.clone(), &with_limit(750_000)).unwrap();
+        let err = owner_call(storage, &with_limit(0)).unwrap_err();
         assert_eq!(
             revert_selector(err),
             ICrosschainBridge::InvalidGasLimit::SELECTOR
-        );
-        let err = dispatch(storage, &with_limit(750_000), stranger(), U256::ZERO).unwrap_err();
-        assert_eq!(
-            revert_selector(err),
-            ICrosschainBridge::CallerNotAllowed::SELECTOR
         );
     });
 
@@ -346,11 +365,11 @@ fn a_remote_call_pays_for_its_gas_limit() {
 }
 
 #[test]
-fn only_an_allowed_caller_may_call_local_or_remote() {
+fn only_an_allowed_caller_may_make_an_owner_call() {
     let mut p = initialized_provider();
     let start = p.sub_call_inputs().len();
-    let call: Bytes = ICrosschainBridge::callLocalCall {
-        call: ICrosschainBridge::Call {
+    let call: Bytes = callLocalCall {
+        call: Call {
             to: local_ism(),
             value: U256::ZERO,
             data: Bytes::from_static(&[1, 2, 3, 4]),
@@ -364,28 +383,17 @@ fn only_an_allowed_caller_may_call_local_or_remote() {
             revert_selector(err),
             ICrosschainBridge::CallerNotAllowed::SELECTOR
         );
-        dispatch(storage, &call, HYPERLANE_CONTROLLER_ADDRESS, U256::ZERO).unwrap();
+        for caller in ALLOWED_CALLERS {
+            dispatch(storage.clone(), &call, *caller, U256::ZERO).unwrap();
+        }
     });
     let sent: Vec<_> = p.sub_call_inputs()[start..]
         .iter()
         .filter(|input| !input.is_static)
         .map(|input| (input.target, input.calldata.clone()))
         .collect();
-    assert_eq!(sent, [(local_ism(), Bytes::from_static(&[1, 2, 3, 4]))]);
-}
-
-#[test]
-fn remote_account_is_the_router_derived_account() {
-    let mut p = initialized_provider();
-    p.stub_sub_call_at_selector(
-        ica_router(),
-        IInterchainAccountRouter::getRemoteInterchainAccountCall::SELECTOR,
-        word_addr(v(0x1c)),
+    assert_eq!(
+        sent,
+        vec![(local_ism(), Bytes::from_static(&[1, 2, 3, 4])); ALLOWED_CALLERS.len()]
     );
-    StorageHandle::enter(&mut p, |storage| {
-        let call = ICrosschainBridge::remoteAccountCall { domain: SEPOLIA };
-        let ret = dispatch(storage, &call.abi_encode(), stranger(), U256::ZERO).unwrap();
-        let account = ICrosschainBridge::remoteAccountCall::abi_decode_returns(&ret).unwrap();
-        assert_eq!(account, v(0x1c));
-    });
 }
