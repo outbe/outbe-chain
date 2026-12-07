@@ -58,12 +58,8 @@ fn calibrated_canonical_envelope_fits_artifact_limit() {
         .iter()
         .try_fold(0u64, |sum, spec| sum.checked_add(spec.work_budget_gas()))
         .unwrap();
-    let envelope = handlers
-        .checked_add(outbe_cycle::tasks::DESIS_CLEANUP_WORKER_BUDGET_GAS)
-        .unwrap();
     let artifact_limit = outbe_primitives::system_tx::SYSTEM_TX_ARTIFACT_GAS_LIMIT;
-    assert!(handlers < artifact_limit);
-    assert!(envelope < artifact_limit / 2);
+    assert!(handlers < artifact_limit / 2);
     for limit in [
         outbe_runtime::ORACLE_SLASH_STEP_GAS_LIMIT,
         outbe_runtime::HYPERLANE_STEP_GAS_LIMIT,
@@ -71,32 +67,6 @@ fn calibrated_canonical_envelope_fits_artifact_limit() {
     ] {
         assert!(limit < artifact_limit);
     }
-}
-
-#[test]
-fn calibration_bootstrap_and_bid_cleanup_overlap() {
-    let proposer = test_evm_signer().address();
-    run_prefix(
-        (
-            "bootstrap +248 bid GC",
-            &[(proposer, dummy_pubkey(0xa2))],
-            (1, GENESIS + SECONDS_PER_DAY + 60),
-        ),
-        |storage| {
-            seed_cycle_tick_genesis(storage.clone(), GENESIS, proposer).unwrap();
-            queue_accepted_cleanup(storage.clone(), 1);
-            seed_previous_day_vwap(
-                &storage,
-                GENESIS + SECONDS_PER_DAY + 60,
-                U256::from(1_000_000),
-            );
-            seed_dense_voter_participation(storage.clone(), 20240101, 256).unwrap();
-            seed_dense_agent_recipients(storage, 20240101, 128).unwrap();
-        },
-        Vec::new(),
-        None,
-        false,
-    );
 }
 
 #[test]

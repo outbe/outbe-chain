@@ -16,10 +16,10 @@ use crate::constants::{
     BIDS_FANIN_TIMEOUT_SECS, BID_QUANTITY_FLOOR_BPS, CANCELED_BELOW_ONE_UNIT, CANCELED_LATE_START,
     CANCELED_NO_LIMIT, CANCELED_NO_TARGETS, CANCELED_UNPRICED, CLEARING_BID_GAS,
     CLEARING_FIXED_GAS, CLEARING_HISTORY_DAYS, CLEARING_MIN_BIDS, CLEARING_PAGE_GAS,
-    COMMIT_WINDOW_SECONDS, IGNORED_CONFLICT, IGNORED_NOT_FOUND, IGNORED_OBSOLETE,
-    INTEX_ISSUANCE_WINDOW_SECONDS, MAX_BID_PAGES, MAX_INTEX_AUCTION_WINNERS_PAGES,
-    MAX_PAYLOAD_ARRAY_LEN, MAX_TARGET_CHAINS, MIN_COMMIT_WINDOW_SECONDS,
-    RESULT_DELIVERY_MARGIN_SECONDS, REVEAL_WINDOW_SECONDS,
+    COMMIT_WINDOW_SECONDS, EVENT_CLEARING_MAX_BIDS, EVENT_CLEARING_MAX_PAIRS, IGNORED_CONFLICT,
+    IGNORED_NOT_FOUND, IGNORED_OBSOLETE, INTEX_ISSUANCE_WINDOW_SECONDS, MAX_BID_PAGES,
+    MAX_INTEX_AUCTION_WINNERS_PAGES, MAX_PAYLOAD_ARRAY_LEN, MAX_TARGET_CHAINS,
+    MIN_COMMIT_WINDOW_SECONDS, RESULT_DELIVERY_MARGIN_SECONDS, REVEAL_WINDOW_SECONDS,
 };
 use crate::errors::DesisError;
 use crate::precompile::IDesis;
@@ -101,6 +101,51 @@ pub(crate) fn request_cancel(
         contract.cancel_reason.write(&emission_day, reason)?;
     }
     Ok(())
+}
+
+/// Cancels a started day at once, in its own checkpoint. A day that has not started, or whose
+/// cancel reverts, is canceled by its next schedule step.
+pub(crate) fn cancel_now(
+    storage: &StorageHandle<'_>,
+    emission_day: EmissionDate,
+    reason: u8,
+) -> Result<()> {
+    let stage = storage
+        .contract::<DesisContract>()
+        .read_stage(emission_day)?;
+    if matches!(
+        stage,
+        AuctionStage::CommittingBids | AuctionStage::RevealingBids
+    ) {
+        match storage.with_checkpoint(|| schedule::cancel_day(storage, emission_day, stage, reason))
+        {
+            Err(
+                error @ (outbe_primitives::error::PrecompileError::Revert(_)
+                | outbe_primitives::error::PrecompileError::RevertBytes(_)),
+            ) => {
+                tracing::warn!(target: "outbe::desis", day = %emission_day, error = ?error, "cancel left to the schedule");
+            }
+            other => return other,
+        }
+    }
+    request_cancel(storage, emission_day, reason)
+}
+
+/// The cancel reason of a started day's Desis limit, if the limit cannot hold its auction.
+pub(crate) fn started_limit_cancel_reason(
+    storage: &StorageHandle<'_>,
+    emission_day: EmissionDate,
+) -> Result<Option<u8>> {
+    let contract = storage.contract::<DesisContract>();
+    if !matches!(
+        contract.read_stage(emission_day)?,
+        AuctionStage::CommittingBids | AuctionStage::RevealingBids
+    ) {
+        return Ok(None);
+    }
+    let promis_load_minor = u128::try_from(contract.config_promis_load_minor.read(&emission_day)?)
+        .map_err(|_| DesisError::InvalidEmissionDay(emission_day))?;
+    desis_limit_cancel_reason(&contract, emission_day, promis_load_minor)
 }
 
 /// The cancel reason of the day's Desis limit at `promis_load_minor`, if it cannot hold an auction.
@@ -432,6 +477,7 @@ pub(crate) fn intex_auction_start_params(
 mod algorithm;
 mod bids;
 mod clearing;
+mod clearing_triggers;
 mod schedule;
 
 #[cfg(test)]
@@ -439,7 +485,6 @@ pub(crate) use algorithm::rate_lock;
 pub use bids::receive_bids_message;
 #[cfg(test)]
 pub(crate) use bids::{collect_intex_auction_bids, complete_intex_auction_bids, Inbound};
-pub use clearing::complete_intex_auctions;
 #[cfg(test)]
 pub(crate) use clearing::force_clear;
 #[cfg(test)]
@@ -447,8 +492,9 @@ pub(crate) use clearing::{
     clearing_run_gas, intex_auction_winners_page_count, intex_auction_winners_pages,
     issuance_groups, IntexAuctionWinnersPage,
 };
-pub use schedule::advance_intex_auctions;
+pub use clearing_triggers::force_clear_desis;
+pub use schedule::advance_desis;
 #[cfg(test)]
-pub(crate) use schedule::advance_intex_auctions_at;
+pub(crate) use schedule::advance_desis_at;
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) use schedule::take_due_days;

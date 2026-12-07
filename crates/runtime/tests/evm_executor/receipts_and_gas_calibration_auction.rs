@@ -71,9 +71,9 @@ fn populated_auction(chain_count: u32) -> Calibration {
                 .auction_stage
                 .write(&day, outbe_desis::AuctionStage::CollectingBids as u8)
                 .unwrap();
-            auction.gate_active_count.write(1).unwrap();
-            auction.gate_active_at.write(&0, day.value()).unwrap();
-            auction.gate_active_slot.write(&day, 1).unwrap();
+            auction.sched_active_count.write(1).unwrap();
+            auction.sched_active_at.write(&0, day.value()).unwrap();
+            auction.sched_active_slot.write(&day, 1).unwrap();
             auction.clearing_initiated.write(&day, 1).unwrap();
             auction
                 .config_promis_load_minor
@@ -240,6 +240,10 @@ impl DueStep {
             .unwrap();
         auction.has_desis_limit.write(&day, 1).unwrap();
         auction.desis_limit_set.write(&day, 1).unwrap();
+        if matches!(self, Self::Waiting) {
+            // Its fan-in has not ended.
+            auction.clearing_deadline.write(&day, u64::MAX).unwrap();
+        }
         let count = auction.sched_active_count.read().unwrap();
         auction.sched_active_at.write(&count, day.value()).unwrap();
         auction.sched_active_slot.write(&day, count + 1).unwrap();
@@ -400,9 +404,9 @@ fn seed_accepted_auction(storage: StorageHandle<'_>, timestamp: u64, batches: u1
         .auction_stage
         .write(&day, outbe_desis::AuctionStage::CollectingBids as u8)
         .unwrap();
-    auction.gate_active_count.write(1).unwrap();
-    auction.gate_active_at.write(&0, day.value()).unwrap();
-    auction.gate_active_slot.write(&day, 1).unwrap();
+    auction.sched_active_count.write(1).unwrap();
+    auction.sched_active_at.write(&0, day.value()).unwrap();
+    auction.sched_active_slot.write(&day, 1).unwrap();
     auction.clearing_initiated.write(&day, 1).unwrap();
     auction
         .config_promis_load_minor
@@ -426,7 +430,15 @@ fn seed_accepted_auction(storage: StorageHandle<'_>, timestamp: u64, batches: u1
         .reference_call_price_minor
         .write(&price, U256::from(2_000_000))
         .unwrap();
+    auction
+        .auction_stage
+        .write(&day, outbe_desis::AuctionStage::RevealingBids as u8)
+        .unwrap();
     accept_auction_batches(storage.clone(), day, 1, batches);
+    auction
+        .auction_stage
+        .write(&day, outbe_desis::AuctionStage::CollectingBids as u8)
+        .unwrap();
     for spec in outbe_cycle::tasks::ACTIVE_TASKS {
         outbe_cycle::schema::Cycle::new(storage.clone())
             .last_executed_at
@@ -605,4 +617,93 @@ fn calibration_desis_cleanup_max_page_and_four_headers() {
             assert_cleanup_page(storage, chains)
         });
     }
+}
+
+/// The delivery of the last bids at both caps: 1,024 bids on 16 chains in 8 currency pairs, every
+/// bid winning, metered as in production.
+#[test]
+fn the_last_bids_delivery_at_the_event_caps_fits_in_20m_gas() {
+    use outbe_evm::gas::SubcallGasMeter;
+    use outbe_evm::storage::CtxStorageProvider;
+    const ISSUANCE: [u64; 8] = [840, 978, 826, 392, 756, 124, 36, 156];
+    let proposer = test_evm_signer().address();
+    let timestamp = GENESIS + SECONDS_PER_DAY + 60;
+    let bids = outbe_desis::constants::EVENT_CLEARING_MAX_BIDS;
+    let chains = u32::try_from(outbe_desis::constants::MAX_TARGET_CHAINS).unwrap();
+    assert_eq!(
+        outbe_desis::constants::EVENT_CLEARING_MAX_PAIRS,
+        ISSUANCE.len()
+    );
+    let batches = u16::try_from(bids / 64 / chains).unwrap();
+    let day = EmissionDate::new(20240101);
+    let mut state =
+        state_with_active_validators_seeded(&[(proposer, dummy_pubkey(0xa2))], |storage| {
+            seed_accepted_auction(storage.clone(), timestamp, batches);
+            let auction = outbe_desis::DesisContract::new(storage.clone());
+            auction
+                .auction_stage
+                .write(&day, outbe_desis::AuctionStage::RevealingBids as u8)
+                .unwrap();
+            for chain in 2..=chains {
+                accept_auction_batches(storage.clone(), day, chain, batches);
+            }
+            let mut n = 0;
+            for chain in 1..=chains {
+                for index in 0..bids / chains {
+                    let key = outbe_desis::DesisContract::bid_key(day, chain, index);
+                    let mut limbs = *auction.bid_packed.read(&key).unwrap().as_limbs();
+                    limbs[1] = (limbs[1] & !(0xffff << 48)) | (ISSUANCE[n % ISSUANCE.len()] << 48);
+                    auction
+                        .bid_packed
+                        .write(&key, U256::from_limbs(limbs))
+                        .unwrap();
+                    n += 1;
+                }
+            }
+            // The last chain's marker has not come yet.
+            let last = outbe_desis::DesisContract::chain_key(day, chains);
+            auction.bids_completed.write(&last, 0).unwrap();
+            auction.completed_pages.write(&last, 0).unwrap();
+            auction.completed_bids.write(&last, 0).unwrap();
+            auction
+                .auction_stage
+                .write(&day, outbe_desis::AuctionStage::CollectingBids as u8)
+                .unwrap();
+            auction.pending_desis_limit_units.write(&day, bids).unwrap();
+            auction
+                .pending_desis_limit_minor
+                .write(&day, U256::from(u64::from(bids) * 1_000_000))
+                .unwrap();
+        });
+    let host: Arc<dyn outbe_evm::EvmRuntimeHost> = Arc::new(outbe_runtime::OutbeRuntime::new());
+    let factory = outbe_evm::OutbeEvmFactory::new(Arc::clone(&host));
+    let env = EthEvmEnv::new(SpecId::PRAGUE, Default::default(), CHAIN_ID);
+    let mut evm = factory.create_evm(&mut state, env);
+    let mut block_env = *evm.block();
+    block_env.timestamp = U256::from(timestamp);
+    evm.set_block(block_env);
+    let mut provider = CtxStorageProvider::new(
+        &mut evm,
+        SubcallGasMeter::new(32_000_000),
+        cleanup_storage_config(),
+        Arc::clone(&host),
+    );
+    StorageHandle::enter(&mut provider, |storage| {
+        let mut totals = vec![1u8, outbe_intexfactory::transport::wire::MSG_BIDS_TOTALS];
+        totals.extend_from_slice(&day.value().to_be_bytes());
+        totals.extend_from_slice(&chains.to_be_bytes());
+        totals.extend_from_slice(&batches.to_be_bytes());
+        totals.extend_from_slice(&(u32::from(batches) * 64).to_be_bytes());
+        let before = storage.gas_used().unwrap();
+        deliver_bids_message(&storage, chains, totals);
+        let cost = storage.gas_used().unwrap() - before;
+        let auction = outbe_desis::DesisContract::new(storage);
+        assert_eq!(
+            auction.auction_stage.read(&day).unwrap(),
+            outbe_desis::AuctionStage::Completed as u8
+        );
+        assert_eq!(auction.last_clearing_issued_count.read().unwrap(), bids);
+        eprintln!("EVENT CAPS delivery gross={cost}");
+        assert!(cost <= 20_000_000, "delivery gross {cost}");
+    });
 }

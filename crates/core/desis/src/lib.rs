@@ -23,6 +23,6 @@ mod tests;
 pub use cleanup::run_cleanup;
 pub use errors::DesisError;
 pub use outbox::DesisOutboxModule;
-pub use runtime::{advance_intex_auctions, complete_intex_auctions};
+pub use runtime::{advance_desis, force_clear_desis};
 pub use schema::{AuctionConfig, AuctionStage, ClearingResult, DesisContract, IntexAuctionBidData};
 pub use vote_target::DesisVoteTarget;

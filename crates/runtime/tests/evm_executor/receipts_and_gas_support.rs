@@ -541,7 +541,7 @@ fn intex_auction_target_router_sender(chain: u32) -> Vec<u8> {
     out
 }
 
-fn deliver_bids_message(storage: &StorageHandle<'_>, chain: u32, payload: Vec<u8>) {
+pub(super) fn deliver_bids_message(storage: &StorageHandle<'_>, chain: u32, payload: Vec<u8>) {
     let call = outbe_desis::precompile::IDesis::receiveMessageCall {
         receiveId: alloy_primitives::B256::ZERO,
         sender: intex_auction_target_router_sender(chain).into(),
@@ -606,7 +606,7 @@ pub(crate) fn queue_accepted_cleanup(storage: StorageHandle<'_>, chains: u32) {
     let auction = outbe_desis::DesisContract::new(storage.clone());
     auction
         .auction_stage
-        .write(&day, outbe_desis::AuctionStage::CollectingBids as u8)
+        .write(&day, outbe_desis::AuctionStage::RevealingBids as u8)
         .unwrap();
     for chain in 1..=chains {
         accept_auction_batches(
@@ -693,7 +693,7 @@ fn assert_deferred_state(
             outbe_desis::AuctionStage::CollectingBids as u8
         );
         assert_eq!(auction.day_bid_count.read(&day).unwrap(), 256);
-        assert_eq!(auction.gate_active_count.read().unwrap(), 1);
+        assert_eq!(auction.sched_active_slot.read(&day).unwrap(), 1);
         for chain in 1..=128 {
             assert_eq!(
                 auction

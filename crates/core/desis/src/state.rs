@@ -54,6 +54,8 @@ impl<'storage> DesisContract<'storage> {
                 .write(&EmissionDate::new(tail), day.value())?;
         }
         self.cleanup_tail.write(day.value())?;
+        self.cleanup_count
+            .write(self.cleanup_count.read()?.saturating_add(1))?;
         self.cleanup_pending.write(&day, 1)
     }
 
@@ -225,18 +227,6 @@ impl<'storage> DesisContract<'storage> {
         Ok(bids)
     }
 
-    // --- clearing fan-in gate (dense active set) ---
-
-    /// Append a day to the gate-active set (idempotent).
-    pub(crate) fn push_gate_active(&mut self, emission_day: EmissionDate) -> Result<()> {
-        self.gate_active().push(emission_day)
-    }
-
-    /// Remove a day from the gate-active set via swap-remove (idempotent).
-    pub(crate) fn remove_gate_active(&mut self, emission_day: EmissionDate) -> Result<()> {
-        self.gate_active().remove(emission_day)
-    }
-
     /// Append a day to the schedule-active set (idempotent).
     pub(crate) fn push_sched_active(&mut self, emission_day: EmissionDate) -> Result<()> {
         self.sched_active().push(emission_day)
@@ -252,14 +242,6 @@ impl<'storage> DesisContract<'storage> {
         (0..self.sched_active_count.read()?)
             .map(|index| Ok(self.sched_active_at.read(&index)?.into()))
             .collect()
-    }
-
-    fn gate_active(&self) -> DenseDaySet<'_, 'storage> {
-        DenseDaySet {
-            count: &self.gate_active_count,
-            at: &self.gate_active_at,
-            slot: &self.gate_active_slot,
-        }
     }
 
     fn sched_active(&self) -> DenseDaySet<'_, 'storage> {

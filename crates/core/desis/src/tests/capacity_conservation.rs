@@ -70,9 +70,7 @@ fn world_selling(units: u16) -> HashMapStorageProvider {
     });
     for at in [NOW, ANCHOR + SECONDS_PER_DAY, CLEAR_AT] {
         p.set_timestamp(U256::from(at));
-        StorageHandle::enter(&mut p, |s| {
-            runtime::advance_intex_auctions_at(&s, at).unwrap()
-        });
+        StorageHandle::enter(&mut p, |s| runtime::advance_desis_at(&s, at).unwrap());
     }
     StorageHandle::enter(&mut p, |s| {
         let bids = if units > 0 {
@@ -115,10 +113,10 @@ fn world_selling(units: u16) -> HashMapStorageProvider {
     p
 }
 
-fn gate(p: &mut HashMapStorageProvider) -> Result<()> {
+fn gate(p: &mut HashMapStorageProvider) -> Result<bool> {
     p.set_timestamp(U256::from(CLEAR_AT));
     StorageHandle::enter(p, |s| {
-        runtime::complete_intex_auctions(&BlockRuntimeContext::new(
+        runtime::force_clear_desis(&BlockRuntimeContext::new(
             BlockContext {
                 block_gas_limit: 0,
                 user_gas_used: 0,
@@ -158,7 +156,6 @@ fn ledger_selling(p: &mut HashMapStorageProvider, sold: u32, terminal: bool) {
             assert_eq!(issued, sold);
             assert_eq!(pending, U256::ZERO);
             assert_eq!(returned, U256::from(LIMIT - u128::from(sold) * LOAD));
-            assert_eq!(day.gate_active_count.read().unwrap(), 0);
         } else {
             assert_eq!(day.read_stage(DAY).unwrap(), AuctionStage::CollectingBids);
             assert_eq!(pending, U256::from(LIMIT));

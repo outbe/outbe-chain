@@ -582,10 +582,10 @@ fn desis_takes_the_day_after_it_started() {
     storage.enter(|handle| {
         let ctx = runtime_context(block_ctx(2, GENESIS_TS + SECONDS_PER_DAY + 60), handle);
         let desis = outbe_desis::DesisContract::new(ctx.storage.clone());
-        outbe_desis::advance_intex_auctions(&ctx).unwrap();
+        outbe_desis::advance_desis(&ctx).unwrap();
         assert_eq!(desis.sched_active_slot.read(&day).unwrap(), 0);
         run_emission_limit_daily(&ctx).unwrap();
-        outbe_desis::advance_intex_auctions(&ctx).unwrap();
+        outbe_desis::advance_desis(&ctx).unwrap();
         assert_eq!(desis.next_auction_day.read().unwrap(), 20_240_102);
     });
 }
