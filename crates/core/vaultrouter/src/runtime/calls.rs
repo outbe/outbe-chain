@@ -32,7 +32,7 @@ pub(crate) fn erc20_transfer_from(
     ensure_token_success(&ret)
 }
 
-pub(super) fn erc20_balance_of(
+pub(crate) fn erc20_balance_of(
     storage: &StorageHandle<'_>,
     token: Address,
     account: Address,

@@ -3,12 +3,12 @@
 
 use std::fmt::Debug;
 
-use alloy_primitives::{Address, Bytes, B256, U256};
+use alloy_primitives::{Address, Bytes, U256};
 use alloy_sol_types::{sol, SolCall, SolEvent};
 use evm2::evm::{CacheDB, EmptyDB};
 use outbe_evm::test_support::{install_code, runtime_code, seed_storage, EvmWorld};
 use outbe_oracle::test_support::seed_trailing_vwap_window;
-use outbe_paynote::api::{settlement_context, SettlementDomain};
+use outbe_paynote::api::settle_context;
 use outbe_paynote::precompile::IPayNote;
 use outbe_paynote::test_support::{deposit_call, spend_proof};
 use outbe_primitives::chain::CHAIN_ID;
@@ -16,6 +16,7 @@ use outbe_primitives::storage::{StorageHandle, SubCallOutput, SubCallStatus};
 use outbe_system_common::addresses::{PAYNOTE_ADDRESS, VAULT_ROUTER_ADDRESS};
 use outbe_vaultrouter::{
     precompile::IVaultRouter::{self, StablecoinSource},
+    settlement::IPayNoteSettlementReceiver,
     test_support::{register_source, register_vault},
 };
 use outbe_zk::codec::field_to_b256;
@@ -67,11 +68,10 @@ pub trait Rail: Copy + Debug + Sized {
 
     fn settle_call(self, id: U256, snapshot_id: U256, cost: U256) -> Bytes;
 
-    /// Settles the entity by spending the PayNote `proof`.
-    fn paynote_call(self, id: U256, proof: Bytes) -> Bytes;
-
-    /// The domain, target and units a PayNote proof for the entity binds.
-    fn paynote_statement(self, id: U256) -> (SettlementDomain, B256, U256);
+    /// The entity id and the extra data that `IPayNote.settle` passes to the factory.
+    fn paynote_target(self, id: U256) -> (U256, Bytes) {
+        (id, Bytes::new())
+    }
 
     fn assert_settled(self, world: &World<Self>);
 
@@ -126,7 +126,6 @@ impl<R: Rail> World<R> {
             if registered {
                 register_source(&storage, R::FACTORY, R::SOURCE).unwrap();
             }
-            register_source(&storage, PAYNOTE_ADDRESS, StablecoinSource::PayNoteDeposit).unwrap();
             let seeded = rail.seed(&storage, issuance_currency);
             if issuance_currency != 840 {
                 seed_trailing_vwap_window(
@@ -428,21 +427,20 @@ pub fn the_payer_cannot_reenter_settlement_during_transfer<R: Rail>(rail: R) {
     assert_eq!(world.balances(), world.paid_balances(), "{rail:?}");
 }
 
-/// A deposited PayNote pays exactly the cost once, relayed by anyone. The pool
-/// routes the spent amount into the vault and keeps the change. A proof bound to another
-/// statement, a replay and a direct `redeemPayNote` all revert and move nothing.
+/// A deposited PayNote pays exactly the cost once through `IPayNote.settle`, relayed by
+/// anyone. The factory pulls the spent amount from the pool into the reserve vault and keeps
+/// none of it, and the pool keeps the change. A proof bound to another entity, a receiver
+/// that is no settlement receiver, a note that spends another amount, a replay and a direct
+/// `settleWithPayNote` without an allowance all revert and move nothing.
 pub fn a_paynote_pays_exactly_the_cost_once<R: Rail>(rail: R) {
     let mut world = World::new(rail, THIRD_PARTY, true);
     let change = U256::from(5);
-    let deposit = world.cost + change;
-    world.ok(
-        OWNER,
-        ASSET,
-        IFixture::mintCall {
-            account: THIRD_PARTY,
-            amount: deposit,
-        },
-    );
+    let cost = world.cost;
+    let deposit = cost + change;
+    // The factory holds enough to pay the cost itself. No settlement may spend it.
+    for (account, amount) in [(THIRD_PARTY, deposit), (R::FACTORY, cost)] {
+        world.ok(OWNER, ASSET, IFixture::mintCall { account, amount });
+    }
     world.ok(
         THIRD_PARTY,
         ASSET,
@@ -456,63 +454,101 @@ pub fn a_paynote_pays_exactly_the_cost_once<R: Rail>(rail: R) {
     let mut tree = outbe_paynote::client::new_tree(CHAIN_ID).unwrap();
     tree.append(note.commitment).unwrap();
     let nullifier = field_to_b256(&note.nullifier).unwrap();
-    let cost = world.cost;
-    let pay = |context| spend_proof(CHAIN_ID, &tree, 0, &note, context, cost);
-    let (domain, target, units) = rail.paynote_statement(world.id);
-    let snapshot_id = world.snapshot_id;
-    let bound = |target| settlement_context(domain, target, units, snapshot_id).unwrap();
-    let vault_balance =
-        |world: &mut World<R>| world.view(ASSET, IFixture::balanceOfCall { account: VAULT });
-    let vault_before = vault_balance(&mut world);
-
-    let stray = pay(bound(B256::repeat_byte(9)));
-    let id = world.id;
-    let out = world.call(
-        OWNER,
-        R::FACTORY,
-        rail.paynote_call(id, stray.into()),
-        false,
-    );
-    assert!(!matches!(out.status, SubCallStatus::Success), "{rail:?}");
-    assert!(!world.view(PAYNOTE_ADDRESS, IPayNote::isSpentCall { nullifier }));
-    assert_eq!(vault_balance(&mut world), vault_before, "{rail:?}");
-
-    let proof: Bytes = pay(bound(target)).into();
-    let direct = world.call(
-        OWNER,
-        PAYNOTE_ADDRESS,
-        IPayNote::redeemPayNoteCall {
-            proof: proof.clone(),
+    let (id, data) = rail.paynote_target(world.id);
+    let prove = |receiver, id, amount| -> Bytes {
+        let context = settle_context(receiver, id, &data).unwrap();
+        spend_proof(CHAIN_ID, &tree, 0, &note, context, amount).into()
+    };
+    let settle = |receiver, id, proof| -> Bytes {
+        IPayNote::settleCall {
+            receiver,
+            id,
+            data: data.clone(),
+            proof,
         }
         .abi_encode()
-        .into(),
-        false,
-    );
-    assert!(!matches!(direct.status, SubCallStatus::Success), "{rail:?}");
+        .into()
+    };
+    let proof = prove(R::FACTORY, id, cost);
+    let other_id = id + U256::ONE;
+    let balance =
+        |world: &mut World<R>, account| world.view(ASSET, IFixture::balanceOfCall { account });
+    let balances = |world: &mut World<R>| {
+        [PAYNOTE_ADDRESS, R::FACTORY, VAULT].map(|account| balance(world, account))
+    };
+    let unpaid = balances(&mut world);
 
+    let refused = [
+        // The proof binds another entity than the call names, and the reverse.
+        settle(R::FACTORY, id, prove(R::FACTORY, other_id, cost)),
+        settle(R::FACTORY, other_id, proof.clone()),
+        // `THIRD_PARTY` has no code, so it is no settlement receiver.
+        settle(THIRD_PARTY, id, prove(THIRD_PARTY, id, cost)),
+        // The factory takes exactly the cost.
+        settle(R::FACTORY, id, prove(R::FACTORY, id, cost + U256::ONE)),
+    ];
+    for calldata in refused {
+        let out = world.call(OWNER, PAYNOTE_ADDRESS, calldata, false);
+        assert!(!matches!(out.status, SubCallStatus::Success), "{rail:?}");
+    }
+    // The caller of `settleWithPayNote` is the payer. One that approved nothing pays nothing,
+    // and the factory does not pay for it.
+    let direct = IPayNoteSettlementReceiver::settleWithPayNoteCall {
+        id,
+        asset: ASSET,
+        amount: cost,
+        data: data.clone(),
+    };
+    let out = world.call(OWNER, R::FACTORY, direct.abi_encode().into(), false);
+    assert!(!matches!(out.status, SubCallStatus::Success), "{rail:?}");
+    assert!(!world.view(PAYNOTE_ADDRESS, IPayNote::isSpentCall { nullifier }));
+    assert_eq!(balances(&mut world), unpaid, "{rail:?}");
+
+    let logs = world.evm.logs().len();
     let out = world.call(
         OWNER,
-        R::FACTORY,
-        rail.paynote_call(id, proof.clone()),
+        PAYNOTE_ADDRESS,
+        settle(R::FACTORY, id, proof.clone()),
         false,
     );
     world.succeeds(out);
     rail.assert_settled(&world);
     rail.assert_kept_by_owner(&mut world);
     assert!(world.view(PAYNOTE_ADDRESS, IPayNote::isSpentCall { nullifier }));
-    let cost = world.cost;
-    assert_eq!(vault_balance(&mut world), vault_before + cost, "{rail:?}");
+    let [pool, factory, vault] = unpaid;
     assert_eq!(
-        world.view(
-            ASSET,
-            IFixture::balanceOfCall {
-                account: PAYNOTE_ADDRESS
-            }
-        ),
-        change,
+        balances(&mut world),
+        [pool - cost, factory, vault + cost],
+        "{rail:?}"
+    );
+    assert_eq!(pool - cost, change, "{rail:?}");
+    // No allowance outlives the settlement.
+    for (owner, spender) in [
+        (PAYNOTE_ADDRESS, R::FACTORY),
+        (R::FACTORY, VAULT_ROUTER_ADDRESS),
+    ] {
+        let left = world.view(ASSET, IFixture::allowanceCall { owner, spender });
+        assert_eq!(left, U256::ZERO, "{rail:?}");
+    }
+    // The factory made the deposit, so the router books it under the factory's source.
+    let deposited: Vec<_> = world.evm.logs()[logs..]
+        .iter()
+        .filter(|log| log.address == VAULT_ROUTER_ADDRESS)
+        .map(|log| log.data.clone())
+        .collect();
+    assert_eq!(
+        deposited,
+        [IVaultRouter::StablecoinDeposited {
+            sourceAddress: R::FACTORY,
+            vault: VAULT,
+            amountMinor: cost,
+            shares: cost,
+            sourceType: R::SOURCE,
+        }
+        .encode_log_data()],
         "{rail:?}"
     );
 
-    let replay = world.call(OWNER, R::FACTORY, rail.paynote_call(id, proof), false);
+    let replay = world.call(OWNER, PAYNOTE_ADDRESS, settle(R::FACTORY, id, proof), false);
     assert!(!matches!(replay.status, SubCallStatus::Success), "{rail:?}");
 }

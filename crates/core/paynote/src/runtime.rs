@@ -8,11 +8,12 @@
 //! Canonical field words are exactly 32 big-endian bytes.
 
 use alloy_primitives::{Address, Bytes, B256, U256};
-use alloy_sol_types::SolEvent;
+use alloy_sol_types::{SolCall, SolEvent};
 use ark_ff::Zero;
 use outbe_primitives::error::{PrecompileError, Result};
-use outbe_primitives::storage::StorageHandle;
-use outbe_system_common::addresses::{PAYNOTE_ADDRESS, VAULT_ROUTER_ADDRESS};
+use outbe_primitives::storage::{StorageHandle, SubCallStatus};
+use outbe_system_common::addresses::PAYNOTE_ADDRESS;
+use outbe_vaultrouter::settlement::PAYNOTE_SETTLEMENT_RECEIVER_INTERFACE_ID;
 use outbe_zk::codec::{field_from_b256, field_to_b256};
 use outbe_zk::noir::paynote::Paynote;
 use outbe_zk::paynote::{
@@ -26,7 +27,7 @@ use outbe_zk::protocol::zk::Circuit;
 use outbe_zk::CircuitId;
 use outbe_zk_backend::barretenberg::verify_circuit;
 
-use crate::context::{transfer_context, withdraw_context};
+use crate::context::{settle_context, transfer_context, withdraw_context};
 use crate::errors::PayNoteError;
 use crate::hash::{empty_subtrees, merkle_node, note_commitment};
 use crate::precompile::{IPayNote, IPayNoteRegistry};
@@ -34,21 +35,21 @@ use crate::registry;
 use crate::schema::{
     PayNoteContract, PAYNOTE_ROOT_WINDOW, PAYNOTE_TREE_CAPACITY, PAYNOTE_TREE_DEPTH,
 };
+use crate::sol_ext::{IPayNoteSettlementReceiver, IERC165};
 use crate::token;
 use crate::Field;
 
-/// The validated public claim a spend proof carries, returned to the consuming
-/// module. PayNote books the nullifier and any change note. The caller decides
-/// what the released value buys.
+/// The validated public claim of a spend proof. PayNote books the nullifier and
+/// any change note. For a settlement, the receiver decides what the released
+/// value buys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PayNoteClaim {
     pub asset: Address,
-    /// Opaque settlement statement. The caller recomputes it. PayNote does not.
+    /// The statement the proof binds: a settlement or a withdrawal.
     pub context: B256,
     pub spend_amount: U256,
     /// The canonical nullifier this spend booked. It is the only public
-    /// identifier of the payment, so a consuming module can record which note
-    /// paid it without learning anything that links back to the depositor.
+    /// identifier of the payment.
     pub nullifier: B256,
 }
 
@@ -387,7 +388,7 @@ pub(crate) fn append(
 
 /// `deposit(asset, amount, noteSn)` — move the asset into the pool and append
 /// the derived note commitment. An ERC20 is pulled from the caller and stays in
-/// the pool until a spend routes it into the reserve vault of the asset.
+/// the pool until a settlement receiver or a withdrawal takes it.
 /// `asset == 0` is native COEN: the payable route has already credited
 /// `msg.value` to the pool, so it must equal `amount`.
 pub(crate) fn deposit(
@@ -479,28 +480,68 @@ pub(crate) fn deposit(
 
 /// Where a spend sends the released value.
 #[derive(Clone, Copy)]
-enum Payout {
-    /// Settlement: through VaultRouter into the reserve vault of the asset.
-    Vault,
+enum Payout<'a> {
+    /// Settlement of entity `id` at `receiver`, which pulls the value from the
+    /// pool inside its `settleWithPayNote` call.
+    Receiver {
+        receiver: Address,
+        id: U256,
+        data: &'a [u8],
+    },
     /// Withdrawal: straight to this address.
     Recipient(Address),
 }
 
-/// `redeemPayNote(proof)` — verify a frozen `outbe.paynote` spend proof and return
-/// the validated claim. The function nullifies the note and appends the
-/// change commitment, if there is one. Then it routes `spend_amount` of the
-/// asset from the pool into the reserve vault of the asset.
+/// Gas cap of the ERC-165 probe of a settlement receiver, as ERC-165 specifies.
+const ERC165_PROBE_GAS: u64 = 30_000;
+
+/// `settle(receiver, id, data, proof)` — spend a note to settle entity `id` at
+/// `receiver`. The function verifies a frozen `outbe.paynote` spend proof,
+/// nullifies the note and appends the change commitment, if there is one. Then
+/// it approves `receiver` for `spend_amount` of the asset and calls its
+/// `settleWithPayNote`, which must pull exactly that amount from the pool.
 ///
-/// The proof is the single source of truth for the statement it carries.
-/// `context` is an opaque public word. The caller recomputes the settlement
-/// statement and compares it. PayNote does not interpret the word.
+/// The receiver decides what the amount buys and reverts if it does not pay for
+/// `id`. Its revert rolls the whole spend back and passes its revert data up.
 ///
 /// Notes are bearer instruments: spend authority is knowledge of the spend
 /// key, not an address. Thus there is deliberately no caller check. Any address
-/// may relay a proof. The nullifier does not include `context`, so every
-/// statement for one note shares one use.
-pub(crate) fn redeem_pay_note(storage: &StorageHandle<'_>, proof: &[u8]) -> Result<PayNoteClaim> {
-    spend(storage, proof, Payout::Vault)
+/// may relay a proof. The proof binds `receiver`, `id` and `data` through
+/// [`settle_context`], so a relayer cannot redirect the settlement, and a
+/// withdrawal proof is not a settlement proof. The nullifier does not include
+/// `context`, so every statement for one note shares one use.
+pub(crate) fn settle(
+    storage: &StorageHandle<'_>,
+    receiver: Address,
+    id: U256,
+    data: &[u8],
+    proof: &[u8],
+) -> Result<PayNoteClaim> {
+    // The pool cannot pull from itself, and its own dispatch rejects reentry.
+    if receiver.is_zero() || receiver == PAYNOTE_ADDRESS {
+        return Err(
+            PayNoteError::InvalidInput("receiver must not be zero or the pool".into()).into(),
+        );
+    }
+    // Cheap check first: an account with a permissive fallback would accept the
+    // call below, and its allowance would then expire unused.
+    if !supports_settlement(storage, receiver)? {
+        return Err(PayNoteError::ReceiverNotSupported.into());
+    }
+    spend(storage, proof, Payout::Receiver { receiver, id, data })
+}
+
+/// Whether `receiver` answers the ERC-165 probe for `IPayNoteSettlementReceiver`
+/// with exactly `true`. An account with no code, a revert and a probe that runs
+/// out of its gas cap all count as no.
+fn supports_settlement(storage: &StorageHandle<'_>, receiver: Address) -> Result<bool> {
+    let probe = IERC165::supportsInterfaceCall {
+        interfaceId: PAYNOTE_SETTLEMENT_RECEIVER_INTERFACE_ID.into(),
+    };
+    let output =
+        storage.try_staticcall_with_gas(receiver, probe.abi_encode().into(), ERC165_PROBE_GAS)?;
+    Ok(matches!(output.status, SubCallStatus::Success)
+        && output.returndata.as_ref() == U256::ONE.to_be_bytes::<32>())
 }
 
 /// `withdraw(proof, recipient)` — spend a note and pay `spend_amount` of its
@@ -548,27 +589,23 @@ fn spend(storage: &StorageHandle<'_>, proof: &[u8], payout: Payout) -> Result<Pa
         return Err(PayNoteError::InvalidInput("chain ID does not match runtime".into()).into());
     }
 
-    match payout {
-        // NB: native COEN has no vault, so a native note cannot settle. The
-        // ERC20 routing below would call address 0, which succeeds silently.
-        Payout::Vault => {
+    let expected = match payout {
+        Payout::Receiver { receiver, id, data } => {
+            // NB: a native note cannot settle. The ERC20 calls below would call
+            // address 0, which succeeds silently.
             if claim.asset.is_zero() {
                 return Err(PayNoteError::InvalidInput("asset must be non-zero".into()).into());
             }
+            settle_context(receiver, id, data)?
         }
-        Payout::Recipient(recipient) => {
-            let expected = withdraw_context(recipient)?;
-            if claim.context != expected {
-                return Err(PayNoteError::ContextMismatch {
-                    expected,
-                    actual: claim.context,
-                }
-                .into());
-            }
+        Payout::Recipient(recipient) => withdraw_context(recipient)?,
+    };
+    if claim.context != expected {
+        return Err(PayNoteError::ContextMismatch {
+            expected,
+            actual: claim.context,
         }
-    }
-    if claim.context == B256::ZERO {
-        return Err(PayNoteError::InvalidInput("context must be non-zero".into()).into());
+        .into());
     }
     if claim.spend_amount.is_zero() {
         return Err(PayNoteError::InvalidInput("spend_amount must be non-zero".into()).into());
@@ -636,21 +673,24 @@ fn spend(storage: &StorageHandle<'_>, proof: &[u8], payout: Payout) -> Result<Pa
         };
         // The change value stays in the pool.
         match payout {
-            // The router pulls exactly `spend_amount` from the pool. Thus, no
-            // allowance stays after the call.
-            Payout::Vault => {
-                token::approve(
-                    storage,
-                    claim.asset,
-                    VAULT_ROUTER_ADDRESS,
-                    claim.spend_amount,
-                )?;
-                outbe_vaultrouter::api::deposit_from(
-                    storage,
-                    PAYNOTE_ADDRESS,
-                    claim.asset,
-                    claim.spend_amount,
-                )?;
+            Payout::Receiver { receiver, id, data } => {
+                let before = token::pool_balance(storage, claim.asset)?;
+                token::approve(storage, claim.asset, receiver, claim.spend_amount)?;
+                let settle = IPayNoteSettlementReceiver::settleWithPayNoteCall {
+                    id,
+                    asset: claim.asset,
+                    amount: claim.spend_amount,
+                    data: data.to_vec().into(),
+                };
+                // A revert of the receiver passes up with its own revert data.
+                storage.call(receiver, U256::ZERO, settle.abi_encode().into())?;
+                // The note is nullified for the whole `spend_amount`. A receiver
+                // that took less would leave value in the pool that no note backs.
+                let after = token::pool_balance(storage, claim.asset)?;
+                if before.checked_sub(after) != Some(claim.spend_amount) {
+                    return Err(PayNoteError::SettlementPullMismatch.into());
+                }
+                token::approve(storage, claim.asset, receiver, U256::ZERO)?;
             }
             Payout::Recipient(recipient) if claim.asset.is_zero() => {
                 storage.transfer_balance(PAYNOTE_ADDRESS, recipient, claim.spend_amount)?;

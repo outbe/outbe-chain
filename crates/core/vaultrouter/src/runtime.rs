@@ -19,7 +19,7 @@ use crate::errors::VaultRouterError;
 use crate::precompile::IVaultRouter;
 use crate::schema::VaultRouterContract;
 
-mod calls;
+pub(crate) mod calls;
 mod rebalance;
 mod stablecoin;
 mod vault_action;

@@ -16,3 +16,7 @@ sol!("../../../contracts/tokens/src/interfaces/IERC20.sol");
 sol!("../../../contracts/precompiles/src/IVaultV2.sol");
 
 sol!("../../../contracts/tokens/src/interfaces/IReferenceCurrency.sol");
+
+// Not called by the router. The settlement factories implement it and the PayNote pool
+// calls it; both take it from `crate::settlement`.
+sol!("../../../contracts/precompiles/src/IPayNoteSettlementReceiver.sol");

@@ -146,36 +146,30 @@
   },
   {
     "type": "function",
-    "name": "redeemPayNote",
+    "name": "settle",
     "inputs": [
+      {
+        "name": "receiver",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "id",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "data",
+        "type": "bytes",
+        "internalType": "bytes"
+      },
       {
         "name": "proof",
         "type": "bytes",
         "internalType": "bytes"
       }
     ],
-    "outputs": [
-      {
-        "name": "asset",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "spendAmountMinor",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "context",
-        "type": "bytes32",
-        "internalType": "bytes32"
-      },
-      {
-        "name": "nullifier",
-        "type": "bytes32",
-        "internalType": "bytes32"
-      }
-    ],
+    "outputs": [],
     "stateMutability": "nonpayable"
   },
   {

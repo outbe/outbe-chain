@@ -20,14 +20,14 @@ pub(crate) fn pull_exact(
     from: Address,
     amount: U256,
 ) -> Result<()> {
-    let before = balance_of(storage, asset, PAYNOTE_ADDRESS)?;
+    let before = pool_balance(storage, asset)?;
     let to = PAYNOTE_ADDRESS;
     call(
         storage,
         asset,
         IERC20::transferFromCall { from, to, amount },
     )?;
-    let after = balance_of(storage, asset, PAYNOTE_ADDRESS)?;
+    let after = pool_balance(storage, asset)?;
     if after.checked_sub(before) != Some(amount) {
         return Err(PayNoteError::TransferAmountMismatch.into());
     }
@@ -63,7 +63,9 @@ fn call<C: SolCall>(storage: &StorageHandle<'_>, asset: Address, call: C) -> Res
     Ok(())
 }
 
-fn balance_of(storage: &StorageHandle<'_>, asset: Address, account: Address) -> Result<U256> {
+/// What the pool holds of `asset`.
+pub(crate) fn pool_balance(storage: &StorageHandle<'_>, asset: Address) -> Result<U256> {
+    let account = PAYNOTE_ADDRESS;
     let ret = storage.staticcall(asset, IERC20::balanceOfCall { account }.abi_encode().into())?;
     IERC20::balanceOfCall::abi_decode_returns(&ret)
         .map_err(|_| PayNoteError::TokenCallFailed.into())

@@ -7,7 +7,7 @@
 //!
 //! Verification-phase backend errors occur on caller-supplied proof bytes. At
 //! the backend seam, they cannot be distinguished from rejected input. Thus
-//! they revert rather than turning fatal (see [`crate::runtime::redeem_pay_note`]).
+//! they revert rather than turning fatal (see [`crate::runtime::settle`]).
 //! Promoting them would let any caller trigger a consensus-visible fatal error
 //! with a malformed proof tail.
 
@@ -30,19 +30,20 @@ pub enum PayNoteError {
     TreeFull,
     #[error("PayNote commitment already exists")]
     CommitmentExists,
-    #[error("PayNote caller may not spend notes")]
-    UnauthorizedSpender,
+    /// The receiver did not answer the ERC-165 probe for
+    /// `IPayNoteSettlementReceiver` with `true`.
+    #[error("PayNote receiver does not support PayNote settlement")]
+    ReceiverNotSupported,
+    /// The receiver's `settleWithPayNote` did not take exactly the spent amount
+    /// from the pool.
+    #[error("PayNote receiver did not take exactly the spent amount")]
+    SettlementPullMismatch,
     #[error("PayNote handle belongs to another owner")]
     NotHandleOwner,
     #[error("PayNote context {actual} does not match the expected {expected}")]
     ContextMismatch {
         expected: alloy_primitives::B256,
         actual: alloy_primitives::B256,
-    },
-    #[error("PayNote spends {covered}, settlement cost is {required}")]
-    CostMismatch {
-        covered: alloy_primitives::U256,
-        required: alloy_primitives::U256,
     },
     #[error("PayNote msg.value must equal amount for native COEN and be zero for ERC20")]
     NativeValueMismatch,

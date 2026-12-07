@@ -1,5 +1,5 @@
 //! Repayment and forfeiture of Credis backed by the pledge of a main account.
-use crate::{precompile::ICredisFactory, runtime, tests::*};
+use crate::{precompile::ICredisFactory, runtime, sol_ext::IERC20, tests::*};
 use alloy_primitives::{Address, U256};
 use alloy_sol_types::SolCall;
 use outbe_credis::{CredisContract, CredisState};
@@ -1186,112 +1186,119 @@ fn a_cleanup_deletes_only_the_credis_of_a_closed_group() {
     assert_eq!(ended[0].burnedCollateralMinor, pledge_cost());
 }
 
-/// Runs `settleCredisWithPayNote` for `credis_id`. The pool is a sub-call stub: it answers a
-/// spend of `spent` of `asset` that binds `context`.
+/// Runs `settleWithPayNote` for `credis_id` with `bob` as the payer. The asset is a sub-call
+/// stub: the factory reads its own balance as zero before the pull and as `amount` after it.
 fn settle_with_note(
     provider: &mut outbe_primitives::storage::hashmap::HashMapStorageProvider,
     credis_id: U256,
-    (asset, context, spent): (Address, alloy_primitives::B256, U256),
+    (asset, amount): (Address, U256),
+    data: &[u8],
 ) -> outbe_primitives::error::Result<(U256, U256)> {
-    use alloy_sol_types::SolValue;
-    provider.stub_sub_call_at(
-        outbe_system_common::addresses::PAYNOTE_ADDRESS,
-        (
-            asset,
-            spent,
-            context,
-            alloy_primitives::B256::repeat_byte(0x01),
-        )
-            .abi_encode()
-            .into(),
+    provider.stub_sub_call_sequence_at_selector(
+        asset,
+        IERC20::balanceOfCall::SELECTOR,
+        [U256::ZERO, amount].map(|balance| balance.to_be_bytes::<32>().into()),
     );
     StorageHandle::enter(provider, |storage| {
-        runtime::settle_credis_with_paynote(storage, credis_id, &[])
+        runtime::settle_with_paynote(storage, bob(), credis_id, (asset, amount), data)
     })
 }
 
 #[test]
-fn a_paynote_settles_a_credis_for_exactly_what_it_spends() {
-    use outbe_paynote::api::{settlement_context, SettlementDomain};
-    use outbe_paynote::errors::PayNoteError;
+fn a_paynote_payer_settles_a_credis_for_exactly_what_it_offers() {
     use outbe_primitives::error::PrecompileError;
+    use outbe_system_common::addresses::{CREDIS_FACTORY_ADDRESS, VAULT_ROUTER_ADDRESS};
+    use outbe_vaultrouter::precompile::IVaultRouter;
+    use outbe_vaultrouter::settlement::SettlementError;
 
     let mut provider = env();
-    let (id, other) = StorageHandle::enter(&mut provider, |storage| {
-        bootstrap(&storage, pledge_cost() * U256::from(2u64));
-        (open(&storage), open(&storage))
+    let id = StorageHandle::enter(&mut provider, |storage| {
+        bootstrap(&storage, pledge_cost());
+        open(&storage)
     });
-    let bound = |id: U256| {
-        let target = alloy_primitives::B256::from(id);
-        settlement_context(SettlementDomain::Credis, target, U256::ONE, U256::ZERO).unwrap()
-    };
     let (asset, full) = (settlement_asset(), pledge_stables());
     let half = full / U256::from(2u64);
     let before = provider.storage.clone();
 
-    let rejected: [(_, PrecompileError); 3] = [
-        // A proof for another Credis.
+    let rejected: [(_, &[u8], PrecompileError); 3] = [
+        // Extra data: a Credis settlement takes none.
+        ((asset, half), &[1], SettlementError::UnexpectedData.into()),
+        // A payment in another asset.
         (
-            (asset, bound(other), half),
-            PayNoteError::ContextMismatch {
-                expected: bound(id),
-                actual: bound(other),
-            }
-            .into(),
-        ),
-        // A note in another asset.
-        (
-            (bob(), bound(id), half),
+            (bob(), half),
+            &[],
             crate::errors::CredisFactoryError::SettlementAssetNotAllowed.into(),
         ),
         // The full settlement in the issue block.
         (
-            (asset, bound(id), full),
+            (asset, full),
+            &[],
             crate::errors::CredisFactoryError::CannotFullySettleInIssueBlock.into(),
         ),
     ];
-    for (claim, expected) in rejected {
-        let err = settle_with_note(&mut provider, id, claim).unwrap_err();
+    for (payment, data, expected) in rejected {
+        let err = settle_with_note(&mut provider, id, payment, data).unwrap_err();
         assert_eq!(err.to_string(), expected.to_string());
         assert_eq!(provider.storage, before);
     }
 
-    // A part settlement: the pool routed the spend into the vault, so the factory collects
-    // nothing itself. Half of the collateral goes to the owner.
+    // A part settlement: the factory takes the amount from the payer, who approved the
+    // factory, and deposits it into the vault. Half of the collateral goes to the owner.
     let calls = provider.sub_call_inputs().len();
-    let settled = settle_with_note(&mut provider, id, (asset, bound(id), half)).unwrap();
+    let settled = settle_with_note(&mut provider, id, (asset, half), &[]).unwrap();
     assert_eq!(settled, (half, U256::ZERO));
-    let sent = &provider.sub_call_inputs()[calls..];
-    assert_eq!(sent.len(), 1);
+    let sent: Vec<_> = provider.sub_call_inputs()[calls..]
+        .iter()
+        .filter(|input| !input.is_static)
+        .map(|input| (input.target, input.calldata.clone()))
+        .collect();
+    let pull = IERC20::transferFromCall {
+        from: bob(),
+        to: CREDIS_FACTORY_ADDRESS,
+        amount: half,
+    };
+    let approve = IERC20::approveCall {
+        spender: VAULT_ROUTER_ADDRESS,
+        amount: half,
+    };
+    let deposit = IVaultRouter::depositFromCall {
+        payer: CREDIS_FACTORY_ADDRESS,
+        asset,
+        assetsMinor: half,
+    };
     assert_eq!(
-        sent[0].target,
-        outbe_system_common::addresses::PAYNOTE_ADDRESS
+        sent,
+        [
+            (asset, pull.abi_encode().into()),
+            (asset, approve.abi_encode().into()),
+            (VAULT_ROUTER_ADDRESS, deposit.abi_encode().into()),
+        ]
     );
     let freed = pledge_cost() / U256::from(2u64);
     StorageHandle::enter(&mut provider, |storage| {
         assert_eq!(view_balance(&storage, alice()), freed);
         assert_eq!(collateral(&storage, id), freed);
-        assert_eq!(collateral_held(&storage), pledge_cost() + freed);
+        assert_eq!(collateral_held(&storage), freed);
     });
 
-    // A block later, a spend above the payoff fails: the pool cannot give the rest back.
+    // A block later, an amount above the payoff fails: the factory cannot give the rest back.
     provider.set_block_number(BLOCK_NUMBER + 1);
     let before = provider.storage.clone();
     let above = half + U256::ONE;
-    let err = settle_with_note(&mut provider, id, (asset, bound(id), above)).unwrap_err();
-    let mismatch = PayNoteError::CostMismatch {
-        covered: above,
+    let err = settle_with_note(&mut provider, id, (asset, above), &[]).unwrap_err();
+    let mismatch = SettlementError::CostMismatch {
+        paid: above,
         required: half,
     };
     assert_eq!(err.to_string(), PrecompileError::from(mismatch).to_string());
     assert_eq!(provider.storage, before);
 
     // The rest: the full settlement deletes the Credis.
-    let settled = settle_with_note(&mut provider, id, (asset, bound(id), half)).unwrap();
+    let settled = settle_with_note(&mut provider, id, (asset, half), &[]).unwrap();
     assert_eq!(settled, (half, U256::ZERO));
     StorageHandle::enter(&mut provider, |storage| {
         assert!(deleted(&storage, id));
         assert_eq!(view_balance(&storage, alice()), pledge_cost());
-        assert_eq!(collateral_held(&storage), pledge_cost());
+        assert_eq!(collateral_held(&storage), U256::ZERO);
     });
 }

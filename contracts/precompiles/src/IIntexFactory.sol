@@ -15,6 +15,7 @@ interface IIntexFactory {
     error ZeroAddress();
     error ZeroAmount();
     error ZeroUnits();
+    error UndecodableSettlementData();
     error SettlementDeadlinePassed();
     error ZeroBalance();
     error UnitsExceedBalance();
@@ -63,14 +64,22 @@ interface IIntexFactory {
         uint256 amountCapMinor
     ) external;
 
-    /// @notice Settle like `settleIntex`, paying the cost by spending a PayNote.
-    /// @dev The pool routes the spent amount into the reserve vault of the asset.
-    /// @param payNoteProof `outbe.paynote` spend proof. Must be bound to this series,
-    ///        `owner`, `units` and the snapshot `quoteSettlement` names (zero on
-    ///        the reference rail), carry a token registered with the vault router under
-    ///        either of the series' currencies, and spend exactly the settlement cost.
-    ///        Anyone may submit it.
-    function settleIntexWithPayNote(uint256 intexId, address owner, uint256 units, bytes calldata payNoteProof) external;
+    /// @notice `IPayNoteSettlementReceiver`: settle like `settleIntex`, with `amount` of
+    ///         `asset` that the caller approved to this factory. The PayNote pool calls
+    ///         it from `IPayNote.settle`.
+    /// @dev The factory takes `amount` from the caller and deposits it into the
+    ///      reserve vault of the asset.
+    /// @param id The series, `intexId`.
+    /// @param asset A token registered with the vault router under either of the
+    ///        series' currencies.
+    /// @param amount Must be exactly the settlement cost; any other amount reverts
+    ///        `CostMismatch`.
+    /// @param data `abi.encode(address owner, uint256 units)`: whose units to settle,
+    ///        and how many.
+    function settleWithPayNote(uint256 id, address asset, uint256 amount, bytes calldata data) external;
+
+    /// @notice ERC-165. True for ERC-165 itself and for `IPayNoteSettlementReceiver`.
+    function supportsInterface(bytes4 interfaceId) external view returns (bool);
 
     /// @notice What settling `units` of `intexId` with `asset` costs,
     ///         and which of the series' two currencies that asset settles on. Priced

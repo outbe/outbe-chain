@@ -12,7 +12,8 @@
 //! cover only the pre-mutation guards of `deposit`. The EVM-level test
 //! `crates/runtime/tests/paynote_deposit.rs` covers the full custody path.
 //! Spends use stubbed sub-calls (see [`seed_pool`]). Thus, these tests pin the
-//! calls that a spend makes.
+//! calls that a spend makes. The EVM-level tests of the factories cover a
+//! settlement at a real receiver.
 
 mod merge;
 mod registry;
@@ -45,9 +46,22 @@ const OTHER_CHAIN_ID: u64 = 19_280_501;
 const ALICE: Address = Address::new([0x11; 20]);
 const USDC: Address = Address::new([0x33; 20]);
 
-/// Fixed non-zero statement for pool tests that never settle a right.
+/// The statement of the pool tests: a settlement of [`ENTITY_ID`] at [`RECEIVER`].
 fn statement() -> B256 {
-    B256::from(U256::from(1u64))
+    crate::context::settle_context(RECEIVER, ENTITY_ID, &[]).unwrap()
+}
+
+/// Settles `proof` under [`statement`].
+fn redeem(
+    storage: &outbe_primitives::storage::StorageHandle<'_>,
+    proof: &[u8],
+) -> Result<runtime::PayNoteClaim, PrecompileError> {
+    runtime::settle(storage, RECEIVER, ENTITY_ID, &[], proof)
+}
+
+/// See [`stub_settlement_pull`], for USDC.
+fn stub_pull(provider: &mut HashMapStorageProvider, amount: u128) {
+    stub_settlement_pull(provider, USDC, U256::from(amount));
 }
 const WBTC: Address = Address::new([0x44; 20]);
 
@@ -67,7 +81,9 @@ fn assert_revert<T: std::fmt::Debug>(result: Result<T, PrecompileError>, expecte
 // `test_support` so downstream consumers of notes can reuse them.
 
 use crate::client::{new_tree, witness};
-use crate::test_support::{note, note_and_spend_proof, seed_pool};
+use crate::test_support::{
+    note, note_and_spend_proof, seed_pool, stub_settlement_pull, ENTITY_ID, RECEIVER,
+};
 
 /// Prove a spend of `spend_amount` out of a single-leaf tree holding `amount`
 /// of `asset`, returning the combined proof and the statement it carries.
@@ -256,17 +272,15 @@ fn native_deposit_books_the_commitment() {
     });
 }
 
-// ---- redeemPayNote guards -------------------------------------------------------
+// ---- settle guards --------------------------------------------------------
 
 #[test]
 fn consume_on_a_pristine_pool_reverts() {
     let mut provider = HashMapStorageProvider::new(CHAIN_ID);
+    crate::test_support::stub_receiver(&mut provider);
     let (proof, _, _) = prove_spend(CHAIN_ID, USDC, 100, 100);
     provider.enter(|storage| {
-        assert_revert(
-            runtime::redeem_pay_note(&storage, &proof),
-            "PayNote is not initialized",
-        );
+        assert_revert(redeem(&storage, &proof), "PayNote is not initialized");
     });
 }
 
@@ -281,10 +295,7 @@ fn consume_rejects_a_root_outside_the_window() {
         &[note(CHAIN_ID, 999, USDC, U256::from(5)).commitment],
     );
     provider.enter(|storage| {
-        assert_revert(
-            runtime::redeem_pay_note(&storage, &proof),
-            "PayNote root is not recent",
-        );
+        assert_revert(redeem(&storage, &proof), "PayNote root is not recent");
     });
 }
 
@@ -295,7 +306,7 @@ fn consume_rejects_a_foreign_chain_statement() {
     seed_pool(&mut provider, CHAIN_ID, tree.leaves());
     provider.enter(|storage| {
         assert_revert(
-            runtime::redeem_pay_note(&storage, &proof),
+            redeem(&storage, &proof),
             "PayNote chain ID does not match runtime",
         );
     });
@@ -310,7 +321,7 @@ fn consume_rejects_a_malformed_proof() {
         &[note(CHAIN_ID, 999, USDC, U256::from(5)).commitment],
     );
     provider.enter(|storage| {
-        let result = runtime::redeem_pay_note(&storage, &[0u8; 8]);
+        let result = redeem(&storage, &[0u8; 8]);
         assert!(
             matches!(result, Err(PrecompileError::Revert(ref m)) if m.starts_with("PayNote proof is malformed")),
             "got {result:?}"
@@ -339,8 +350,9 @@ fn full_spend_round_trip_books_the_nullifier_and_no_change() {
     );
 
     seed_pool(&mut provider, CHAIN_ID, tree.leaves());
+    stub_pull(&mut provider, 100);
     provider.enter(|storage| {
-        let claim = runtime::redeem_pay_note(&storage, &proof).expect("valid full spend");
+        let claim = redeem(&storage, &proof).expect("valid full spend");
         assert_eq!(claim.asset, USDC);
         assert_eq!(claim.context, statement());
         assert_eq!(claim.spend_amount, 100);
@@ -364,12 +376,13 @@ fn replaying_a_spent_proof_reverts() {
     let (proof, _, tree) = prove_spend(CHAIN_ID, USDC, 100, 100);
     seed_pool(&mut provider, CHAIN_ID, tree.leaves());
 
+    stub_pull(&mut provider, 100);
     provider.enter(|storage| {
-        runtime::redeem_pay_note(&storage, &proof).expect("first spend");
+        redeem(&storage, &proof).expect("first spend");
     });
     provider.enter(|storage| {
         assert_revert(
-            runtime::redeem_pay_note(&storage, &proof),
+            redeem(&storage, &proof),
             "PayNote nullifier has already been spent",
         );
     });
@@ -385,8 +398,9 @@ fn partial_spend_appends_exactly_the_circuit_derived_change() {
     );
 
     seed_pool(&mut provider, CHAIN_ID, tree.leaves());
+    stub_pull(&mut provider, 40);
     provider.enter(|storage| {
-        let claim = runtime::redeem_pay_note(&storage, &proof).expect("valid partial spend");
+        let claim = redeem(&storage, &proof).expect("valid partial spend");
         assert_eq!(claim.spend_amount, 40);
 
         let paynote: PayNoteContract<'_> = storage.contract();
@@ -412,55 +426,132 @@ fn partial_spend_appends_exactly_the_circuit_derived_change() {
 }
 
 #[test]
-fn a_spend_routes_exactly_the_spent_amount_into_the_vault() {
-    use crate::sol_ext::IERC20;
-    use outbe_system_common::addresses::{PAYNOTE_ADDRESS, VAULT_ROUTER_ADDRESS};
-    use outbe_vaultrouter::precompile::IVaultRouter;
+fn a_settlement_lets_the_receiver_pull_exactly_the_spent_amount() {
+    use crate::sol_ext::{IPayNoteSettlementReceiver, IERC165, IERC20};
+    use outbe_system_common::addresses::PAYNOTE_ADDRESS;
+    use outbe_vaultrouter::settlement::PAYNOTE_SETTLEMENT_RECEIVER_INTERFACE_ID;
 
     let mut provider = HashMapStorageProvider::new(CHAIN_ID);
     let (proof, _, tree) = prove_spend(CHAIN_ID, USDC, 100, 40);
     seed_pool(&mut provider, CHAIN_ID, tree.leaves());
-    provider.enter(|storage| runtime::redeem_pay_note(&storage, &proof).unwrap());
+    stub_pull(&mut provider, 40);
+    provider.enter(|storage| redeem(&storage, &proof).unwrap());
 
-    // The pool approves the router for only the spent amount. The router pulls
-    // that amount from the pool. The change of 60 stays in the pool.
+    // The pool probes the receiver, approves it for only the spent amount, calls
+    // it, checks its own balance around the call and clears the allowance. The
+    // change of 60 stays in the pool.
     let calls: Vec<_> = provider
         .sub_call_inputs()
         .iter()
         .map(|input| (input.target, input.calldata.clone()))
         .collect();
-    let approve = IERC20::approveCall {
-        spender: VAULT_ROUTER_ADDRESS,
-        amount: U256::from(40),
+    let probe = IERC165::supportsInterfaceCall {
+        interfaceId: PAYNOTE_SETTLEMENT_RECEIVER_INTERFACE_ID.into(),
     };
-    let route = IVaultRouter::depositFromCall {
-        payer: PAYNOTE_ADDRESS,
+    let balance = IERC20::balanceOfCall {
+        account: PAYNOTE_ADDRESS,
+    };
+    let approve = |amount: u64| IERC20::approveCall {
+        spender: RECEIVER,
+        amount: U256::from(amount),
+    };
+    let settle = IPayNoteSettlementReceiver::settleWithPayNoteCall {
+        id: ENTITY_ID,
         asset: USDC,
-        assetsMinor: U256::from(40),
+        amount: U256::from(40),
+        data: Default::default(),
     };
     assert_eq!(
         calls,
         [
-            (USDC, approve.abi_encode().into()),
-            (VAULT_ROUTER_ADDRESS, route.abi_encode().into()),
+            (RECEIVER, probe.abi_encode().into()),
+            (USDC, balance.abi_encode().into()),
+            (USDC, approve(40).abi_encode().into()),
+            (RECEIVER, settle.abi_encode().into()),
+            (USDC, balance.abi_encode().into()),
+            (USDC, approve(0).abi_encode().into()),
         ]
     );
+    assert_eq!(provider.sub_call_inputs()[0].gas_limit, 30_000);
+    assert!(provider.sub_call_inputs()[0].is_static);
 }
 
 #[test]
-fn a_failed_vault_routing_leaves_the_note_unspent() {
-    use outbe_system_common::addresses::VAULT_ROUTER_ADDRESS;
+fn a_receiver_that_takes_another_amount_leaves_the_note_unspent() {
+    let (proof, public, tree) = prove_spend(CHAIN_ID, USDC, 100, 40);
+    // The receiver takes less, nothing, or more through an allowance of its own.
+    for pulled in [39u64, 0, 41] {
+        let mut provider = HashMapStorageProvider::new(CHAIN_ID);
+        seed_pool(&mut provider, CHAIN_ID, tree.leaves());
+        provider.stub_sub_call_sequence_at_selector(
+            USDC,
+            crate::sol_ext::IERC20::balanceOfCall::SELECTOR,
+            [100, 100 - pulled].map(|balance| U256::from(balance).to_be_bytes::<32>().into()),
+        );
+        let before = provider.storage.clone();
 
+        provider.enter(|storage| {
+            assert_revert(
+                redeem(&storage, &proof),
+                "PayNote receiver did not take exactly the spent amount",
+            )
+        });
+        assert_eq!(provider.storage, before, "{pulled}");
+        assert!(provider.get_ordered_events().is_empty());
+        assert_unspent(&mut provider, &public);
+    }
+}
+
+#[test]
+fn a_receiver_without_the_settlement_interface_is_rejected_before_the_proof() {
     let (proof, public, tree) = prove_spend(CHAIN_ID, USDC, 100, 40);
     let mut provider = HashMapStorageProvider::new(CHAIN_ID);
     seed_pool(&mut provider, CHAIN_ID, tree.leaves());
-    provider.stub_sub_call_revert_at(VAULT_ROUTER_ADDRESS, Default::default());
-    let before = provider.storage.clone();
+    // An account with no code answers the probe with empty data.
+    let other = Address::repeat_byte(0x5f);
+    provider.enter(|storage| {
+        assert_revert(
+            runtime::settle(&storage, other, ENTITY_ID, &[], &proof),
+            "PayNote receiver does not support PayNote settlement",
+        );
+        for receiver in [
+            Address::ZERO,
+            outbe_system_common::addresses::PAYNOTE_ADDRESS,
+        ] {
+            assert_revert(
+                runtime::settle(&storage, receiver, ENTITY_ID, &[], &proof),
+                "PayNote receiver must not be zero or the pool",
+            );
+        }
+    });
+    assert_eq!(provider.sub_call_inputs().len(), 1, "only the probe ran");
+    assert_unspent(&mut provider, &public);
+}
 
-    let result = provider.enter(|storage| runtime::redeem_pay_note(&storage, &proof));
-    assert!(result.is_err(), "{result:?}");
-    assert_eq!(provider.storage, before);
-    assert!(provider.get_ordered_events().is_empty());
+#[test]
+fn a_proof_settles_only_the_receiver_entity_and_data_it_binds() {
+    let (proof, public, tree) = prove_spend(CHAIN_ID, USDC, 100, 40);
+    let mut provider = HashMapStorageProvider::new(CHAIN_ID);
+    seed_pool(&mut provider, CHAIN_ID, tree.leaves());
+    let other = Address::repeat_byte(0x5f);
+    provider.stub_sub_call_at_selector(
+        other,
+        crate::sol_ext::IERC165::supportsInterfaceCall::SELECTOR,
+        U256::ONE.to_be_bytes::<32>().into(),
+    );
+    provider.enter(|storage| {
+        for (receiver, id, data) in [
+            (other, ENTITY_ID, &[][..]),
+            (RECEIVER, ENTITY_ID + U256::ONE, &[][..]),
+            (RECEIVER, ENTITY_ID, &[1u8][..]),
+        ] {
+            let result = runtime::settle(&storage, receiver, id, data, &proof);
+            assert!(
+                matches!(result, Err(PrecompileError::Revert(ref m)) if m.starts_with("PayNote context ")),
+                "got {result:?}"
+            );
+        }
+    });
     assert_unspent(&mut provider, &public);
 }
 
@@ -496,14 +587,14 @@ fn a_change_the_pool_cannot_append_leaves_the_note_unspent() {
             }
         });
         let before = provider.storage.clone();
-        provider
-            .enter(|storage| assert_revert(runtime::redeem_pay_note(&storage, &proof), expected));
+        provider.enter(|storage| assert_revert(redeem(&storage, &proof), expected));
         assert_eq!(provider.storage, before, "{expected}");
         assert!(provider.get_ordered_events().is_empty());
         assert_unspent(&mut provider, &public);
 
         // A full spend appends nothing, so neither condition blocks it.
-        provider.enter(|storage| runtime::redeem_pay_note(&storage, &full_spend).unwrap());
+        stub_pull(&mut provider, 100);
+        provider.enter(|storage| redeem(&storage, &full_spend).unwrap());
     }
 }
 
@@ -517,7 +608,8 @@ fn a_failure_after_the_nullifier_is_booked_rolls_the_whole_spend_back() {
     let mut probe = HashMapStorageProvider::new(CHAIN_ID);
     seed_pool(&mut probe, CHAIN_ID, tree.leaves());
     probe.fail_after_mutation_at(usize::MAX);
-    probe.enter(|storage| runtime::redeem_pay_note(&storage, &proof).unwrap());
+    stub_pull(&mut probe, 40);
+    probe.enter(|storage| redeem(&storage, &proof).unwrap());
     let mutations = probe.clear_mutation_failure();
     assert!(
         mutations >= 4,
@@ -526,8 +618,9 @@ fn a_failure_after_the_nullifier_is_booked_rolls_the_whole_spend_back() {
 
     for operation in 0..mutations {
         provider.fail_after_mutation_at(operation);
+        stub_pull(&mut provider, 40);
         let error = provider
-            .enter(|storage| runtime::redeem_pay_note(&storage, &proof))
+            .enter(|storage| redeem(&storage, &proof))
             .unwrap_err();
         assert!(matches!(error, PrecompileError::Storage(_)), "{error:?}");
         assert_eq!(provider.clear_mutation_failure(), operation + 1);
@@ -536,7 +629,8 @@ fn a_failure_after_the_nullifier_is_booked_rolls_the_whole_spend_back() {
         assert_unspent(&mut provider, &public);
     }
 
-    provider.enter(|storage| runtime::redeem_pay_note(&storage, &proof).unwrap());
+    stub_pull(&mut provider, 40);
+    provider.enter(|storage| redeem(&storage, &proof).unwrap());
     assert_eq!(provider.storage, probe.storage);
 }
 
@@ -559,8 +653,9 @@ fn full_width_u256_spend_round_trip() {
 
     let mut provider = HashMapStorageProvider::new(CHAIN_ID);
     seed_pool(&mut provider, CHAIN_ID, &[fixture.commitment]);
+    stub_settlement_pull(&mut provider, USDC, spend_amount);
     provider.enter(|storage| {
-        let claim = runtime::redeem_pay_note(&storage, &fixture.proof).expect("valid U256 spend");
+        let claim = redeem(&storage, &fixture.proof).expect("valid U256 spend");
         assert_eq!(claim.spend_amount, spend_amount);
         let paynote: PayNoteContract<'_> = storage.contract();
         assert!(paynote
@@ -608,20 +703,6 @@ fn note_hashes_match_known_answers() {
 }
 
 #[test]
-fn zero_context_is_rejected_before_verification() {
-    let mut provider = HashMapStorageProvider::new(CHAIN_ID);
-    let (mut proof, _, tree) = prove_spend(CHAIN_ID, USDC, 100, 100);
-    proof[132..164].fill(0);
-    seed_pool(&mut provider, CHAIN_ID, tree.leaves());
-    provider.enter(|storage| {
-        assert_revert(
-            runtime::redeem_pay_note(&storage, &proof),
-            "PayNote context must be non-zero",
-        );
-    });
-}
-
-#[test]
 fn two_contexts_of_one_note_share_one_nullifier() {
     let first = note_and_spend_proof(
         CHAIN_ID,
@@ -630,20 +711,22 @@ fn two_contexts_of_one_note_share_one_nullifier() {
         U256::from(100u64),
         U256::from(100u64),
     );
+    let other_id = ENTITY_ID + U256::ONE;
     let second = note_and_spend_proof(
         CHAIN_ID,
         USDC,
-        B256::from(U256::from(2u64)),
+        crate::context::settle_context(RECEIVER, other_id, &[]).unwrap(),
         U256::from(100u64),
         U256::from(100u64),
     );
     assert_eq!(first.public.nullifier, second.public.nullifier);
     let mut provider = HashMapStorageProvider::new(CHAIN_ID);
     seed_pool(&mut provider, CHAIN_ID, &[first.commitment]);
+    stub_pull(&mut provider, 100);
     provider.enter(|storage| {
-        runtime::redeem_pay_note(&storage, &first.proof).unwrap();
+        redeem(&storage, &first.proof).unwrap();
         assert_revert(
-            runtime::redeem_pay_note(&storage, &second.proof),
+            runtime::settle(&storage, RECEIVER, other_id, &[], &second.proof),
             "PayNote nullifier has already been spent",
         );
     });
@@ -653,12 +736,16 @@ fn two_contexts_of_one_note_share_one_nullifier() {
 fn a_substituted_context_fails_verification() {
     let mut provider = HashMapStorageProvider::new(CHAIN_ID);
     let (mut proof, _, tree) = prove_spend(CHAIN_ID, USDC, 100, 100);
-    assert_eq!(proof[163], 1);
-    proof[163] = 2;
+    // The context word of a settlement the proof was not made for.
+    const CONTEXT: std::ops::Range<usize> = 4 + 4 * 32..4 + 5 * 32;
+    assert_eq!(&proof[CONTEXT], statement().as_slice());
+    let other_id = ENTITY_ID + U256::ONE;
+    let other = crate::context::settle_context(RECEIVER, other_id, &[]).unwrap();
+    proof[CONTEXT].copy_from_slice(other.as_slice());
     seed_pool(&mut provider, CHAIN_ID, tree.leaves());
     provider.enter(|storage| {
         assert_revert(
-            runtime::redeem_pay_note(&storage, &proof),
+            runtime::settle(&storage, RECEIVER, other_id, &[], &proof),
             "PayNote proof is invalid",
         );
     });
@@ -677,10 +764,7 @@ fn a_substituted_change_commitment_fails_verification() {
         seed_pool(&mut provider, CHAIN_ID, tree.leaves());
         let before = provider.storage.clone();
         provider.enter(|storage| {
-            assert_revert(
-                runtime::redeem_pay_note(&storage, &forged),
-                "PayNote proof is invalid",
-            );
+            assert_revert(redeem(&storage, &forged), "PayNote proof is invalid");
         });
         assert_eq!(provider.storage, before);
         assert_unspent(&mut provider, &public);
@@ -699,10 +783,7 @@ fn a_note_cannot_be_spent_as_a_different_asset() {
         &[note(CHAIN_ID, 17, WBTC, U256::from(100)).commitment],
     );
     provider.enter(|storage| {
-        assert_revert(
-            runtime::redeem_pay_note(&storage, &proof),
-            "PayNote root is not recent",
-        );
+        assert_revert(redeem(&storage, &proof), "PayNote root is not recent");
     });
 }
 
@@ -864,47 +945,29 @@ fn client_witnesses_match_runtime_roots() {
 }
 
 #[test]
-fn only_a_settlement_factory_may_consume_through_the_abi() {
-    use outbe_system_common::addresses::{
-        CREDIS_FACTORY_ADDRESS, GEM_FACTORY_ADDRESS, INTEX_FACTORY_ADDRESS, NOD_FACTORY_ADDRESS,
-    };
-
+fn any_address_may_settle_through_the_abi() {
     let mut provider = HashMapStorageProvider::new(CHAIN_ID);
     let (proof, public, tree) = prove_spend(CHAIN_ID, USDC, 100, 100);
     seed_pool(&mut provider, CHAIN_ID, tree.leaves());
-    let data = IPayNote::redeemPayNoteCall {
+    let data = IPayNote::settleCall {
+        receiver: RECEIVER,
+        id: ENTITY_ID,
+        data: Default::default(),
         proof: proof.into(),
     }
     .abi_encode();
     assert_eq!(base_gas(&data), crate::precompile::PAYNOTE_MERGE_BASE_GAS);
 
-    let before = provider.storage.clone();
+    stub_pull(&mut provider, 100);
     provider.enter(|storage| {
-        assert_revert(
-            dispatch(storage, &data, ALICE, U256::ZERO),
-            "PayNote caller may not spend notes",
-        )
+        let ret = dispatch(storage.clone(), &data, ALICE, U256::ZERO).unwrap();
+        assert!(ret.is_empty());
+        let paynote: PayNoteContract<'_> = storage.contract();
+        assert!(paynote
+            .spent_nullifiers
+            .read(&b256(public.nullifier))
+            .unwrap());
     });
-    assert_eq!(provider.storage, before);
-
-    // Each factory spends the note in a pool of its own.
-    for factory in [
-        NOD_FACTORY_ADDRESS,
-        GEM_FACTORY_ADDRESS,
-        INTEX_FACTORY_ADDRESS,
-        CREDIS_FACTORY_ADDRESS,
-    ] {
-        let mut provider = HashMapStorageProvider::new(CHAIN_ID);
-        seed_pool(&mut provider, CHAIN_ID, tree.leaves());
-        provider.enter(|storage| {
-            let ret = dispatch(storage, &data, factory, U256::ZERO).unwrap();
-            let ret = IPayNote::redeemPayNoteCall::abi_decode_returns(&ret).unwrap();
-            assert_eq!(ret.asset, USDC);
-            assert_eq!(ret.spendAmountMinor, U256::from(100));
-            assert_eq!(ret.context, statement());
-            assert_eq!(ret.nullifier, b256(public.nullifier));
-        });
-    }
 }
 
 #[test]

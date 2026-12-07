@@ -245,32 +245,27 @@ pub fn settle_intex(
     })
 }
 
-/// Settle by spending a PayNote bound to this holding, unit count and the snapshot
-/// of the quote. The note must spend exactly the cost. Any caller may relay it. The
-/// settled units stay with `owner`. The pool routes the spent amount into the
-/// reserve vault.
-pub fn settle_intex_with_paynote(
+/// `settleWithPayNote`: settle with `amount` of `asset` that `payer` approved to this
+/// factory. `amount` must be exactly the cost. The PayNote pool is the usual `payer`, and
+/// any caller may be one. The settled units stay with `owner`. The factory takes the
+/// amount and deposits it into the reserve vault.
+pub fn settle_with_paynote(
     storage: &StorageHandle<'_>,
+    payer: Address,
     held: OwnerUnits,
-    paynote_proof: &[u8],
+    (asset, amount): (Address, U256),
 ) -> Result<()> {
     let series = load_settleable(storage, &held)?;
+    settlement::quote(
+        storage,
+        asset,
+        pricing::currencies(&series),
+        &pricing::settlement_cost(&series, held.units),
+    )?
+    .require_exact(amount)?;
     settle_units(storage, &held, &series, || {
-        let statement = (
-            outbe_paynote::api::SettlementDomain::Intex,
-            outbe_paynote::api::intex_holding_target(held.series_id.as_bytes(), held.owner),
-            held.units,
-        );
-        let (claim, quote) =
-            outbe_paynote::api::settle(storage, paynote_proof, statement, |asset| {
-                settlement::quote(
-                    storage,
-                    asset,
-                    pricing::currencies(&series),
-                    &pricing::settlement_cost(&series, held.units),
-                )
-            })?;
-        Ok((claim.asset, quote.payment_minor))
+        settlement::collect_approved(storage, INTEX_FACTORY_ADDRESS, payer, asset, amount)?;
+        Ok((asset, amount))
     })
 }
 

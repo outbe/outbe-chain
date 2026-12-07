@@ -75,9 +75,12 @@ pub fn dispatch(
                 )?;
                 Ok(INodFactory::settleNodReturn {})
             }),
-            settleNodWithPayNote(c) => mutate(&storage, c, caller, |_, c| {
-                runtime::settle_nod_with_paynote(&storage, c.nodId, &c.payNoteProof)?;
-                Ok(INodFactory::settleNodWithPayNoteReturn {})
+            settleWithPayNote(c) => mutate(&storage, c, caller, |sender, c| {
+                runtime::settle_with_paynote(&storage, sender, c.id, (c.asset, c.amount), &c.data)?;
+                Ok(INodFactory::settleWithPayNoteReturn {})
+            }),
+            supportsInterface(c) => view(c, |c| {
+                Ok(outbe_vaultrouter::settlement::supports_settlement_interface(c.interfaceId.0))
             }),
             quoteSettlement(c) => view(c, |c| {
                 let (settlement_currency, encrypted_payment_minor, snapshot_id) =

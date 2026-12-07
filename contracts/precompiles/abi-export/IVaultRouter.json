@@ -860,6 +860,22 @@
   },
   {
     "type": "error",
+    "name": "CostMismatch",
+    "inputs": [
+      {
+        "name": "paid",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "required",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "CurrencyMismatch",
     "inputs": [
       {
@@ -1062,6 +1078,11 @@
         "internalType": "string"
       }
     ]
+  },
+  {
+    "type": "error",
+    "name": "UnexpectedSettlementData",
+    "inputs": []
   },
   {
     "type": "error",

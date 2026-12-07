@@ -63,13 +63,18 @@ interface IGemFactory {
     ///        allowance or balance is below it reverts `InsufficientFunds`; a cost above
     ///        it reverts `CostAboveCap`. The call takes only the cost.
     function settleGem(uint256 gemId, address asset, uint256 snapshotId, uint256 amountCapMinor) external;
-    /// @notice Settle a gem by spending a PayNote for its cost. Any caller may pay.
-    ///         The gem stays with its owner.
-    /// @dev The pool routes the spent amount into the reserve vault of the asset.
-    /// @param payNoteProof `outbe.paynote` spend proof. Must be bound to this gem and
-    ///        the snapshot `quoteSettlement` names (zero on the reference rail),
-    ///        carry a settlement asset the gem accepts, and spend exactly the cost.
-    function settleGemWithPayNote(uint256 gemId, bytes calldata payNoteProof) external;
+    /// @notice `IPayNoteSettlementReceiver`: settle a gem with `amount` of `asset` that
+    ///         the caller approved to this factory. The PayNote pool calls it from
+    ///         `IPayNote.settle`. The gem stays with its owner.
+    /// @dev The factory takes `amount` from the caller and deposits it into the
+    ///      reserve vault of the asset.
+    /// @param id The gem.
+    /// @param asset A settlement asset the gem accepts.
+    /// @param amount Must be exactly the cost; any other amount reverts `CostMismatch`.
+    /// @param data Must be empty.
+    function settleWithPayNote(uint256 id, address asset, uint256 amount, bytes calldata data) external;
+    /// @notice ERC-165. True for ERC-165 itself and for `IPayNoteSettlementReceiver`.
+    function supportsInterface(bytes4 interfaceId) external view returns (bool);
     /// @notice Burn a settled gem and mint confidential Promis to its owner,
     ///         gated by off-chain proof of work. Any caller may submit. The owner's Promis
     ///         modify key authorizes the call: `mac = HMAC(modifyKey, op-preimage)`.

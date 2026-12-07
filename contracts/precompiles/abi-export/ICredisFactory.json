@@ -349,31 +349,30 @@
   },
   {
     "type": "function",
-    "name": "settleCredisWithPayNote",
+    "name": "settleWithPayNote",
     "inputs": [
       {
-        "name": "credisId",
+        "name": "id",
         "type": "uint256",
         "internalType": "uint256"
       },
       {
-        "name": "payNoteProof",
+        "name": "asset",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "amount",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "data",
         "type": "bytes",
         "internalType": "bytes"
       }
     ],
-    "outputs": [
-      {
-        "name": "settledAmountMinor",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "settledFeeMinor",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
+    "outputs": [],
     "stateMutability": "nonpayable"
   },
   {

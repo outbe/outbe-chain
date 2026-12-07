@@ -1,23 +1,18 @@
 //! Outbe `DispatchFn` adapter for the PayNote precompile, the payable-selector
 //! policy, and the selector-sensitive base gas.
 //!
-//! Deposits, proof-authorized merges, withdrawals and transfers, and views are
-//! public.
-//! Only the settlement factories may call `redeemPayNote`. They reach it through [`crate::api::redeem_pay_note`].
+//! Deposits, proof-authorized merges, settlements, withdrawals and transfers, and
+//! views are public.
 
 use alloy_primitives::{Address, Bytes, U256};
 use alloy_sol_types::{sol, SolCall, SolInterface};
 use outbe_primitives::dispatch::{
-    dispatch_call, mutate, mutate_void, mutate_void_payable, reject_value_unless_payable, view,
+    dispatch_call, mutate_void, mutate_void_payable, reject_value_unless_payable, view,
     PayableCallContext,
 };
 use outbe_primitives::error::Result;
 use outbe_primitives::storage::StorageHandle;
-use outbe_system_common::addresses::{
-    CREDIS_FACTORY_ADDRESS, GEM_FACTORY_ADDRESS, INTEX_FACTORY_ADDRESS, NOD_FACTORY_ADDRESS,
-};
 
-use crate::errors::PayNoteError;
 use crate::runtime;
 use crate::schema::PayNoteContract;
 
@@ -27,23 +22,14 @@ use crate::schema::PayNoteContract;
 pub const PAYABLE_SELECTORS: &[[u8; 4]] = &[IPayNote::depositCall::SELECTOR];
 
 /// Base gas for `deposit`: chain-ID absorption, the in-memory depth-32 zero
-/// ladder, commitment derivation, one depth-32 append, and the ERC20 +
-/// VaultRouter sub-calls (which meter their own execution on top).
+/// ladder, commitment derivation, one depth-32 append, and the ERC20 and
+/// receiver sub-calls (which meter their own execution on top).
 pub const PAYNOTE_DEPOSIT_BASE_GAS: u64 = 850_000;
 
 /// One merge verification plus the existing conservative tree-work allowance.
 /// Calldata and persistent storage operations are charged separately.
 pub const PAYNOTE_MERGE_BASE_GAS: u64 =
     PAYNOTE_DEPOSIT_BASE_GAS + outbe_primitives::storage::gas::ZK_VERIFY_GAS;
-
-/// The modules that may spend a note. Each one checks the claim against the
-/// settlement it performs.
-const SPENDERS: [Address; 4] = [
-    NOD_FACTORY_ADDRESS,
-    GEM_FACTORY_ADDRESS,
-    INTEX_FACTORY_ADDRESS,
-    CREDIS_FACTORY_ADDRESS,
-];
 
 /// Base gas for the read-only views: a handful of storage reads, plus the
 /// root-window scan for `isKnownRoot`.
@@ -127,17 +113,8 @@ pub fn dispatch(
             mergePayNotes(c) => mutate_void(&storage, c, caller, |_, c| {
                 runtime::merge_pay_notes(&storage, &c.proof)
             }),
-            redeemPayNote(c) => mutate(&storage, c, caller, |caller, c| {
-                if !SPENDERS.contains(&caller) {
-                    return Err(PayNoteError::UnauthorizedSpender.into());
-                }
-                let claim = runtime::redeem_pay_note(&storage, &c.proof)?;
-                Ok(IPayNote::redeemPayNoteReturn {
-                    asset: claim.asset,
-                    spendAmountMinor: claim.spend_amount,
-                    context: claim.context,
-                    nullifier: claim.nullifier,
-                })
+            settle(c) => mutate_void(&storage, c, caller, |_, c| {
+                runtime::settle(&storage, c.receiver, c.id, &c.data, &c.proof).map(|_| ())
             }),
             withdraw(c) => mutate_void(&storage, c, caller, |_, c| {
                 runtime::withdraw(&storage, &c.proof, c.recipient)
@@ -180,7 +157,7 @@ pub fn base_gas(input: &[u8]) -> u64 {
     match input.first_chunk::<4>() {
         Some(&IPayNote::depositCall::SELECTOR) => PAYNOTE_DEPOSIT_BASE_GAS,
         Some(&IPayNote::mergePayNotesCall::SELECTOR)
-        | Some(&IPayNote::redeemPayNoteCall::SELECTOR)
+        | Some(&IPayNote::settleCall::SELECTOR)
         | Some(&IPayNote::withdrawCall::SELECTOR)
         | Some(&IPayNote::transferPayNoteCall::SELECTOR)
         | Some(&IPayNote::completePayNoteTransferCall::SELECTOR) => PAYNOTE_MERGE_BASE_GAS,

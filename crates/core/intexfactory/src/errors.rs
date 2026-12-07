@@ -16,6 +16,8 @@ pub enum IntexFactoryError {
     ZeroAmount,
     #[error("units must be positive")]
     ZeroUnits,
+    #[error("settlement data does not decode as (owner, units)")]
+    UndecodableSettlementData,
     #[error("settlement deadline has passed")]
     SettlementDeadlinePassed,
     #[error("zero balance")]
@@ -103,6 +105,9 @@ impl From<IntexFactoryError> for PrecompileError {
             IntexFactoryError::ZeroAddress => revert_with(I::ZeroAddress {}),
             IntexFactoryError::ZeroAmount => revert_with(I::ZeroAmount {}),
             IntexFactoryError::ZeroUnits => revert_with(I::ZeroUnits {}),
+            IntexFactoryError::UndecodableSettlementData => {
+                revert_with(I::UndecodableSettlementData {})
+            }
             IntexFactoryError::SettlementDeadlinePassed => {
                 revert_with(I::SettlementDeadlinePassed {})
             }

@@ -5,16 +5,15 @@ pragma solidity ^0.8.0;
 /// @notice Shielded pool at 0x0000000000000000000000000000000000001019.
 /// A deposit pulls `amountMinor` of `asset` from the caller into this pool. Then it
 /// appends a note commitment to an incremental Merkle tree. The pool keeps the
-/// value until a spend. A settlement spend routes the spent amount through
-/// VaultRouter into the reserve vault of the asset. A withdrawal transfers the spent
+/// value until a spend. A settlement spend approves a settlement receiver for the
+/// spent amount and calls it; the receiver pulls the amount. A withdrawal transfers the spent
 /// amount to a recipient. The value of a change note stays in the pool. The runtime always derives the commitment from the
 /// transfer it actually performed. Opaque caller-supplied commitments are
 /// prohibited, so Merkle membership attests both the asset and the amount.
 ///
 /// Spending consumes a frozen `outbe.paynote` UltraHonkKeccak proof.
-/// Only the settlement factories (NodFactory, GemFactory, IntexFactory, CredisFactory)
-/// may call `redeemPayNote`. An EOA settles with a note through the factory's
-/// `settle…WithPayNote` method. Any address may send a `withdraw`.
+/// Any address may send a `settle` or a `withdraw`: the proof binds the receiver
+/// or the recipient.
 ///
 /// A transfer locks a note to a recipient's public key, which is the note serial
 /// of a key the recipient holds. The recipient accepts or declines it. After 30
@@ -45,7 +44,7 @@ interface IPayNote {
     /// The deposit appends an ordinary note, which its holder can spend at once.
     /// `asset == address(0)` deposits native COEN: `msg.value` must equal `amountMinor`.
     /// An ERC20 deposit must send no value. A native note can be merged and
-    /// withdrawn. It cannot settle through a factory.
+    /// withdrawn. It cannot settle.
     /// @param asset ERC20 to deposit, which must have a registered reserve vault,
     /// or `address(0)` for native COEN.
     /// @param amountMinor Units to deposit. For an ERC20, the caller must approve
@@ -60,18 +59,6 @@ interface IPayNote {
     /// keys remain private. No tokens move and no settlement is performed.
     function mergePayNotes(bytes calldata proof) external;
 
-    /// @notice Spend one note for a settlement. Only NodFactory, GemFactory,
-    /// IntexFactory and CredisFactory may call it.
-    /// @dev Accepts an `outbe.paynote` proof. A locked transfer note must be
-    /// completed with `completePayNoteTransfer` first.
-    /// Verifies the proof, nullifies the note, appends the change note, if
-    /// there is one, and routes `spendAmountMinor` of `asset` from the pool into the
-    /// reserve vault of the asset. The caller must check `asset`, `spendAmountMinor`
-    /// and `context` against the settlement it performs.
-    function redeemPayNote(bytes calldata proof)
-        external
-        returns (address asset, uint256 spendAmountMinor, bytes32 context, bytes32 nullifier);
-
     /// @notice Transfer `spendAmountMinor` of one note out of the pool to `recipient`, as
     /// the note's ERC20 or, for a native note, as COEN. Any address may send
     /// the proof.
@@ -83,6 +70,32 @@ interface IPayNote {
     /// @param proof Combined public inputs and proof of `outbe.paynote`.
     /// @param recipient Receiver of the amount. Must not be zero or this pool.
     function withdraw(bytes calldata proof, address recipient) external;
+
+    /// @notice Spend `spendAmountMinor` of one ERC20 note to settle entity `id` at
+    /// `receiver`. Any address may send the proof.
+    /// @dev Accepts an `outbe.paynote` proof. A locked transfer note must be
+    /// completed with `completePayNoteTransfer` first. A native note cannot settle.
+    /// The pool:
+    /// - requires `receiver` to answer ERC-165 `supportsInterface` with true for
+    ///   `type(IPayNoteSettlementReceiver).interfaceId`
+    /// - verifies the proof, nullifies the note and appends the change note, if
+    ///   there is one
+    /// - approves `receiver` for `spendAmountMinor` of the note's asset and calls
+    ///   `receiver.settleWithPayNote(id, asset, spendAmountMinor, data)`
+    /// - requires that the call took exactly `spendAmountMinor` from the pool, and
+    ///   clears the allowance
+    /// A revert of the receiver reverts the whole call with the receiver's revert
+    /// data, and the note stays unspent.
+    ///
+    /// The proof must carry the settlement context: the canonical BN254 element of
+    /// `keccak256(0x07 || bytes32(receiver) || bytes32(id) || keccak256(data))`. A
+    /// proof bound to another receiver, id or data, or to a withdrawal, reverts.
+    /// @param receiver Contract that implements `IPayNoteSettlementReceiver`. Must
+    /// not be zero or this pool.
+    /// @param id Entity to settle inside `receiver`.
+    /// @param data Extra arguments for `receiver`. Can be empty.
+    /// @param proof Combined public inputs and proof of `outbe.paynote`.
+    function settle(address receiver, uint256 id, bytes calldata data, bytes calldata proof) external;
 
     /// @notice Lock part of one note to a recipient and announce it to them.
     /// Any address may send the proof.
@@ -154,7 +167,7 @@ interface IPayNote {
         bytes32 indexed commitment, uint32 leafIndex, bytes32 rootAfter, address indexed asset, uint256 amountMinor
     );
 
-    /// @notice A note was spent through `redeemPayNote` or `withdraw`.
+    /// @notice A note was spent through `settle` or `withdraw`.
     /// @param asset The spent note's bound ERC20, or zero for COEN (indexed).
     /// @param context Statement bound by the proof (indexed).
     /// @param nullifier The spent nullifier (indexed).
