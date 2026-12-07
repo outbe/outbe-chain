@@ -3,32 +3,24 @@
 //! The relayer role reads the signed checkpoints of the validators when it
 //! delivers a message. Here it reads them one time in each epoch for the
 //! report: a validator that does not serve its checkpoint goes to
-//! `notServing`. It also reads who delivered one message of each validator: a
-//! validator that did not deliver in its turn goes to `notDelivered`.
+//! `notServing`. It also reads the events of the HyperlaneRelay contracts: a
+//! validator that did not do two thirds of its turns goes to `notDelivered`.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use alloy_eips::BlockId;
 use alloy_primitives::{Address, B256};
 use alloy_provider::{DynProvider, Provider};
-use alloy_sol_types::SolCall;
+use alloy_rpc_types::Filter;
+use alloy_sol_types::SolEvent;
 use eyre::{eyre, Result};
 use futures::future::join_all;
 
-use crate::abi::IMailbox;
-use crate::client::eth_call;
-use crate::config::ReorgPeriod;
-use crate::relayer::deliver::{announced, turn_owner, Chain, Chains, RELAY_TURN_SECS};
-use crate::relayer::dispatched;
+use crate::abi::IHyperlaneRelay;
+use crate::relayer::deliver::{announced, turn_owner, Chains};
 use crate::relayer::fetch::{Fetcher, Want};
-use crate::relayer::message::Message;
-use crate::store::{Leaf, Store};
-use crate::sync::finalized_block;
-
-/// The most messages that one delivery check reads.
-// ponytail: one log read for each message; read block ranges if this is slow
-const MAX_DELIVERY_WALK: u32 = 256;
+use crate::store::Store;
+use crate::sync::{finalized_block, MAX_LOG_RANGE};
 
 /// The most addresses in the two lists of one report. A free `submitReport`
 /// has 1024 bytes of calldata at most (ZeroFee): the call with empty lists
@@ -101,15 +93,25 @@ impl ReportChecks {
     }
 }
 
+/// One `Delivered` or `Failed` event of a HyperlaneRelay.
+#[derive(Clone, Copy)]
+struct RelayEvent {
+    /// The account that sent the transaction.
+    relayer: Address,
+    delivered: bool,
+}
+
 impl ReportChecks {
-    /// The validators that did not deliver a message of `domain` in their
-    /// turn. `validators` is the active set, with this validator `me`. The
-    /// result is in address order.
+    /// The validators that did not do their turns for the messages of
+    /// `domain`. `validators` is the active set, with this validator `me`.
+    /// The result is in address order.
     ///
-    /// The check starts at the message index `from`, the `deliveryIndex` of
-    /// the controller, and goes up to `target`. For each validator it looks
-    /// at the first message whose first turn that validator has. This
-    /// validator does not check itself.
+    /// The check reads the messages from the index `from`, the
+    /// `deliveryIndex` of the controller, to `target`. The validator with
+    /// the first turn of a message did its turn when a HyperlaneRelay has an
+    /// event for that message from its key: see [`did_its_turn`]. A validator
+    /// is in the result when it did fewer than two thirds of its turns. The
+    /// time of an event does not count. This validator does not check itself.
     ///
     /// An error means that the check did not run.
     pub async fn not_delivered(
@@ -124,106 +126,105 @@ impl ReportChecks {
             .chains
             .get(domain)
             .ok_or_else(|| eyre!("domain {domain} is not running"))?;
-        // The time at which a message is final comes from a block count. A
-        // chain with a finality tag has no such count: no delivery check.
-        let ReorgPeriod::Blocks(reorg) = origin.period else {
+        let Some(first) = self.store.leaf(domain, from)? else {
             return Ok(Vec::new());
         };
+        // No message of the check is older than the block of the first one.
+        let since = block_time(origin.provider(), first.block).await?;
+        let events = self.relay_events(since).await?;
         let active: Vec<Address> = validators.iter().map(|v| v.validator).collect();
-        let mut checked = HashSet::from([me]);
-        let mut bad = Vec::new();
-        let end = target.min(from.saturating_add(MAX_DELIVERY_WALK - 1));
-        for index in from..=end {
-            if checked.len() >= active.len() {
-                break;
-            }
+        // For each validator: the turns that it did, and all its turns.
+        let mut turns: HashMap<Address, (usize, usize)> = HashMap::new();
+        for index in from..=target {
             let Some(leaf) = self.store.leaf(domain, index)? else {
                 break;
             };
-            let Some(owner) = turn_owner(&active, leaf.message_id) else {
+            let owner = turn_owner(&active, leaf.message_id);
+            let Some(owner) = validators.iter().find(|v| Some(v.validator) == owner) else {
                 break;
             };
-            if !checked.insert(owner) {
-                continue;
-            }
-            if self
-                .missed_turn(&origin, reorg, &leaf, owner, validators)
-                .await?
+            let events = events.get(&leaf.message_id).map_or(&[][..], Vec::as_slice);
+            if let Some(did) = did_its_turn(owner.signer, events).filter(|_| owner.validator != me)
             {
-                bad.push(owner);
+                let (done, all) = turns.entry(owner.validator).or_default();
+                *done += usize::from(did);
+                *all += 1;
             }
         }
+        let mut bad: Vec<Address> = turns
+            .into_iter()
+            .filter(|(_, (done, all))| !two_thirds(*done, *all))
+            .map(|(validator, _)| validator)
+            .collect();
         bad.sort_unstable();
         Ok(bad)
     }
 
-    /// True when another validator delivered the message of `leaf` after the
-    /// turn of `owner`. Only chain data decides, so every agent gets the
-    /// same result:
-    /// - the message is ready at the time of the origin block that makes its
-    ///   block final;
-    /// - the turn of `owner` ends [`RELAY_TURN_SECS`] later;
-    /// - the delivery time is the time of the destination block of `process`.
-    ///
-    /// False when nobody delivered the message in a final block, when
-    /// `owner` delivered it, or when an account that is no active validator
-    /// delivered it.
-    async fn missed_turn(
-        &self,
-        origin: &Chain,
-        reorg: u64,
-        leaf: &Leaf,
-        owner: Address,
-        validators: &[ActiveValidator],
-    ) -> Result<bool> {
-        let mailbox = origin.origin.mailbox;
-        let logs = dispatched(origin.provider(), mailbox, leaf.block, leaf.block);
-        let Some(raw) = logs.await?.remove(&leaf.message_id) else {
-            return Ok(false);
-        };
-        let Some(destination) = self.chains.get(Message::decode(&raw)?.destination) else {
-            return Ok(false);
-        };
-        let provider = destination.provider();
-        let mailbox = destination.origin.mailbox;
-        let block = BlockId::number(finalized_block(provider, destination.period).await?);
-        let call = IMailbox::processorCall {
-            messageId: leaf.message_id,
-        };
-        let out = eth_call(provider, mailbox, call.abi_encode(), block).await?;
-        let processor = IMailbox::processorCall::abi_decode_returns(&out)?;
-        if !by_another_validator(validators, processor, owner) {
-            return Ok(false);
+    /// The events of the HyperlaneRelay of each running chain from the time
+    /// `since` to the last final block, by message id. The origin chain is in
+    /// the read: the destination of a message can be its origin chain.
+    async fn relay_events(&self, since: u64) -> Result<HashMap<B256, Vec<RelayEvent>>> {
+        let mut events: HashMap<B256, Vec<RelayEvent>> = HashMap::new();
+        for chain in self.chains.all() {
+            let Some(relay) = chain.relay else {
+                continue;
+            };
+            let provider = chain.provider();
+            let last = finalized_block(provider, chain.period).await?;
+            let first = first_block_at(provider, since, last).await?;
+            // ponytail: one log read for the round of one chain; read in
+            // parts if an endpoint refuses the block range or the log count
+            let filter = Filter::new()
+                .address(relay)
+                .event_signature(vec![
+                    IHyperlaneRelay::Delivered::SIGNATURE_HASH,
+                    IHyperlaneRelay::Failed::SIGNATURE_HASH,
+                ])
+                .from_block(first)
+                .to_block(last);
+            for log in provider.get_logs(&filter).await? {
+                // Topics: the event, the message id, the relayer.
+                let &[event, id, relayer] = log.topics() else {
+                    continue;
+                };
+                events.entry(id).or_default().push(RelayEvent {
+                    relayer: Address::from_word(relayer),
+                    delivered: event == IHyperlaneRelay::Delivered::SIGNATURE_HASH,
+                });
+            }
         }
-        let call = IMailbox::processedAtCall {
-            messageId: leaf.message_id,
-        };
-        let out = eth_call(provider, mailbox, call.abi_encode(), block).await?;
-        let processed_at: u64 = IMailbox::processedAtCall::abi_decode_returns(&out)?.to();
-        let delivered = block_time(provider, processed_at).await?;
-        let ready = block_time(origin.provider(), leaf.block + reorg).await?;
-        Ok(after_turn(delivered, ready))
+        Ok(events)
     }
 }
 
-/// True when the account `processor` is the signer of an active validator
-/// that is not `owner`. False for the zero address (nobody delivered), for
-/// the signer of `owner`, and for an account that is no active validator.
-fn by_another_validator(
-    validators: &[ActiveValidator],
-    processor: Address,
-    owner: Address,
-) -> bool {
-    validators
-        .iter()
-        .find(|v| v.signer == processor)
-        .is_some_and(|v| v.validator != owner)
+/// True when `events` has an event from `signer`, the key of the validator
+/// with the first turn of the message: it delivered the message, or the
+/// Mailbox rejected its delivery. `None`: the message does not count. Nobody
+/// delivered it and `signer` has no event: the message is not paid, its chain
+/// has no HyperlaneRelay, or it is not delivered yet.
+fn did_its_turn(signer: Address, events: &[RelayEvent]) -> Option<bool> {
+    let did = events.iter().any(|event| event.relayer == signer);
+    (did || events.iter().any(|event| event.delivered)).then_some(did)
 }
 
-/// True when a delivery at the time `delivered` is after the first turn of a
-/// message that was ready at the time `ready`.
-fn after_turn(delivered: u64, ready: u64) -> bool {
-    delivered > ready + RELAY_TURN_SECS
+/// True when `done` is two thirds of `all` or more.
+fn two_thirds(done: usize, all: usize) -> bool {
+    done * 3 >= all * 2
+}
+
+/// The first block with a time of `time` or later, in the last
+/// [`MAX_LOG_RANGE`] blocks before `last`. `last` when there is none.
+async fn first_block_at(provider: &DynProvider, time: u64, last: u64) -> Result<u64> {
+    let (mut low, mut high) = (last.saturating_sub(MAX_LOG_RANGE), last);
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if block_time(provider, middle).await? < time {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    Ok(low)
 }
 
 /// The time of block `number`.
@@ -245,46 +246,34 @@ pub fn fit_report(not_serving: &mut Vec<Address>, not_delivered: &mut Vec<Addres
 
 #[cfg(test)]
 mod tests {
+    use alloy_sol_types::SolCall;
+
     use super::*;
     use crate::abi::IHyperlaneController;
 
     #[test]
-    fn only_another_validator_after_the_turn_is_a_missed_turn() {
-        let validator = |n: u8| ActiveValidator {
-            validator: Address::repeat_byte(n),
-            signer: Address::repeat_byte(n + 0x10),
-        };
-        let validators = [validator(1), validator(2)];
-        let owner = Address::repeat_byte(1);
-        // The signer of another active validator.
-        assert!(by_another_validator(
-            &validators,
-            Address::repeat_byte(0x12),
-            owner
-        ));
-        // The owner of the turn, nobody, and an account that is no validator.
-        assert!(!by_another_validator(
-            &validators,
-            Address::repeat_byte(0x11),
-            owner
-        ));
-        assert!(!by_another_validator(&validators, Address::ZERO, owner));
-        assert!(!by_another_validator(
-            &validators,
-            Address::repeat_byte(0x99),
-            owner
-        ));
-        // The validator address is not the signer.
-        assert!(!by_another_validator(
-            &validators,
-            Address::repeat_byte(2),
-            owner
-        ));
+    fn a_turn_is_done_with_an_event_of_the_first_validator() {
+        let (first, other) = (Address::repeat_byte(1), Address::repeat_byte(2));
+        let event = |relayer, delivered| RelayEvent { relayer, delivered };
+        // The first validator delivered, or the Mailbox rejected its delivery.
+        assert_eq!(did_its_turn(first, &[event(first, true)]), Some(true));
+        assert_eq!(did_its_turn(first, &[event(first, false)]), Some(true));
+        let late = [event(first, false), event(other, true)];
+        assert_eq!(did_its_turn(first, &late), Some(true));
+        // Another validator delivered, and the first one has no event.
+        assert_eq!(did_its_turn(first, &[event(other, true)]), Some(false));
+        // Nobody delivered: the message does not count.
+        assert_eq!(did_its_turn(first, &[]), None);
+        assert_eq!(did_its_turn(first, &[event(other, false)]), None);
+    }
 
-        // The message was ready at 1000: the first turn ends at 1040.
-        assert!(!after_turn(1_005, 1_000));
-        assert!(!after_turn(1_040, 1_000));
-        assert!(after_turn(1_041, 1_000));
+    #[test]
+    fn two_thirds_of_the_turns_are_sufficient() {
+        assert!(two_thirds(6, 9));
+        assert!(!two_thirds(5, 9));
+        assert!(two_thirds(1, 1));
+        assert!(!two_thirds(0, 1));
+        assert!(!two_thirds(1, 2));
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use alloy_primitives::{Address, Bytes, B256, U256};
 use alloy_sol_types::SolError;
 use outbe_agentreward::AgentRewardContract;
-use outbe_core_common::nod_encryption::EncryptedNodV1;
+use outbe_core_common::nod_encryption::{EncryptedNodGroupLoadV1, EncryptedNodV1};
 use outbe_core_common::series_id::SeriesId;
 use outbe_nod::api as nod_api;
 use outbe_nod::offer::issue::{IssueNodAtOfferRequestV1, NodAtOfferResultV1, NodAtOfferStatusV1};
@@ -49,6 +49,8 @@ pub enum OfferError {
     UnexpectedResponse,
     #[error("the Nod load is below one minor unit")]
     LoadBelowOneMinorUnit,
+    #[error("the loads of the day already take its whole Metadosis limit")]
+    MetadosisLimitReached,
     #[error("zkProof is required")]
     ZkProofRequired,
     #[error("unknown circuit version {version:?} for L2 chain {chain_id}")]
@@ -110,6 +112,7 @@ impl From<OfferError> for PrecompileError {
             }),
             OfferError::EnclaveRejected(reason) => revert_with(I::EnclaveRejected { reason }),
             OfferError::LoadBelowOneMinorUnit => revert_with(I::NodLoadBelowOneMinorUnit {}),
+            OfferError::MetadosisLimitReached => revert_with(I::MetadosisLimitReached {}),
             OfferError::ZkProofRequired => revert_with(I::ZkProofRequired {}),
             OfferError::UnknownCircuitVersion { chain_id, version } => {
                 revert_with(I::UnknownCircuitVersion {
@@ -197,6 +200,7 @@ pub fn issue_nod(storage: &StorageHandle<'_>, input: IssueNodInput) -> Result<U2
     let request = offer_request(
         &input,
         (wwd.emission_day, entry_price_minor),
+        day_load_cap(storage, &wwd, input.worldwide_day)?,
         &pricing,
         OfferZkContext {
             derived_owner: proof.public.derived_owner,
@@ -242,9 +246,27 @@ pub(crate) fn offer_terms(
     Ok((sub_series_id, entry_price_minor))
 }
 
+/// The Metadosis limit of the emission day of `wwd` and the load sum of its Nods so far. An
+/// offer for a day with no record of its own reverts.
+pub(crate) fn day_load_cap(
+    storage: &StorageHandle<'_>,
+    wwd: &outbe_worldwideday::WorldwideDayRecord,
+    worldwide_day: WorldwideDay,
+) -> Result<(U256, Option<EncryptedNodGroupLoadV1>)> {
+    let day = outbe_emission::api::get_emission_day(storage.clone(), wwd.emission_day)?
+        .filter(|day| day.wwd == worldwide_day)
+        .ok_or(OfferError::WorldwideDayNotOffering { worldwide_day })?;
+    let totals = outbe_worldwideday::worldwide_day_totals(storage.clone(), worldwide_day)?;
+    Ok((
+        day.metadosis_limit_minor(),
+        outbe_nod::offers::decode_worldwide_day_sum(&totals.encrypted_load)?,
+    ))
+}
+
 pub(crate) fn offer_request(
     input: &IssueNodInput,
     (emission_day, entry_price_minor): (u32, U256),
+    (metadosis_limit_minor, day_load): (U256, Option<EncryptedNodGroupLoadV1>),
     pricing: &outbe_oracle::api::OfferPricingInputs,
     zk_context: OfferZkContext,
 ) -> IssueNodAtOfferRequestV1 {
@@ -265,6 +287,8 @@ pub(crate) fn offer_request(
         },
         emission_day,
         entry_price_minor,
+        metadosis_limit_minor,
+        day_load,
     }
 }
 
@@ -277,6 +301,9 @@ pub(crate) fn issued_nod(
         NodAtOfferStatusV1::Issued => {}
         NodAtOfferStatusV1::LoadBelowOneMinorUnit => {
             return Err(OfferError::LoadBelowOneMinorUnit.into())
+        }
+        NodAtOfferStatusV1::MetadosisLimitReached => {
+            return Err(OfferError::MetadosisLimitReached.into())
         }
         NodAtOfferStatusV1::Rejected { reason } => {
             return Err(OfferError::EnclaveRejected(reason.clone()).into())

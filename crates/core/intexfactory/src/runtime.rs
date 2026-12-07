@@ -16,7 +16,7 @@ use crate::constants::{INTEX_NFT1155_ADDRESS, MAX_SERIES_PER_MESSAGE};
 use crate::errors::IntexFactoryError;
 use crate::schema::{IntexFactoryContract, IssuanceParams};
 use crate::sol_ext::{IIntexNFT1155, IERC1155};
-use crate::transport::outbox::Label;
+use crate::transport::send::Label;
 use crate::transport::wire::{IntexSeriesPayload as IntexSeriesParams, MSG_INTEX_SERIES};
 
 /// Emit an IntexFactory event from `INTEX_FACTORY_ADDRESS`.
@@ -137,7 +137,7 @@ pub fn pack_issuance_messages(legs: Vec<IssuanceLeg>) -> Vec<(u32, Vec<IntexSeri
     per_chain
 }
 
-/// Puts a day's packed issuance messages into the outbox, each stamped with its position in the
+/// Sends a day's packed issuance messages, each stamped with its position in the
 /// chain's run.
 pub fn send_issuance(storage: &StorageHandle<'_>, legs: Vec<IssuanceLeg>) -> Result<()> {
     for ((chain_id, emission_day), messages) in
@@ -152,7 +152,7 @@ pub fn send_issuance(storage: &StorageHandle<'_>, legs: Vec<IssuanceLeg>) -> Res
                 total_chunks,
                 &series,
             )?;
-            crate::outbox::push_to(
+            crate::send::send_to(
                 storage,
                 &[chain_id],
                 Label::new(
@@ -213,7 +213,7 @@ pub struct OwnerUnits {
 }
 
 /// Settle paying the cost from `payer` in `asset` by ERC20 transfer. The settled
-/// units stay with `owner`. An issuance-currency payment must name the VWAP
+/// units stay with `owner`. An issuance-currency payment converts at the VWAP
 /// snapshot required at this block, and the cost must fit the payer's cap.
 pub fn settle_intex(
     storage: &StorageHandle<'_>,
@@ -221,11 +221,7 @@ pub fn settle_intex(
     payment: SettlementPayment,
     amount_cap_minor: U256,
 ) -> Result<()> {
-    let SettlementPayment {
-        payer,
-        asset,
-        snapshot_id,
-    } = payment;
+    let SettlementPayment { payer, asset } = payment;
     if payer.is_zero() {
         return Err(IntexFactoryError::ZeroAddress.into());
     }
@@ -236,7 +232,6 @@ pub fn settle_intex(
         pricing::currencies(&series),
         &pricing::settlement_cost(&series, held.units),
     )?;
-    quote.require_snapshot(snapshot_id)?;
     settlement::require_funds(storage, payer, asset, amount_cap_minor)?;
     quote.require_within_cap(amount_cap_minor)?;
     settle_units(storage, &held, &series, || {

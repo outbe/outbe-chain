@@ -1,60 +1,49 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity 0.8.30;
 
-import {Script} from "forge-std/Script.sol";
 import {Create3Factory} from "@shared/Create3Factory.sol";
+import {Create3Label} from "@shared/Create3Label.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
-import {SALT_VERSION} from "@shared/SaltVersion.sol";
-import {CROSSCHAIN_BRIDGE, ICrosschainBridge} from "@precompiles/ICrosschainBridge.sol";
+import {DeployScript} from "@shared/DeployScript.sol";
 import {IntexCreate3} from "./IntexCreate3.sol";
 
-/// @dev What every Intex script reads: the CREATE3 factory, the salt, the five predicted proxies and
+/// @dev What every Intex script reads besides the DeployScript base: the five predicted proxies and
 ///      the accounts of Outbe on this chain.
-///      Env: `CREATE3_FACTORY_ADDRESS`, `CONTRACT_SALT` (blank or unset: `SALT_VERSION`),
-///      `OUTBE_CHAIN_ID`, and `OUTBE_RPC_URL` where the Interchain Account of Outbe is read.
-abstract contract IntexScript is Script {
-    error DomainTooLarge(uint256 chainId);
+abstract contract IntexScript is DeployScript {
     error AddressMismatch(string label, address predicted, address deployed);
     error NoOutbeAccount(uint32 domain);
-    error OutbeRpcChainMismatch(uint256 outbeChainId, uint256 rpcChainId);
 
-    function create3Factory() public view virtual returns (address factory) {
-        factory = vm.envAddress("CREATE3_FACTORY_ADDRESS");
-        require(factory.code.length != 0, "Create3Factory not deployed - deploy it from contracts/shared first");
+    /// @dev The five proxies of one deployer and salt.
+    struct Stack {
+        address intexNFT1155;
+        address intexNFT1155Router;
+        address escrowAdapter;
+        address intexAuction;
+        address intexAuctionTargetRouter;
     }
 
-    function saltVersion() public view virtual returns (string memory version) {
-        version = vm.envOr("CONTRACT_SALT", string(""));
-        if (bytes(version).length == 0) version = SALT_VERSION;
+    /// @dev The five Intex proxies of `deployer` at their CREATE3 addresses, deployed or not.
+    function addresses(address factory, string memory salt, address deployer) public view returns (Stack memory) {
+        return Stack({
+            intexNFT1155: Create3Label.predict(factory, deployer, IntexCreate3.INTEX_NFT1155, salt),
+            intexNFT1155Router: Create3Label.predict(factory, deployer, IntexCreate3.INTEX_NFT1155_ROUTER, salt),
+            escrowAdapter: Create3Label.predict(factory, deployer, IntexCreate3.ESCROW_ADAPTER, salt),
+            intexAuction: Create3Label.predict(factory, deployer, IntexCreate3.INTEX_AUCTION, salt),
+            intexAuctionTargetRouter: Create3Label.predict(
+                factory, deployer, IntexCreate3.INTEX_AUCTION_TARGET_ROUTER, salt
+            )
+        });
     }
 
-    /// @dev The five Intex proxies of `deployer` on this chain, deployed or not.
-    function stack(address deployer) public view returns (IntexCreate3.Stack memory) {
-        return IntexCreate3.stack(create3Factory(), deployer, saltVersion());
-    }
-
-    function onOutbe() public view virtual returns (bool) {
-        return block.chainid == vm.envUint("OUTBE_CHAIN_ID");
-    }
-
-    function outbeChainId() public view returns (uint32) {
-        uint256 chainId = vm.envUint("OUTBE_CHAIN_ID");
-        if (chainId > type(uint32).max) revert DomainTooLarge(chainId);
-        return uint32(chainId);
-    }
-
-    /// @dev Governance on this chain: CrosschainBridge on Outbe, its Interchain Account elsewhere.
-    function governanceOwner() public returns (address) {
-        if (onOutbe()) return CROSSCHAIN_BRIDGE;
-        return outbeAccount();
+    function proxies(Stack memory s) public pure returns (address[5] memory) {
+        return [s.intexNFT1155, s.intexNFT1155Router, s.escrowAdapter, s.intexAuction, s.intexAuctionTargetRouter];
     }
 
     /// @dev The Interchain Account of Outbe on this chain, Outbe included. HyperlaneController must
     ///      know this chain and its router first.
     function outbeAccount() public returns (address account) {
-        if (block.chainid > type(uint32).max) revert DomainTooLarge(block.chainid);
-        uint32 domain = uint32(block.chainid);
-        account = _remoteAccount(domain);
+        uint32 domain = _domain(block.chainid);
+        account = _governanceAccount(domain);
         if (account == address(0)) revert NoOutbeAccount(domain);
     }
 
@@ -64,26 +53,8 @@ abstract contract IntexScript is Script {
         internal
     {
         address proxy = Create3Proxy.deploy(
-            Create3Factory(create3Factory()), IntexCreate3.salt(label, saltVersion()), implementation, initData
+            Create3Factory(create3Factory()), Create3Label.salt(label, saltVersion()), implementation, initData
         );
         if (proxy != predicted) revert AddressMismatch(label, predicted, proxy);
-    }
-
-    /// @dev Asks CrosschainBridge on Outbe for its Interchain Account on `domain`. A fork cannot run
-    ///      the precompile, so this is a raw `eth_call` to the Outbe node, which must be `OUTBE_CHAIN_ID`. `virtual` so a test
-    ///      harness can supply the account.
-    function _remoteAccount(uint32 domain) internal virtual returns (address) {
-        string memory rpcUrl = vm.envString("OUTBE_RPC_URL");
-        uint256 outbe = vm.envUint("OUTBE_CHAIN_ID");
-        uint256 rpcChainId = vm.parseUint(vm.toString(vm.rpc(rpcUrl, "eth_chainId", "[]")));
-        if (rpcChainId != outbe) revert OutbeRpcChainMismatch(outbe, rpcChainId);
-        string memory params = string.concat(
-            '[{"to":"',
-            vm.toString(CROSSCHAIN_BRIDGE),
-            '","data":"',
-            vm.toString(abi.encodeCall(ICrosschainBridge.remoteAccount, (domain))),
-            '"},"latest"]'
-        );
-        return abi.decode(vm.rpc(rpcUrl, "eth_call", params), (address));
     }
 }

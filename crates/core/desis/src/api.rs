@@ -1,7 +1,7 @@
 //! Cross-module API for Desis (Rust-to-Rust, not precompile selectors).
 //!
 //! Desis takes the Intex auction of each emission day in order after the day started, and the
-//! auction starts by the date. Metadosis starts Desis of the day with its Desis limit later. The
+//! auction starts by the date. Metadosis gives Desis of the day its Desis limit later. The
 //! schedule drives every stage. Capacity rejection is a typed
 //! business result. Every technical or invariant failure remains an `Err`, with
 //! all partial writes reverted. The auction key is the emission day: one
@@ -12,7 +12,7 @@ use outbe_primitives::error::Result;
 use outbe_primitives::storage::StorageHandle;
 use outbe_system_common::time::EmissionDate;
 
-use crate::constants::{CANCELED_LIMIT_OVERFLOW, CANCELED_NO_LIMIT};
+use crate::constants::{CANCELED_BELOW_ONE_UNIT, CANCELED_LIMIT_OVERFLOW, CANCELED_NO_LIMIT};
 use crate::precompile::IDesis;
 use crate::runtime;
 use crate::schema::DesisContract;
@@ -23,6 +23,7 @@ use crate::schema::DesisContract;
 pub enum DesisLimitRejectionReason {
     DesisLimitExceedsAuctionDomain = 1,
     AuctionClosed = 2,
+    BelowOneUnit = 3,
 }
 
 impl DesisLimitRejectionReason {
@@ -32,7 +33,7 @@ impl DesisLimitRejectionReason {
     }
 }
 
-/// Semantic result of one start of Desis.
+/// Semantic result of one Desis limit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DesisLimitReceipt {
     Accepted,
@@ -51,18 +52,19 @@ pub struct DesisLimit {
     pub has_limit: bool,
 }
 
-/// Cancel Desis of a day whose Metadosis failed. The next schedule step carries the cancel out.
+/// Cancel Desis of a day whose Metadosis failed, at once for a started day.
 /// A day with a result, or with none to wait for, does not change.
 pub fn cancel_desis(storage: StorageHandle<'_>, emission_day: EmissionDate) -> Result<()> {
-    runtime::request_cancel(&storage, emission_day, CANCELED_NO_LIMIT)
+    runtime::cancel_now(&storage, emission_day, CANCELED_NO_LIMIT)
 }
 
-/// Starts Desis of the day with its Desis limit (raw PROMIS, has-limit flag). A limit outside
-/// Desis' `u128` auction domain cancels the day, and a day that can no longer take a limit returns
-/// it with no event. Both are committed returns.
+/// Sets the Desis limit of the day (raw PROMIS, has-limit flag). A limit outside
+/// Desis' `u128` auction domain or below one Intex unit of a started day cancels the day at once and
+/// returns the limit. A day that can no longer take a limit returns it with no event. A started
+/// day with no limit is canceled at once.
 /// Invalid state, timestamp overflow, storage/index/event faults and corruption propagate as
 /// `Err`.
-pub fn start_desis(storage: StorageHandle<'_>, limit: DesisLimit) -> Result<DesisLimitReceipt> {
+pub fn set_desis_limit(storage: StorageHandle<'_>, limit: DesisLimit) -> Result<DesisLimitReceipt> {
     let DesisLimit {
         emission_day,
         desis_limit_minor,
@@ -86,7 +88,7 @@ pub fn start_desis(storage: StorageHandle<'_>, limit: DesisLimit) -> Result<Desi
         })?;
         let Ok(desis_limit_u128) = u128::try_from(desis_limit_minor) else {
             runtime::record_desis_limit(&storage, limit, 0)?;
-            runtime::request_cancel(&storage, emission_day, CANCELED_LIMIT_OVERFLOW)?;
+            runtime::cancel_now(&storage, emission_day, CANCELED_LIMIT_OVERFLOW)?;
             return Ok(returned(
                 DesisLimitRejectionReason::DesisLimitExceedsAuctionDomain,
                 desis_limit_minor,
@@ -94,7 +96,25 @@ pub fn start_desis(storage: StorageHandle<'_>, limit: DesisLimit) -> Result<Desi
             ));
         };
         runtime::record_desis_limit(&storage, limit, desis_limit_u128)?;
-        Ok(DesisLimitReceipt::Accepted)
+        match runtime::started_limit_cancel_reason(&storage, emission_day)? {
+            None => Ok(DesisLimitReceipt::Accepted),
+            Some(CANCELED_BELOW_ONE_UNIT) => {
+                // Metadosis returns the limit, so the canceled day holds none.
+                contract
+                    .pending_desis_limit_minor
+                    .write(&emission_day, U256::ZERO)?;
+                runtime::cancel_now(&storage, emission_day, CANCELED_BELOW_ONE_UNIT)?;
+                Ok(returned(
+                    DesisLimitRejectionReason::BelowOneUnit,
+                    desis_limit_minor,
+                    U256::ZERO,
+                ))
+            }
+            Some(reason) => {
+                runtime::cancel_now(&storage, emission_day, reason)?;
+                Ok(DesisLimitReceipt::Accepted)
+            }
+        }
     })
 }
 

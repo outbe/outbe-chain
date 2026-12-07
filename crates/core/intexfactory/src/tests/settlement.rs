@@ -359,7 +359,6 @@ fn erc20_settle_asks_the_router_to_take_the_cost_from_the_caller() {
             SettlementPayment {
                 payer: owner(),
                 asset: settlement_asset(),
-                snapshot_id: U256::ZERO,
             },
             amount_cap(),
         )
@@ -401,7 +400,6 @@ fn erc20_settle_rejects_an_unaccepted_asset_before_any_transfer() {
             SettlementPayment {
                 payer: owner(),
                 asset: foreign,
-                snapshot_id: U256::ZERO
             },
             amount_cap()
         )
@@ -427,7 +425,6 @@ fn settle_rejects_zero_amount() {
             SettlementPayment {
                 payer: owner(),
                 asset: settlement_asset(),
-                snapshot_id: U256::ZERO
             },
             amount_cap()
         )
@@ -448,7 +445,6 @@ fn settle_rejects_missing_series() {
             SettlementPayment {
                 payer: owner(),
                 asset: settlement_asset(),
-                snapshot_id: U256::ZERO
             },
             amount_cap()
         )
@@ -480,7 +476,6 @@ fn settle_rejects_expired_deadline() {
             SettlementPayment {
                 payer: owner(),
                 asset: settlement_asset(),
-                snapshot_id: U256::ZERO,
             },
             amount_cap(),
         )
@@ -516,7 +511,6 @@ fn settle_stays_open_through_the_transit_margin() {
             SettlementPayment {
                 payer: owner(),
                 asset: settlement_asset(),
-                snapshot_id: U256::ZERO,
             },
             amount_cap(),
         )
@@ -552,7 +546,6 @@ fn a_series_called_past_its_deadline_stays_closed() {
             SettlementPayment {
                 payer: owner(),
                 asset: settlement_asset(),
-                snapshot_id: U256::ZERO,
             },
             amount_cap(),
         )
@@ -813,7 +806,6 @@ fn settle_capped(s: &StorageHandle<'_>, cap: U256) -> String {
         SettlementPayment {
             payer: other(),
             asset: settlement_asset(),
-            snapshot_id: U256::ZERO,
         },
         cap,
     )

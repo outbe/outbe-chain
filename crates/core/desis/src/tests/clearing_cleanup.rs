@@ -1,5 +1,4 @@
 use super::*;
-use outbe_primitives::block::{BlockContext, BlockRuntimeContext};
 
 #[test]
 fn cleanup_progress_does_not_change_the_next_auctions_gas_quote() {
@@ -18,76 +17,35 @@ fn cleanup_progress_does_not_change_the_next_auctions_gas_quote() {
     });
 }
 
-fn poll(s: &StorageHandle<'_>) {
-    let ctx = BlockRuntimeContext::new(
-        BlockContext {
-            block_gas_limit: 0,
-            user_gas_used: 0,
-            block_number: 1,
-            timestamp: NOW,
-            chain_id: CHAIN_ID,
-            genesis_hash: alloy_primitives::B256::ZERO,
-            genesis_timestamp: NOW,
-            proposer: Address::ZERO,
-            validators: Vec::new(),
-        },
-        s.clone(),
-    );
-    runtime::complete_intex_auctions(&ctx).unwrap();
-}
-
 #[test]
-fn a_waiting_gate_does_not_starve_another_ready_auction() {
+fn any_account_cleans_up_and_the_queue_view_counts_down() {
+    use crate::precompile::{dispatch, IDesis};
+    let anyone = Address::repeat_byte(0x5c);
+    let queue = |s: &StorageHandle| {
+        let answer = dispatch(
+            s.clone(),
+            &IDesis::desisCleanupQueueCall {}.abi_encode(),
+            anyone,
+            U256::ZERO,
+        )
+        .unwrap();
+        let queue = IDesis::desisCleanupQueueCall::abi_decode_returns(&answer).unwrap();
+        (queue.queuedDays, queue.nextDay)
+    };
     with_storage(|s| {
+        assert_eq!(queue(&s), (0, 0));
         open_clearing(&s, 100);
-        crate::tests::record_started_day(&s, NEXT_EMISSION_DAY);
-        let mut contract = s.contract::<DesisContract>();
-        let config = contract.read_auction_config(EMISSION_DAY).unwrap();
-        contract
-            .write_auction_config(NEXT_EMISSION_DAY, &config)
-            .unwrap();
-        contract
-            .config_promis_load_minor
-            .write(&NEXT_EMISSION_DAY, U256::from(LOAD_MINOR))
-            .unwrap();
-        contract
-            .write_stage(NEXT_EMISSION_DAY, AuctionStage::CollectingBids)
-            .unwrap();
-        contract
-            .clearing_initiated
-            .write(&NEXT_EMISSION_DAY, 1)
-            .unwrap();
-        contract
-            .clearing_deadline
-            .write(&NEXT_EMISSION_DAY, NOW + 100)
-            .unwrap();
-        contract
-            .bids_completed
-            .write(&DesisContract::chain_key(NEXT_EMISSION_DAY, SRC_CHAIN), 1)
-            .unwrap();
-        contract.push_gate_active(NEXT_EMISSION_DAY).unwrap();
-
-        poll(&s);
-        assert_eq!(
-            contract.read_stage(EMISSION_DAY).unwrap(),
-            AuctionStage::CollectingBids
-        );
-        assert_eq!(
-            contract.read_stage(NEXT_EMISSION_DAY).unwrap(),
-            AuctionStage::CollectingBids
-        );
-        assert_eq!(contract.gate_poll_cursor.read().unwrap(), 1);
-
-        poll(&s);
-        assert_eq!(
-            contract.read_stage(NEXT_EMISSION_DAY).unwrap(),
-            AuctionStage::Completed
-        );
-        assert_eq!(
-            contract.read_stage(EMISSION_DAY).unwrap(),
-            AuctionStage::CollectingBids
-        );
-        assert_eq!(contract.gate_active_count.read().unwrap(), 1);
-        assert_eq!(contract.gate_poll_cursor.read().unwrap(), 0);
+        relay_bids(&s, SRC_CHAIN, 100, 200);
+        clear(&s);
+        assert_eq!(queue(&s), (1, EMISSION_DAY.value()));
+        dispatch(
+            s.clone(),
+            &IDesis::cleanupCall {}.abi_encode(),
+            anyone,
+            U256::ZERO,
+        )
+        .unwrap();
+        assert!(!holds_bids(&s, SRC_CHAIN, 100));
+        assert_eq!(queue(&s), (0, 0));
     });
 }

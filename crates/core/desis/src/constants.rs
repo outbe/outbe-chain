@@ -2,10 +2,19 @@
 pub const BID_QUANTITY_FLOOR_BPS: u32 = 400;
 
 /// Bid fan-in deadline: clearing proceeds without chains that have not reported
-/// BIDS_TOTALS within this window after the collection stage starts. A repair window
+/// BIDS_TOTALS within this window after the start of the hour the collection stage starts in. A repair window
 /// for parked legs. It must stay under 24h so the deadline clear lands on the
 /// same UTC day as the dispatch.
-pub const BIDS_FANIN_TIMEOUT_SECS: u64 = 8 * 3600;
+pub const BIDS_FANIN_TIMEOUT_SECS: u64 = 8 * outbe_primitives::time::SECONDS_PER_HOUR;
+
+/// Most bids of a day that clear in the delivery of its last bids. With every bid winning, 1,024
+/// bids on 16 chains in one currency pair clear for about 9,000,000 gas. A larger day waits for
+/// the tick at 08:00, which clears it only within the budget of the tick.
+pub const EVENT_CLEARING_MAX_BIDS: u32 = 1_024;
+
+/// Most currency pairs of a day that clear in the delivery of its last bids. Each winning pair
+/// opens a series on up to 16 chains for about 1,100,000 gas.
+pub const EVENT_CLEARING_MAX_PAIRS: usize = 8;
 
 /// Mirrors `outbe_intexfactory::targets::MAX_TARGET_CHAINS`. The work budgets of Desis are measured with this many
 /// targets, so a longer snapshot fails the day instead of the run.
@@ -19,7 +28,8 @@ pub const ADVANCE_FAIL_GAS: u64 = 110_000;
 /// Any small step of a day: a stage flip, a removal from the schedule, or nothing due.
 pub const ADVANCE_DAY_BASE_GAS: u64 = 20_000;
 
-/// The steps due at one midnight: a start, a commit end, a reveal end and a day that waits.
+/// The steps due at one midnight: a start, a commit end and a reveal end. A day that failed to
+/// clear the day before fails in the next block.
 pub const ADVANCE_AUCTIONS_BUDGET_GAS: u64 =
     ADVANCE_START_GAS + ADVANCE_REVEAL_END_GAS + 5 * ADVANCE_DAY_BASE_GAS;
 
@@ -30,11 +40,12 @@ pub const INTEX_ISSUANCE_WINDOW_SECONDS: u64 = outbe_primitives::time::SECONDS_P
 
 /// Desis clears no later than this before the end of the Intex issuance window, so a result
 /// sent at the last moment still reaches every chain before the day ends there.
-pub const RESULT_DELIVERY_MARGIN_SECONDS: u64 = 8 * 3600;
+pub const RESULT_DELIVERY_MARGIN_SECONDS: u64 = 8 * outbe_primitives::time::SECONDS_PER_HOUR;
 
 /// Mirrors `EscrowTimes.UNFINALIZED_RETURN_DELAY`: the other chains read a day without a result
 /// as failed once this much has passed since its commit end.
-pub const TARGET_UNFINALIZED_RETURN_DELAY_SECONDS: u64 = 48 * 3600;
+pub const TARGET_UNFINALIZED_RETURN_DELAY_SECONDS: u64 =
+    48 * outbe_primitives::time::SECONDS_PER_HOUR;
 
 // A result sent at the last clearing time must still find the day awaiting it on the other chains.
 const _: () = assert!(
@@ -43,7 +54,7 @@ const _: () = assert!(
 );
 
 /// An auction that would start with less commit window than this is canceled.
-pub const MIN_COMMIT_WINDOW_SECONDS: u64 = 16 * 3600;
+pub const MIN_COMMIT_WINDOW_SECONDS: u64 = 16 * outbe_primitives::time::SECONDS_PER_HOUR;
 
 /// `IDesis.DesisCanceled` reason codes. At the start, a missing limit comes first, then a
 /// day with no price, a sub-unit limit and a late start. A cancel after the start whose Desis
@@ -86,7 +97,7 @@ pub const CLEARING_BID_GAS: u64 = 10_000;
 pub const CLEARING_HISTORY_DAYS: u32 = 7;
 pub const CLEARING_MIN_BIDS: u64 = 32;
 
-/// Cleanup work per Cycle body, independent of auction trigger budgets.
+/// Cleanup work per call of `cleanup`.
 pub const CLEANUP_WORK_UNITS: u32 = 256;
 /// Bounds empty chains and empty days as well as populated chain headers.
 pub const CLEANUP_MAX_HEADERS: u32 = 4;

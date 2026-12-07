@@ -1,15 +1,12 @@
 //! ABI dispatch for the Desis precompile at `DESIS_ADDRESS`.
 //!
-//! The ERC-7786 hub delivers the bids through `receiveMessage`. The Cycle `complete_auctions` hook
-//! owns clearing.
+//! The ERC-7786 hub delivers the bids through `receiveMessage`. Any account may call `cleanup`.
 //! The runtime owns the protocol logic.
 
 use alloy_primitives::{Address, Bytes, U256};
 use alloy_sol_types::{SolCall, SolInterface};
 use outbe_core_common::erc::ERC165_INTERFACE_ID;
-use outbe_primitives::dispatch::{
-    dispatch_call, metadata, mutate, mutate_void, reject_value, view,
-};
+use outbe_primitives::dispatch::{dispatch_call, mutate, mutate_void, reject_value, view};
 use outbe_primitives::error::Result;
 use outbe_primitives::storage::StorageHandle;
 
@@ -111,9 +108,15 @@ pub fn dispatch(
                     IDesis::receiveMessageCall::SELECTOR,
                 ))
             }),
-            flush(c) => mutate_void(&storage, c, caller, |_, _| crate::outbox::flush(&storage)),
-            outboxHead(c) => metadata::<IDesis::outboxHeadCall>(|| {
-                crate::outbox::outbox_head(&storage, c.chainId)
+            cleanup(c) => mutate_void(&storage, c, caller, |_, _| {
+                crate::run_cleanup(storage.clone())
+            }),
+            desisCleanupQueue(c) => view(c, |_| {
+                let contract = storage.contract::<crate::schema::DesisContract>();
+                Ok(IDesis::desisCleanupQueueReturn {
+                    queuedDays: contract.cleanup_count.read()?,
+                    nextDay: contract.cleanup_head.read()?,
+                })
             }),
         }
     })

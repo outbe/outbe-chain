@@ -53,7 +53,6 @@ fn cross_currency_settlement_rejects_a_leg_the_window_never_priced() {
             SettlementPayment {
                 payer: ALICE,
                 asset: SETTLEMENT_ASSET,
-                snapshot_id: U256::ZERO,
             },
             amount_cap(),
         )
@@ -90,7 +89,6 @@ fn settle_rejects_wrong_settlement_currency() {
             SettlementPayment {
                 payer: ALICE,
                 asset: SETTLEMENT_ASSET_EUR,
-                snapshot_id: U256::ZERO,
             },
             amount_cap(),
         );

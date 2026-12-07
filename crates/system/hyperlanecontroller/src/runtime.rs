@@ -1,14 +1,15 @@
-use alloy_primitives::{Address, Bytes, U256};
+use alloy_primitives::Address;
 use alloy_sol_types::SolCall;
 use outbe_primitives::error::Result;
 use outbe_primitives::storage::StorageHandle;
 use outbe_system_common::addresses::CROSSCHAIN_BRIDGE_ADDRESS;
+use outbe_system_common::crosschain_bridge::{self, Call};
 
+use crate::domains::{accept_remote_ism, DomainContracts};
 use crate::errors::HyperlaneControllerError;
-use crate::ism::accept_remote_ism;
 use crate::precompile::IHyperlaneController;
 use crate::schema::HyperlaneControllerContract;
-use crate::sol_ext::{ICrosschainBridge, IOwnable, IStorageMultisigIsm};
+use crate::sol_ext::{IOwnable, IStorageMultisigIsm};
 
 /// Hyperlane's multisig threshold is a `uint8`.
 const MAX_VALIDATORS: usize = u8::MAX as usize;
@@ -27,6 +28,8 @@ pub struct ControllerBootstrap<'a> {
     pub hooks: &'a [Address],
     /// ValidatorAnnounce of each domain, in the order of `domains`.
     pub validator_announces: &'a [Address],
+    /// HyperlaneRelay of each domain, in the order of `domains`.
+    pub relays: &'a [Address],
 }
 
 impl ControllerBootstrap<'_> {
@@ -40,6 +43,9 @@ impl ControllerBootstrap<'_> {
         }
         if self.domains.len() != self.validator_announces.len() {
             return Err(HyperlaneControllerError::ValidatorAnnounceLengthMismatch.into());
+        }
+        if self.domains.len() != self.relays.len() {
+            return Err(HyperlaneControllerError::RelayLengthMismatch.into());
         }
         Ok(())
     }
@@ -112,9 +118,9 @@ impl HyperlaneControllerContract<'_> {
     /// The owner must have funds first, because each remote call pays the IGP
     /// quote.
     ///
-    /// Only the genesis-seeded bootstrap admin may call it. The admin must
-    /// also be the current owner of the local ISM (the deployer that staged
-    /// `transferOwnership` to the owner). The ISM address comes from calldata,
+    /// Only the deployer key, which genesis seeds, may call it. The deployer
+    /// must also be the current owner of the local ISM and have staged
+    /// `transferOwnership` to the owner. The ISM address comes from calldata,
     /// so the ISM owner check alone does not restrict the caller.
     pub fn initialize(
         &mut self,
@@ -125,9 +131,9 @@ impl HyperlaneControllerContract<'_> {
             return Err(HyperlaneControllerError::AlreadyInitialized.into());
         }
         // Check the caller before any sub-call to a calldata address.
-        let admin = self.bootstrap_admin.read()?;
-        if admin == Address::ZERO || caller != admin {
-            return Err(HyperlaneControllerError::NotBootstrapAdmin { caller, admin }.into());
+        let deployer = self.deployer.read()?;
+        if deployer == Address::ZERO || caller != deployer {
+            return Err(HyperlaneControllerError::NotDeployer { caller, deployer }.into());
         }
         bootstrap.check_shape()?;
         let local = self.local_domain()?;
@@ -170,20 +176,33 @@ impl HyperlaneControllerContract<'_> {
             ),
         )?;
         self.ica_router.write(bootstrap.ica_router)?;
-        self.gas_markup_bps.write(crate::gas::GAS_MARKUP_BPS)?;
+        self.set_gas_markup(crate::gas::GAS_MARKUP_BPS)?;
         let table = bootstrap
             .domains
             .iter()
             .zip(bootstrap.isms)
             .zip(bootstrap.hooks)
-            .zip(bootstrap.validator_announces);
-        for (((domain, ism), hook), validator_announce) in table {
-            self.write_domain(*domain, *ism, *hook, *validator_announce)?;
+            .zip(bootstrap.validator_announces)
+            .zip(bootstrap.relays);
+        for ((((domain, ism), hook), validator_announce), relay) in table {
+            // The deployer enrolled the remote ICA routers before the hand-over.
+            let remote_router = if *domain == local {
+                Address::ZERO
+            } else {
+                Address::from_word(self.enrolled_ica_router(*domain)?)
+            };
+            let contracts = DomainContracts {
+                ism: *ism,
+                hook: *hook,
+                validator_announce: *validator_announce,
+                relay: *relay,
+            };
+            self.write_domain(*domain, contracts, remote_router)?;
             if *domain != local {
                 accept_remote_ism(&self.storage, *domain, *ism)?;
             }
         }
-        self.emit(IHyperlaneController::Initialized {
+        self.emit(IHyperlaneController::IcaRouterSet {
             icaRouter: bootstrap.ica_router,
         })
     }
@@ -193,6 +212,11 @@ impl HyperlaneControllerContract<'_> {
     /// [`consensus_threshold`]). Returns `false` when the local ISM already
     /// matches. The epoch boundary step calls it once per epoch.
     pub fn sync(&mut self) -> Result<bool> {
+        // Before `initialize` there are no ISMs: nothing to sync, so the
+        // epoch boundary does not report a failure.
+        if !self.is_initialized()? {
+            return Ok(false);
+        }
         let active = self.active_signers()?;
         let threshold = consensus_threshold(active.len())?;
         let (current, current_threshold) = self.current_validators()?;
@@ -249,36 +273,17 @@ pub fn validate_validators(
     Ok(())
 }
 
-// Owner calls. The controller owns no contract: it calls the owner
-// (`CROSSCHAIN_BRIDGE_ADDRESS`) like a contract, `callLocal` for a call on Outbe
-// and `callRemote` for a call on another chain. The owner checks that the
-// caller is in its allowed-caller list.
+// Owner calls. The controller owns no contract: CrosschainBridge makes its
+// calls as the owner, `call_local` on Outbe and `call_remote` on another chain.
 
-/// A zero-value call of `to`.
-pub(crate) fn call(to: Address, data: impl Into<Bytes>) -> ICrosschainBridge::Call {
-    ICrosschainBridge::Call {
-        to,
-        value: U256::ZERO,
-        data: data.into(),
-    }
-}
+pub(crate) use outbe_system_common::crosschain_bridge::call;
 
 /// The owner calls `call.to` on Outbe.
-pub(crate) fn call_local(storage: &StorageHandle, call: ICrosschainBridge::Call) -> Result<()> {
-    let data = ICrosschainBridge::callLocalCall { call }.abi_encode();
-    storage
-        .call(CROSSCHAIN_BRIDGE_ADDRESS, U256::ZERO, data.into())
-        .map(|_| ())
+pub(crate) fn call_local(storage: &StorageHandle, call: Call) -> Result<()> {
+    crosschain_bridge::call_local(storage, call)
 }
 
 /// The owner runs `calls` on `domain` through its Interchain Account.
-pub(crate) fn call_remote(
-    storage: &StorageHandle,
-    domain: u32,
-    calls: Vec<ICrosschainBridge::Call>,
-) -> Result<()> {
-    let data = ICrosschainBridge::callRemoteCall { domain, calls }.abi_encode();
-    storage
-        .call(CROSSCHAIN_BRIDGE_ADDRESS, U256::ZERO, data.into())
-        .map(|_| ())
+pub(crate) fn call_remote(storage: &StorageHandle, domain: u32, calls: Vec<Call>) -> Result<()> {
+    crosschain_bridge::call_remote(storage, domain, calls).map(|_| ())
 }

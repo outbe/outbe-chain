@@ -123,11 +123,11 @@ fn read(bucket: &Bucket, domain: &str, key: &str) -> Result<Option<Vec<u8>>> {
             })
             .transpose()?);
     }
-    let index = key
+    let checkpoint = key
         .strip_prefix("checkpoint_")
         .and_then(|rest| rest.strip_suffix("_with_id.json"))
         .and_then(canonical_u32);
-    match index {
+    match checkpoint {
         Some(index) => Ok(stored_checkpoint(store, domain, hook, index)?
             .map(|signed| serde_json::to_vec(&signed))
             .transpose()?),
@@ -232,7 +232,7 @@ mod tests {
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message><Key>5/checkpoint_latest_index.json</Key></Error>"
         );
 
-        // The backfill of the real signer fills the store.
+        // The real signer fills the store.
         let key = PrivateKeySigner::from_bytes(&B256::repeat_byte(7)).unwrap();
         let mut tree = IncrementalMerkle::default();
         let mut signed = Vec::new();

@@ -2,100 +2,161 @@
 pragma solidity ^0.8.30;
 
 import {console2} from "forge-std/console2.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 
+import {Create3Label} from "@shared/Create3Label.sol";
+import {DeployScript} from "@shared/DeployScript.sol";
+import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
+import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
+import {LayerZeroGatewayAdapter} from "src/adapters/LayerZeroGatewayAdapter.sol";
 import {DeployAdapters} from "./1_DeployAdapters.s.sol";
 import {DeployBridge} from "./2_DeployBridge.s.sol";
-import {ConfigureBridge} from "./3_ConfigureBridge.s.sol";
-import {HandOver} from "./4_HandOver.s.sol";
-import {SALT_VERSION} from "@shared/SaltVersion.sol";
+import {CrosschainCreate3} from "./CrosschainCreate3.sol";
 
-/// @dev Full hub deploy + wiring on one chain, in one shot:
-///   1. Adapters - each deployed only when its endpoint env is set (`LZ_ENDPOINT` / `HYPERLANE_MAILBOX`)
-///   2. Bridge (with the active gateway)
-///   3. Wire remotes for each `REMOTE_CHAIN_IDS` (remote addresses == local CREATE3 addresses)
-///   4. Give the bridge and the adapters to governance (`4_HandOver`), unless
-///      `KEEP_DEPLOYER_AS_OWNER` is true
-/// This script does not deploy the CREATE3 factory. The factory is built and deployed once from
-/// contracts/shared.
-/// Remote addresses are deterministic, so step 3 is safe even before other chains are deployed.
+interface IEndpointDelegates {
+    function delegates(address oapp) external view returns (address);
+}
+
+/// @dev Deploys the hub on one chain, then reads every owner and remote back:
+///   1. Adapters - each deployed only when its endpoint env is set (`LZ_ENDPOINT` / `HYPERLANE_MAILBOX`),
+///      with the adapters of the chains of `REMOTE_CHAIN_IDS`, this one included (Outbe is its own target)
+///   2. Bridge, with the active gateway and the hubs of the same chains
+/// The owner of each contract, and the LayerZero OApp delegate, is governance (see DeployScript), or the
+/// deployer with `KEEP_DEPLOYER_AS_OWNER`. The remote addresses equal the local CREATE3 addresses,
+/// so they are known before the other chains are deployed. A proxy that already exists is kept,
+/// and a re-run only checks. This script does not deploy the CREATE3 factory.
 ///
-/// Required env: `DEPLOYER_PK`, `CONTRACT_SALT` (default `SALT_VERSION`), `CREATE3_FACTORY_ADDRESS`, `OUTBE_CHAIN_ID`, at
-///   least one of `LZ_ENDPOINT` / `HYPERLANE_MAILBOX`.
-/// Optional: `ACTIVE_GATEWAY` ("lz" | "hyperlane"),
-///   `REMOTE_CHAIN_IDS` (csv, step 3 is a no-op if unset), `REMOTE_EIDS` (csv, parallel) for
-///   LayerZero,
-///   `OUTBE_RPC` (an `rpc_endpoints` alias to read the governance account, default `outbe-testnet`),
-///   `KEEP_DEPLOYER_AS_OWNER` (skip step 4 and keep the deployer as the owner. Run `4_HandOver`
-///   later).
-contract DeployAll is DeployAdapters, DeployBridge, ConfigureBridge, HandOver {
-    function run() public override(DeployAdapters, DeployBridge, ConfigureBridge, HandOver) {
+/// Required env: `DEPLOYER_PK`, `CREATE3_FACTORY_ADDRESS`, `OUTBE_CHAIN_ID`, at least one of
+///   `LZ_ENDPOINT` / `HYPERLANE_MAILBOX`, `REMOTE_CHAIN_IDS` (csv) on a chain other than Outbe, and
+///   `OUTBE_RPC_URL` there unless `KEEP_DEPLOYER_AS_OWNER` is true.
+/// Optional: `ACTIVE_GATEWAY` ("lz" | "hyperlane"), `REMOTE_EIDS` (csv, parallel) for LayerZero,
+///   `KEEP_DEPLOYER_AS_OWNER`, `CONTRACT_SALT` (blank or unset: `SALT_VERSION`).
+contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
+    struct Config {
+        address owner;
+        address lzEndpoint;
+        address mailbox;
+        string active;
+        uint256[] remoteChainIds;
+        uint256[] remoteEids;
+    }
+
+    error NoGateway();
+    error GatewayNotDeployed(string gateway);
+    error UnknownGateway(string gateway);
+
+    struct Hub {
+        address bridge;
+        address lz;
+        address hl;
+        address gateway;
+    }
+
+    function run() public virtual {
         uint256 deployerPk = vm.envUint("DEPLOYER_PK");
-        string memory salt = vm.envOr("CONTRACT_SALT", SALT_VERSION);
         address deployer = vm.addr(deployerPk);
-        bool keepDeployer = vm.envOr("KEEP_DEPLOYER_AS_OWNER", false);
-        // Read before the broadcast: on a chain other than Outbe this asks the Outbe node.
-        address governance = keepDeployer ? address(0) : governanceOwner();
-
-        address lzEndpoint = vm.envOr("LZ_ENDPOINT", address(0));
-        address mailbox = vm.envOr("HYPERLANE_MAILBOX", address(0));
-        require(lzEndpoint != address(0) || mailbox != address(0), "set LZ_ENDPOINT and/or HYPERLANE_MAILBOX");
-        string memory active = vm.envOr("ACTIVE_GATEWAY", string(""));
-
+        // Read before the broadcast: off Outbe the governance account comes from the Outbe node.
+        Config memory c = config(deployer);
+        string memory salt = saltVersion();
+        address factory = create3Factory();
         console2.log("Salt:", salt);
 
         vm.startBroadcast(deployerPk);
-
-        address factory = vm.envAddress("CREATE3_FACTORY_ADDRESS");
-        console2.log("Create3Factory:", factory);
-
-        // 1. Deploy adapters (each only if its endpoint env is present)
-        console2.log("[1/4] Deploy adapters...");
-        address lz;
-        address hl;
-        if (lzEndpoint != address(0)) {
-            lz = deployLayerZeroAdapter(factory, salt, deployer, lzEndpoint);
-            console2.log("  LayerZeroGatewayAdapter:", lz);
-        }
-        if (mailbox != address(0)) {
-            hl = deployHyperlaneAdapter(factory, salt, deployer, mailbox);
-            console2.log("  HyperlaneGatewayAdapter:", hl);
-        }
-
-        // 2. Deploy bridge with the active gateway
-        console2.log("[2/4] Deploy bridge...");
-        address gateway = _pickGateway(active, lz, hl);
-        address bridge = deployBridge(factory, salt, deployer, gateway);
-        console2.log("  active gateway:", gateway);
-        console2.log("  ERC7786Bridge:", bridge);
-
-        // 3. Wire remotes (no-op when REMOTE_CHAIN_IDS is unset)
-        console2.log("[3/4] Configure remotes...");
-        configureBridge(bridge, lz, hl);
-
-        // 4. Give every owner role to governance
-        if (keepDeployer) {
-            console2.log("[4/4] Skipped: the deployer keeps every owner role");
-        } else {
-            console2.log("[4/4] Hand over to governance...");
-            handOver(deployer, governance, bridge, lz, hl);
-        }
-
+        Hub memory hub = deployHub(factory, salt, deployer, c);
         vm.stopBroadcast();
 
+        checkHub(hub, c);
+        logAddresses(hub);
         console2.log("=== DeployAll complete ===");
+    }
+
+    function config(address deployer) public returns (Config memory c) {
+        c.remoteChainIds = vm.envOr("REMOTE_CHAIN_IDS", ",", new uint256[](0));
+        _requireDeclaredChain(c.remoteChainIds);
+        c.owner = vm.envOr("KEEP_DEPLOYER_AS_OWNER", false) ? deployer : governanceOwner();
+        c.lzEndpoint = vm.envOr("LZ_ENDPOINT", address(0));
+        c.mailbox = vm.envOr("HYPERLANE_MAILBOX", address(0));
+        if (c.lzEndpoint == address(0) && c.mailbox == address(0)) revert NoGateway();
+        c.active = vm.envOr("ACTIVE_GATEWAY", string(""));
+        if (c.lzEndpoint != address(0)) c.remoteEids = vm.envOr("REMOTE_EIDS", ",", new uint256[](0));
+    }
+
+    /// @dev Requires an active broadcast from `deployer`.
+    function deployHub(address factory, string memory salt, address deployer, Config memory c)
+        public
+        returns (Hub memory hub)
+    {
+        if (c.lzEndpoint != address(0)) {
+            hub.lz = deployLayerZeroAdapter(
+                factory, salt, deployer, c.owner, c.lzEndpoint, c.remoteChainIds, c.remoteEids
+            );
+        }
+        if (c.mailbox != address(0)) {
+            hub.hl = deployHyperlaneAdapter(factory, salt, deployer, c.owner, c.mailbox, c.remoteChainIds);
+        }
+        hub.gateway = _pickGateway(c.active, hub.lz, hub.hl);
+        hub.bridge = deployBridge(factory, salt, deployer, c.owner, hub.gateway, c.remoteChainIds);
+        console2.log("active gateway:", hub.gateway);
+    }
+
+    /// @dev Every proxy of the hub at its CREATE3 address, deployed or not; the gateway is unknown.
+    function addresses(address factory, string memory salt, address deployer) public view returns (Hub memory hub) {
+        hub.bridge = Create3Label.predict(factory, deployer, CrosschainCreate3.BRIDGE, salt);
+        hub.hl = Create3Label.predict(factory, deployer, CrosschainCreate3.HYPERLANE_ADAPTER, salt);
+        hub.lz = Create3Label.predict(factory, deployer, CrosschainCreate3.LAYER_ZERO_ADAPTER, salt);
+    }
+
+    /// @dev Prints the bridge and each adapter that `hub` holds.
+    function logAddresses(Hub memory hub) public pure {
+        _logAddress("BRIDGE_ADDRESS", hub.bridge);
+        if (hub.hl != address(0)) _logAddress("HYPERLANE_GATEWAY_ADAPTER_ADDRESS", hub.hl);
+        if (hub.lz != address(0)) _logAddress("LAYER_ZERO_GATEWAY_ADAPTER_ADDRESS", hub.lz);
+    }
+
+    /// @dev Reverts unless every contract of `hub` holds the owner, endpoint, gateway and remotes `c` asks for.
+    function checkHub(Hub memory hub, Config memory c) public view {
+        ERC7786Bridge bridge = ERC7786Bridge(hub.bridge);
+        _check(hub.bridge, bridge.owner() == c.owner, "owner");
+        _check(hub.bridge, bridge.getGateway() == hub.gateway, "gateway");
+        if (hub.lz != address(0)) {
+            _check(hub.lz, Ownable(hub.lz).owner() == c.owner, "owner");
+            address endpoint = address(LayerZeroGatewayAdapter(hub.lz).endpoint());
+            _check(hub.lz, endpoint == c.lzEndpoint, "endpoint");
+            _check(hub.lz, IEndpointDelegates(endpoint).delegates(hub.lz) == c.owner, "delegate");
+        }
+        if (hub.hl != address(0)) {
+            _check(hub.hl, Ownable(hub.hl).owner() == c.owner, "owner");
+            _check(hub.hl, address(HyperlaneGatewayAdapter(hub.hl).MAILBOX()) == c.mailbox, "MAILBOX");
+        }
+        for (uint256 i = 0; i < c.remoteChainIds.length; i++) {
+            uint256 chainId = c.remoteChainIds[i];
+            bytes memory remote = bridge.remoteBridge(InteroperableAddress.formatEvmV1(chainId));
+            bytes memory expected = InteroperableAddress.formatEvmV1(chainId, hub.bridge);
+            _check(hub.bridge, keccak256(remote) == keccak256(expected), "remoteBridge");
+            if (hub.hl != address(0)) {
+                HyperlaneGatewayAdapter hl = HyperlaneGatewayAdapter(hub.hl);
+                // forge-lint: disable-next-line(unsafe-typecast) -- the adapter took this domain at initialize
+                _check(hub.hl, hl.routers(uint32(chainId)) == _bytes32(hub.hl), "router");
+            }
+            if (hub.lz != address(0)) {
+                LayerZeroGatewayAdapter lz = LayerZeroGatewayAdapter(hub.lz);
+                _check(hub.lz, lz.peers(lz.chainIdToEid(chainId)) == _bytes32(hub.lz), "peer");
+            }
+        }
     }
 
     function _pickGateway(string memory active, address lz, address hl) internal pure returns (address) {
         bytes32 a = keccak256(bytes(active));
         if (a == keccak256("hyperlane")) {
-            require(hl != address(0), "hyperlane adapter not deployed");
+            if (hl == address(0)) revert GatewayNotDeployed(active);
             return hl;
         }
         if (a == keccak256("lz")) {
-            require(lz != address(0), "lz adapter not deployed");
+            if (lz == address(0)) revert GatewayNotDeployed(active);
             return lz;
         }
-        require(a == keccak256(""), "ACTIVE_GATEWAY must be lz or hyperlane");
+        if (a != keccak256("")) revert UnknownGateway(active);
         return lz != address(0) ? lz : hl; // default: prefer LayerZero, else Hyperlane
     }
 }

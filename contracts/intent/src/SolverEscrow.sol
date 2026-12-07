@@ -32,23 +32,21 @@ import {ISolverEscrow} from "./interfaces/ISolverEscrow.sol";
 /// Invariant: balanceOf(escrow, id) == sum(live locks on id) + slashedPool[id]
 ///
 /// Setup:
-///   1. Deploy SolverAllocator(_compact)
+///   1. Deploy SolverAllocator(_compact, escrow) with the escrow's CREATE3 address as its arbiter
 ///   2. lockTag = allocator.buildLockTag(Scope.ChainSpecific, ResetPeriod.ThirtyDays)
 ///   3. Deploy SolverEscrow(_compact, lockTag, wcoen) behind a proxy, initialize(owner, collateralBps)
-///   4. allocator.setArbiter(address(escrow))
-///   5. Deploy Router
-///   6. escrow.setAuthorizedCaller(address(router))
-///   7. Each solver: COMPACT.setOperator(address(escrow), true)
+///   4. Deploy IntentRouter at the address that the escrow got in its constructor
+///   5. Each solver: COMPACT.setOperator(address(escrow), true)
 ///
-/// UUPS upgradeable behind an ERC1967 proxy. The Compact, the lock tag and WCOEN are implementation
-/// immutables, so every upgrade must pass the same values.
+/// UUPS upgradeable behind an ERC1967 proxy. The Compact, the lock tag, WCOEN and the IntentRouter
+/// are implementation immutables, so every upgrade must pass the same values.
 contract SolverEscrow is ISolverEscrow, OwnableUpgradeable, UUPSUpgradeable, ReentrancyGuardTransient {
     using SafeERC20 for IERC20;
 
     // ============ Constants ============
 
     uint256 public constant BPS_DENOMINATOR = 10_000;
-    uint256 public constant REWARD_BPS = 200; // 2%
+    uint256 public constant SOLVER_REWARD_BPS = 200; // 2%
 
     // ============ Immutables ============
 
@@ -60,25 +58,29 @@ contract SolverEscrow is ISolverEscrow, OwnableUpgradeable, UUPSUpgradeable, Ree
     ///         native COEN and WCOEN go to address 0 (a burn address), not into slashedPool.
     /// @custom:oz-upgrades-unsafe-allow state-variable-immutable
     address public immutable WCOEN;
+    /// @notice The IntentRouter, the only caller of lock, unlock, slash and the reward. The deploy fixes it.
+    /// @custom:oz-upgrades-unsafe-allow state-variable-immutable
+    address public immutable intentRouter;
 
     // ============ State ============
 
     struct Lock {
         address solver;
-        address token;
-        uint256 amount; // in units of `token`
+        address asset;
+        uint256 amount; // in units of `asset`
     }
 
     /// @custom:storage-location erc7201:outbe.intent.SolverEscrow
     struct SolverEscrowStorage {
-        /// @notice Authorized caller for lock/unlock/slash (Router). Set once via setAuthorizedCaller().
-        address authorizedCaller;
+        /// @dev Unused. It was the IntentRouter before the deploy fixed it as an immutable. The slot
+        ///      stays, so the fields after it keep their slots across an upgrade.
+        address unusedAuthorizedCaller;
         uint256 nextNonce;
         uint256 collateralBps;
         mapping(bytes32 orderId => Lock) locks;
         /// @notice ERC6909 held by the escrow on a solver's behalf while locked, in units of the id's token.
         mapping(address solver => mapping(uint256 id => uint256)) totalLocked;
-        /// @notice Per-id pool of slashed collateral, the only source distributeReward pays from.
+        /// @notice Per-id pool of slashed collateral, the only source transferSolverReward pays from.
         mapping(uint256 id => uint256) slashedPool;
     }
 
@@ -91,18 +93,14 @@ contract SolverEscrow is ISolverEscrow, OwnableUpgradeable, UUPSUpgradeable, Ree
         }
     }
 
-    /// @notice Authorized caller for lock/unlock/slash (Router). Set once via setAuthorizedCaller().
-    function AUTHORIZED_CALLER() public view returns (address) {
-        return _s().authorizedCaller;
-    }
-
     function collateralBps() public view returns (uint256) {
         return _s().collateralBps;
     }
 
-    function locks(bytes32 orderId) public view returns (address solver, address token, uint256 amount) {
+    /// @inheritdoc ISolverEscrow
+    function getCollateralLock(bytes32 orderId) public view returns (address solver, address asset, uint256 amount) {
         Lock storage lock = _s().locks[orderId];
-        return (lock.solver, lock.token, lock.amount);
+        return (lock.solver, lock.asset, lock.amount);
     }
 
     /// @notice ERC6909 held by the escrow on a solver's behalf while locked, in units of the id's token.
@@ -110,88 +108,82 @@ contract SolverEscrow is ISolverEscrow, OwnableUpgradeable, UUPSUpgradeable, Ree
         return _s().totalLocked[solver][id];
     }
 
-    /// @notice Per-id pool of slashed collateral, the only source distributeReward pays from.
+    /// @notice Per-id pool of slashed collateral, the only source transferSolverReward pays from.
     function slashedPool(uint256 id) public view returns (uint256) {
         return _s().slashedPool[id];
     }
 
     // ============ Modifiers ============
 
-    modifier onlyAuthorizedCaller() {
-        _onlyAuthorizedCaller();
+    modifier onlyIntentRouter() {
+        _onlyIntentRouter();
         _;
     }
 
-    function _onlyAuthorizedCaller() internal view {
-        if (msg.sender != _s().authorizedCaller) revert UnauthorizedCaller();
+    function _onlyIntentRouter() internal view {
+        if (msg.sender != intentRouter) revert UnauthorizedIntentRouter();
     }
 
     // ============ Constructor ============
 
     /// @custom:oz-upgrades-unsafe-allow constructor
-    constructor(address _compact, bytes12 _lockTag, address _wcoen) {
-        if (_compact == address(0)) revert ZeroAddress();
+    constructor(address _compact, bytes12 _lockTag, address _wcoen, address _intentRouter) {
+        if (_compact == address(0) || _intentRouter == address(0)) revert ZeroAddress();
         COMPACT = ITheCompact(_compact);
         LOCK_TAG = _lockTag;
         WCOEN = _wcoen;
+        intentRouter = _intentRouter;
         _disableInitializers();
     }
 
     function initialize(address _owner, uint256 _collateralBps) external initializer {
-        if (_collateralBps == 0 || _collateralBps > BPS_DENOMINATOR) revert InvalidBps();
         __Ownable_init(_owner);
-        _s().collateralBps = _collateralBps;
+        _setCollateralBps(_collateralBps);
     }
 
     function _authorizeUpgrade(address) internal override onlyOwner {}
 
     // ============ Admin ============
 
-    /// @notice Set the authorized caller (Router). Only the owner can call this, and only once.
-    /// @param _caller The Router contract address.
-    function setAuthorizedCaller(address _caller) external onlyOwner {
-        if (_s().authorizedCaller != address(0)) revert AuthorizedCallerAlreadySet();
-        if (_caller == address(0)) revert ZeroAddress();
-        _s().authorizedCaller = _caller;
-        emit AuthorizedCallerSet(_caller);
-    }
-
     /// @notice Update collateral requirement in basis points (e.g. 1000 = 10%)
     function setCollateralBps(uint256 _collateralBps) external onlyOwner {
+        _setCollateralBps(_collateralBps);
+    }
+
+    function _setCollateralBps(uint256 _collateralBps) private {
         if (_collateralBps == 0 || _collateralBps > BPS_DENOMINATOR) revert InvalidBps();
-        uint256 oldBps = _s().collateralBps;
         _s().collateralBps = _collateralBps;
-        emit CollateralBpsUpdated(oldBps, _collateralBps);
+        emit CollateralBpsSet(_collateralBps);
     }
 
     // ============ Deposit ============
 
     /// @notice Deposit tokens as solver collateral.
     /// @dev Solver must have called COMPACT.setOperator(address(this), true) beforehand.
-    /// @param token  ERC20 token address, or address(0) for native ETH
+    /// @param asset  ERC20 token address, or address(0) for native ETH
     /// @param amount Amount to deposit (ERC20 only. Ignored for native: use msg.value)
-    function deposit(address token, uint256 amount) external payable nonReentrant {
-        _deposit(msg.sender, token, amount);
+    function depositCollateral(address asset, uint256 amount) external payable nonReentrant {
+        _depositCollateral(msg.sender, asset, amount);
     }
 
     /// @notice Deposit tokens as collateral credited to another solver.
     /// @dev Funds come from msg.sender, but the collateral belongs to `solver`. The payer cannot
     ///      reclaim it. `solver` must have called COMPACT.setOperator(address(this), true).
     /// @param solver Address credited with the collateral
-    /// @param token  ERC20 token address, or address(0) for native ETH
+    /// @param asset  ERC20 token address, or address(0) for native ETH
     /// @param amount Amount to deposit (ERC20 only. Ignored for native: use msg.value)
-    function depositFor(address solver, address token, uint256 amount) external payable nonReentrant {
+    function depositCollateralFor(address solver, address asset, uint256 amount) external payable nonReentrant {
         if (solver == address(0)) revert ZeroAddress();
-        _deposit(solver, token, amount);
+        _depositCollateral(solver, asset, amount);
     }
 
-    function _deposit(address solver, address token, uint256 amount) private {
+    function _depositCollateral(address solver, address asset, uint256 amount) private {
         if (!IERC6909(address(COMPACT)).isOperator(solver, address(this))) revert OperatorNotApproved();
 
-        if (token == address(0)) {
-            _depositNative(solver);
+        if (asset == address(0)) {
+            _depositNativeCollateral(solver);
         } else {
-            _depositERC20(solver, token, amount);
+            _depositERC20Collateral(solver, asset, amount);
         }
     }
 
@@ -199,10 +191,10 @@ contract SolverEscrow is ISolverEscrow, OwnableUpgradeable, UUPSUpgradeable, Ree
 
     /// @notice Withdraw available (unlocked) collateral.
     /// @dev Takes ERC6909 from solver via transferFrom, then releases underlying via allocatedTransfer.
-    /// @param token  Token address (address(0) for ETH)
+    /// @param asset  Token address (address(0) for ETH)
     /// @param amount Amount to withdraw, or 0 for max available
-    function withdraw(address token, uint256 amount) external nonReentrant {
-        uint256 id = _lockId(token);
+    function withdrawCollateral(address asset, uint256 amount) external nonReentrant {
+        uint256 id = _lockId(asset);
         uint256 available = IERC6909(address(COMPACT)).balanceOf(msg.sender, id);
 
         uint256 withdrawAmount = amount == 0 ? available : amount;
@@ -217,39 +209,39 @@ contract SolverEscrow is ISolverEscrow, OwnableUpgradeable, UUPSUpgradeable, Ree
         uint256 solverBalAfter = IERC6909(address(COMPACT)).balanceOf(msg.sender, id);
         if (solverBalAfter != available - withdrawAmount) revert WithdrawalFailed();
 
-        emit Withdrawn(msg.sender, token, withdrawAmount);
+        emit CollateralWithdrawn(msg.sender, asset, withdrawAmount);
     }
 
     // ============ Lock / Unlock / Slash ============
 
     /// @inheritdoc ISolverEscrow
     /// @dev Takes custody: the collateral moves from the solver's ERC6909 balance to the escrow.
-    function lockCollateral(bytes32 orderId, address solver, address token, uint256 amount)
+    function lockCollateral(bytes32 orderId, address solver, address asset, uint256 amount)
         external
-        onlyAuthorizedCaller
+        onlyIntentRouter
         nonReentrant
     {
         if (amount == 0) revert InvalidAmount();
         if (solver == address(0)) revert ZeroAddress();
         if (_s().locks[orderId].amount != 0) revert LockAlreadyExists();
 
-        uint256 id = _lockId(token);
+        uint256 id = _lockId(asset);
         if (IERC6909(address(COMPACT)).balanceOf(solver, id) < amount) revert InsufficientAvailableBalance();
 
-        _s().locks[orderId] = Lock({solver: solver, token: token, amount: amount});
+        _s().locks[orderId] = Lock({solver: solver, asset: asset, amount: amount});
         _s().totalLocked[solver][id] += amount;
 
         IERC6909(address(COMPACT)).transferFrom(solver, address(this), id, amount);
 
-        emit CollateralLocked(orderId, solver, token, amount);
+        emit CollateralLocked(orderId, solver, asset, amount);
     }
 
     /// @inheritdoc ISolverEscrow
     /// @dev Returns custody of the collateral to the solver.
-    function unlockCollateral(bytes32 orderId) external onlyAuthorizedCaller nonReentrant {
+    function unlockCollateral(bytes32 orderId) external onlyIntentRouter nonReentrant {
         Lock memory lock = _consumeLock(orderId);
 
-        IERC6909(address(COMPACT)).transfer(lock.solver, _lockId(lock.token), lock.amount);
+        IERC6909(address(COMPACT)).transfer(lock.solver, _lockId(lock.asset), lock.amount);
 
         emit CollateralUnlocked(orderId);
     }
@@ -258,11 +250,11 @@ contract SolverEscrow is ISolverEscrow, OwnableUpgradeable, UUPSUpgradeable, Ree
     /// @dev The escrow already holds the collateral. On Outbe Chain, native COEN and WCOEN leave
     ///      The Compact and go to address 0, where the node burns them into the Promis Limit.
     ///      Every other token is reclassified into slashedPool with no external call.
-    function slashCollateral(bytes32 orderId) external onlyAuthorizedCaller nonReentrant {
+    function slashCollateral(bytes32 orderId) external onlyIntentRouter nonReentrant {
         Lock memory lock = _consumeLock(orderId);
-        uint256 id = _lockId(lock.token);
+        uint256 id = _lockId(lock.asset);
 
-        if (_isBurned(lock.token)) {
+        if (_isBurned(lock.asset)) {
             // The Compact falls back to an ERC6909 transfer when the withdrawal fails. That
             // would leave the collateral in The Compact, so the slash reverts instead.
             uint256 unreleased = IERC6909(address(COMPACT)).balanceOf(address(0), id);
@@ -272,82 +264,81 @@ contract SolverEscrow is ISolverEscrow, OwnableUpgradeable, UUPSUpgradeable, Ree
             _s().slashedPool[id] += lock.amount;
         }
 
-        emit CollateralSlashed(orderId, lock.solver, lock.token, lock.amount);
+        emit CollateralSlashed(orderId);
     }
 
     /// @inheritdoc ISolverEscrow
-    /// @dev Distributes REWARD_BPS (2%) of orderAmountIn from slashed pool as underlying tokens.
+    /// @dev Transfers SOLVER_REWARD_BPS (2%) of orderAmountIn from slashed pool as underlying tokens.
     ///      Returns 0 if the reward rounds to zero or the slashed balance is insufficient
-    ///      (all-or-nothing). An insufficient slashed balance emits RewardSkipped.
+    ///      (all-or-nothing). An insufficient slashed balance emits SolverRewardFailed.
     ///      Tokens that a slash burns have no pool, so they pay nothing and emit no event.
-    function distributeReward(address token, uint256 orderAmountIn, address receiver)
+    function transferSolverReward(bytes32 orderId, address asset, uint256 orderAmountIn, address receiver)
         external
-        onlyAuthorizedCaller
+        onlyIntentRouter
         nonReentrant
         returns (uint256 reward)
     {
         // Rounds down, in favor of the slashed pool.
-        reward = (orderAmountIn * REWARD_BPS) / BPS_DENOMINATOR;
+        reward = (orderAmountIn * SOLVER_REWARD_BPS) / BPS_DENOMINATOR;
         // A dust order rounds the reward to zero, and The Compact rejects a zero-amount
         // allocatedTransfer. That would revert the whole settle instead of skipping the reward.
-        if (reward == 0 || _isBurned(token)) return 0;
-        uint256 id = _lockId(token);
+        if (reward == 0 || _isBurned(asset)) return 0;
+        uint256 id = _lockId(asset);
 
         // Only slashed collateral is payable. The escrow's balance also holds live locks.
-        uint256 available = _s().slashedPool[id];
-        if (available < reward) {
-            emit RewardSkipped(token, reward, available);
+        if (_s().slashedPool[id] < reward) {
+            emit SolverRewardFailed(orderId, reward);
             return 0;
         }
         _s().slashedPool[id] -= reward;
 
         _release(id, receiver, reward);
 
-        emit RewardDistributed(receiver, token, reward);
+        emit SolverRewardTransferred(orderId, reward);
     }
 
     // ============ View ============
 
     /// @inheritdoc ISolverEscrow
-    function getCollateralAmount(uint256 outputAmount) public view returns (uint256) {
+    function collateralAmount(uint256 outputAmount) public view returns (uint256) {
         // Rounds down, in favor of the solver.
         return (outputAmount * _s().collateralBps) / BPS_DENOMINATOR;
     }
 
     /// @inheritdoc ISolverEscrow
-    function hasMinCollateral(address solver, address token, uint256 outputAmount) external view returns (bool) {
-        uint256 required = getCollateralAmount(outputAmount);
-        uint256 available = IERC6909(address(COMPACT)).balanceOf(solver, _lockId(token));
+    function hasMinCollateral(address solver, address asset, uint256 outputAmount) external view returns (bool) {
+        uint256 required = collateralAmount(outputAmount);
+        uint256 available = IERC6909(address(COMPACT)).balanceOf(solver, _lockId(asset));
         return available >= required;
     }
 
     /// @inheritdoc ISolverEscrow
-    function getBalance(address owner, address token)
+    function balance(address owner, address asset)
         external
         view
         returns (uint256 total, uint256 locked, uint256 available)
     {
-        uint256 id = _lockId(token);
+        uint256 id = _lockId(asset);
         available = IERC6909(address(COMPACT)).balanceOf(owner, id);
         locked = _s().totalLocked[owner][id];
         total = available + locked;
     }
 
     /// @inheritdoc ISolverEscrow
-    function getBalances(address owner, address[] calldata tokens) external view returns (BalanceInfo[] memory) {
-        BalanceInfo[] memory infos = new BalanceInfo[](tokens.length);
-        for (uint256 i = 0; i < tokens.length; i++) {
-            uint256 id = _lockId(tokens[i]);
+    function balances(address owner, address[] calldata assets) external view returns (BalanceInfo[] memory) {
+        BalanceInfo[] memory infos = new BalanceInfo[](assets.length);
+        for (uint256 i = 0; i < assets.length; i++) {
+            uint256 id = _lockId(assets[i]);
             uint256 available = IERC6909(address(COMPACT)).balanceOf(owner, id);
             uint256 locked = _s().totalLocked[owner][id];
-            infos[i] = BalanceInfo({token: tokens[i], total: available + locked, locked: locked, available: available});
+            infos[i] = BalanceInfo({asset: assets[i], total: available + locked, locked: locked, available: available});
         }
         return infos;
     }
 
-    /// @notice Returns the ERC6909 token ID for a given underlying token.
-    function lockId(address token) external view returns (uint256) {
-        return _lockId(token);
+    /// @notice Returns the ERC6909 token ID for a given underlying asset.
+    function lockId(address asset) external view returns (uint256) {
+        return _lockId(asset);
     }
 
     // ============ Internal ============
@@ -357,7 +348,7 @@ contract SolverEscrow is ISolverEscrow, OwnableUpgradeable, UUPSUpgradeable, Ree
         lock = _s().locks[orderId];
         if (lock.amount == 0) revert LockNotFound();
 
-        _s().totalLocked[lock.solver][_lockId(lock.token)] -= lock.amount;
+        _s().totalLocked[lock.solver][_lockId(lock.asset)] -= lock.amount;
         delete _s().locks[orderId];
     }
 
@@ -375,31 +366,31 @@ contract SolverEscrow is ISolverEscrow, OwnableUpgradeable, UUPSUpgradeable, Ree
     }
 
     /// @dev True for native COEN and WCOEN on Outbe Chain: a slash sends them to address 0.
-    function _isBurned(address token) private view returns (bool) {
-        return WCOEN != address(0) && (token == address(0) || token == WCOEN);
+    function _isBurned(address asset) private view returns (bool) {
+        return WCOEN != address(0) && (asset == address(0) || asset == WCOEN);
     }
 
-    function _depositNative(address solver) private {
+    function _depositNativeCollateral(address solver) private {
         if (msg.value == 0) revert InvalidAmount();
 
         COMPACT.depositNative{value: msg.value}(LOCK_TAG, solver);
 
-        emit Deposited(solver, address(0), msg.value);
+        emit CollateralDeposited(solver, address(0), msg.value);
     }
 
-    function _depositERC20(address solver, address token, uint256 amount) private {
+    function _depositERC20Collateral(address solver, address asset, uint256 amount) private {
         if (amount == 0) revert InvalidAmount();
         if (msg.value != 0) revert InvalidAmount();
 
-        IERC20(token).safeTransferFrom(msg.sender, address(this), amount);
-        IERC20(token).forceApprove(address(COMPACT), amount);
+        IERC20(asset).safeTransferFrom(msg.sender, address(this), amount);
+        IERC20(asset).forceApprove(address(COMPACT), amount);
 
-        COMPACT.depositERC20(token, LOCK_TAG, amount, solver);
+        COMPACT.depositERC20(asset, LOCK_TAG, amount, solver);
 
-        emit Deposited(solver, token, amount);
+        emit CollateralDeposited(solver, asset, amount);
     }
 
-    function _lockId(address token) internal view returns (uint256) {
-        return (uint256(uint96(LOCK_TAG)) << 160) | uint160(token);
+    function _lockId(address asset) internal view returns (uint256) {
+        return (uint256(uint96(LOCK_TAG)) << 160) | uint160(asset);
     }
 }

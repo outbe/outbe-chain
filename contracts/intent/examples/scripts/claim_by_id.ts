@@ -1,6 +1,6 @@
 import { ethers, JsonRpcProvider, formatUnits } from 'ethers';
 import { chains, privateKey, ROUTER } from '../config';
-import { Router__factory, Auction__factory } from '../typechain';
+import { IntentRouter__factory, IntentAuction__factory } from '../typechain';
 import { getTokenDecimals, getProviderByDomain, getOrderData } from '../lib/common';
 
 /**
@@ -24,19 +24,19 @@ async function main() {
 
   const provider = new JsonRpcProvider(chains[originChain].rpc);
   const wallet = new ethers.Wallet(privateKey!, provider);
-  const router = Router__factory.connect(ROUTER, wallet);
+  const router = IntentRouter__factory.connect(ROUTER, wallet);
 
   // Read order data from on-chain storage
   const { originData, orderData } = await getOrderData(orderId, router);
 
   // Connect to destination
   const destWallet = new ethers.Wallet(privateKey!, getProviderByDomain(orderData.destinationDomain));
-  const destRouter = Router__factory.connect(ROUTER, destWallet);
+  const destRouter = IntentRouter__factory.connect(ROUTER, destWallet);
 
-  const auction = Auction__factory.connect(await destRouter.AUCTION(), destWallet);
+  const auction = IntentAuction__factory.connect(await destRouter.intentAuction(), destWallet);
 
   const outputDecimals = await getTokenDecimals(ethers.toBeHex(orderData.outputToken), destWallet.provider!);
-  const [winner, winnerAmount] = await auction.getWinner(orderId);
+  const [winner, winnerAmount] = await auction.winner(orderId);
 
   console.log('  Winner:', winner);
   console.log('  Bid:', formatUnits(winnerAmount, outputDecimals));

@@ -117,9 +117,9 @@ validator_set:
   max_validators: 128
   reregistration_cooldown_blocks: 151200
 
-# One-shot administrator that initializes HyperlaneController after the core contracts are deployed.
+# The address of DEPLOYER_PK. Only this key can initialize HyperlaneController.
 hyperlane_controller:
-  admin: "0x2Af7d3C5C3f82Fee4eA037A674f55fa2eD011c05"
+  deployer: "0x2Af7d3C5C3f82Fee4eA037A674f55fa2eD011c05"
 
 # IntexFactory: the target chains of Intex. `own` is this network; a mode is series or auctions.
 intex:

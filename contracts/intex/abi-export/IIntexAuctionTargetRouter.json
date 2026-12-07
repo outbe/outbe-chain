@@ -366,6 +366,27 @@
   },
   {
     "type": "error",
+    "name": "IntexAuctionBidsSendOutOfGas",
+    "inputs": [
+      {
+        "name": "emissionDay",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "nextPage",
+        "type": "uint16",
+        "internalType": "uint16"
+      },
+      {
+        "name": "totalPages",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "NoFailedIntexSeriesCallNoticeApply",
     "inputs": [
       {

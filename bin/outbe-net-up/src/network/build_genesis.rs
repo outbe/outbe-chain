@@ -1,4 +1,4 @@
-//! Genesis configuration construction, base-genesis validation, and Hyperlane admin checks.
+//! Genesis configuration construction, base-genesis validation, and Hyperlane deployer checks.
 
 use std::{
     fs,
@@ -9,7 +9,7 @@ use std::{
 use alloy_primitives::Address;
 use eyre::{ensure, Context, Result};
 use outbe_genesis_cli::seed_codec::{
-    HYPERLANE_CONTROLLER_ADDRESS, HYPERLANE_CONTROLLER_BOOTSTRAP_ADMIN_SLOT,
+    HYPERLANE_CONTROLLER_ADDRESS, HYPERLANE_CONTROLLER_DEPLOYER_SLOT,
 };
 use outbe_operator_node_role::{validator_address, FEEDER_FUNDING_WEI};
 use outbe_primitives::tee_attestation_v1::{NetworkBindingV1, TeePolicyScheduleV1};
@@ -108,7 +108,7 @@ pub(crate) fn genesis_cli_config(
         apply_bare_host_rpc_ports(&mut root, config);
     }
     if config.network == Network::Devnet {
-        apply_devnet_hyperlane_admin(&mut root, keys)?;
+        apply_devnet_hyperlane_deployer(&mut root, keys)?;
     }
     apply_genesis_schedule(&mut root, config, base_genesis);
     apply_genesis_balances(&mut root, config, keys)?;
@@ -238,7 +238,7 @@ fn apply_bare_host_rpc_ports(root: &mut Map<String, Value>, config: &NetworkConf
     root.insert("validator_runtime".into(), Value::Array(runtime_entries));
 }
 
-fn apply_devnet_hyperlane_admin(root: &mut Map<String, Value>, keys: &Path) -> Result<()> {
+fn apply_devnet_hyperlane_deployer(root: &mut Map<String, Value>, keys: &Path) -> Result<()> {
     root.insert("price_provider".into(), json!("mock"));
     let founder0 = validator_address(&keys.join("validator-0/evm-key.hex"))?;
     let founder0_hex = format!("{founder0:#x}");
@@ -248,20 +248,22 @@ fn apply_devnet_hyperlane_admin(root: &mut Map<String, Value>, keys: &Path) -> R
     let hc_obj = hc
         .as_object_mut()
         .ok_or_else(|| eyre::eyre!("genesis.overrides.hyperlane_controller must be a mapping"))?;
-    if let Some(existing) = hc_obj.get("admin") {
+    if let Some(existing) = hc_obj.get("deployer") {
         let existing_str = existing.as_str().ok_or_else(|| {
-            eyre::eyre!("genesis.overrides.hyperlane_controller.admin must be a hex address string")
+            eyre::eyre!(
+                "genesis.overrides.hyperlane_controller.deployer must be a hex address string"
+            )
         })?;
         let parsed: Address = existing_str.parse().wrap_err_with(|| {
-            format!("invalid genesis.overrides.hyperlane_controller.admin: {existing_str}")
+            format!("invalid genesis.overrides.hyperlane_controller.deployer: {existing_str}")
         })?;
         ensure!(
             parsed == founder0,
-            "devnet sets HyperlaneController bootstrap admin to founder 0 ({founder0_hex}); \
-             remove conflicting genesis.overrides.hyperlane_controller.admin ({existing_str})"
+            "devnet sets the HyperlaneController deployer to founder 0 ({founder0_hex}); \
+             remove conflicting genesis.overrides.hyperlane_controller.deployer ({existing_str})"
         );
     }
-    hc_obj.insert("admin".into(), json!(founder0_hex));
+    hc_obj.insert("deployer".into(), json!(founder0_hex));
     Ok(())
 }
 
@@ -357,24 +359,26 @@ fn rpc_bind(config: &NetworkConfig) -> Result<String> {
     eyre::bail!("founder rpc_bind_ip values must all match or equal each founder advertise_ip");
 }
 
-pub(crate) fn verify_devnet_hyperlane_admin(
+pub(crate) fn verify_devnet_hyperlane_deployer(
     genesis_path: &Path,
-    expected_admin: Address,
+    expected_deployer: Address,
 ) -> Result<()> {
-    let genesis: Value =
-        serde_json::from_slice(&fs::read(genesis_path).wrap_err_with(|| {
-            format!("read genesis for admin check: {}", genesis_path.display())
-        })?)?;
-    let actual = read_hyperlane_admin_slot(&genesis)?;
+    let genesis: Value = serde_json::from_slice(&fs::read(genesis_path).wrap_err_with(|| {
+        format!(
+            "read genesis for deployer check: {}",
+            genesis_path.display()
+        )
+    })?)?;
+    let actual = read_hyperlane_deployer_slot(&genesis)?;
     ensure!(
-        actual == expected_admin,
-        "devnet HyperlaneController slot {HYPERLANE_CONTROLLER_BOOTSTRAP_ADMIN_SLOT} admin \
-         mismatch: expected founder 0 ({expected_admin:#x}), got {actual:#x}"
+        actual == expected_deployer,
+        "devnet HyperlaneController slot {HYPERLANE_CONTROLLER_DEPLOYER_SLOT} deployer \
+         mismatch: expected founder 0 ({expected_deployer:#x}), got {actual:#x}"
     );
     Ok(())
 }
 
-pub(super) fn read_hyperlane_admin_slot(genesis: &Value) -> Result<Address> {
+pub(super) fn read_hyperlane_deployer_slot(genesis: &Value) -> Result<Address> {
     let alloc = genesis
         .get("alloc")
         .and_then(Value::as_object)
@@ -400,7 +404,7 @@ pub(super) fn read_hyperlane_admin_slot(genesis: &Value) -> Result<Address> {
         .get("storage")
         .and_then(Value::as_object)
         .ok_or_else(|| eyre::eyre!("HyperlaneController alloc entry has no storage"))?;
-    let slot_hex = format!("{HYPERLANE_CONTROLLER_BOOTSTRAP_ADMIN_SLOT:064x}");
+    let slot_hex = format!("{HYPERLANE_CONTROLLER_DEPLOYER_SLOT:064x}");
     let raw_word = storage
         .iter()
         .find(|(slot, _)| {
@@ -411,7 +415,7 @@ pub(super) fn read_hyperlane_admin_slot(genesis: &Value) -> Result<Address> {
         .and_then(|(_, val)| val.as_str())
         .ok_or_else(|| {
             eyre::eyre!(
-                "HyperlaneController storage is missing bootstrap admin slot {HYPERLANE_CONTROLLER_BOOTSTRAP_ADMIN_SLOT}"
+                "HyperlaneController storage is missing deployer slot {HYPERLANE_CONTROLLER_DEPLOYER_SLOT}"
             )
         })?;
     let word_hex = raw_word.strip_prefix("0x").unwrap_or(raw_word);

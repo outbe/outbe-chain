@@ -8,8 +8,8 @@ address constant DESIS = 0x0000000000000000000000000000000000001016;
 /// @notice Inbound call surface for the Desis runtime precompile.
 ///         The Desis runtime starts the auction of each emission day by its date and takes
 ///         the Desis limit of the day from Metadosis.
-///         The ERC-7786 hub delivers the bids. Clearing runs from the Desis
-///         begin-block gate.
+///         The ERC-7786 hub delivers the bids. A day clears in the delivery of its last
+///         bids or at the 08:00 tick.
 interface IDesis {
     error InvalidEmissionDay(uint32 emissionDay);
     error InvalidStageTransition();
@@ -29,6 +29,10 @@ interface IDesis {
     error InvalidPageIndexOrTotal();
     error ScheduleTimestampExceedsU32();
     error DateStep(uint8 kind, uint32 dateKey);
+    error TargetChainModeUnchanged(uint32 chainId, uint8 mode);
+    error TargetChainUnknownToHyperlane(uint32 chainId);
+    error TargetChainNotInSeries(uint32 chainId);
+    error TargetChainInOpenDay(uint32 chainId, uint32 emissionDay);
 
     /// @notice Auction lifecycle stages. Values map 1:1 to the Rust `AuctionStage` enum.
     enum AuctionStage {
@@ -54,15 +58,11 @@ interface IDesis {
     ///         Reverts only for a caller other than the hub and for a day before its reveal.
     function receiveMessage(bytes32 receiveId, bytes calldata sender, bytes calldata payload) external returns (bytes4);
 
-    /// @notice Sends the due messages of the outbox to the target chains. Anyone may call it.
-    function flush() external;
+    /// @notice Removes one bounded page of the bids of closed days. Any account may call it.
+    function cleanup() external;
 
-    /// @notice The first message of the outbox of `chainId`: its type and day, the messages
-    ///         that wait for that chain, the failed tries of the first one and its next try.
-    function outboxHead(uint32 chainId)
-        external
-        view
-        returns (uint8 msgType, uint32 emissionDay, uint32 pending, uint32 failures, uint64 nextTry);
+    /// @notice How many closed days wait for `cleanup`, and the day the next call works on (0 when none).
+    function desisCleanupQueue() external view returns (uint32 queuedDays, uint32 nextDay);
 
     // --- Events ---
     event DesisLimitSet(uint32 indexed emissionDay, uint256 amountMinor);
@@ -118,20 +118,12 @@ interface IDesis {
         uint32 winnersCount
     );
 
-    /// @notice A try to send the message failed; `failures` counts the failed tries in a row.
-    event IntexAuctionStartSendFailed(
-        uint32 indexed emissionDay, uint32 indexed dstChainId, uint32 failures, bytes errorData
-    );
-    event IntexAuctionCancelSendFailed(
-        uint32 indexed emissionDay, uint32 indexed dstChainId, uint32 failures, bytes errorData
-    );
-    event IntexAuctionClearingStartSendFailed(
-        uint32 indexed emissionDay, uint32 indexed dstChainId, uint32 failures, bytes errorData
-    );
-    event IntexAuctionResultSendFailed(
-        uint32 indexed emissionDay, uint32 indexed dstChainId, uint32 failures, bytes errorData
-    );
+    /// @notice The send of the message reverted; the message is not sent again.
+    event IntexAuctionStartSendFailed(uint32 indexed emissionDay, uint32 indexed dstChainId, bytes errorData);
+    event IntexAuctionCancelSendFailed(uint32 indexed emissionDay, uint32 indexed dstChainId, bytes errorData);
+    event IntexAuctionClearingStartSendFailed(uint32 indexed emissionDay, uint32 indexed dstChainId, bytes errorData);
+    event IntexAuctionResultSendFailed(uint32 indexed emissionDay, uint32 indexed dstChainId, bytes errorData);
     event IntexAuctionWinnersSendFailed(
-        uint32 indexed emissionDay, uint32 indexed dstChainId, uint32 pageIndex, uint32 failures, bytes errorData
+        uint32 indexed emissionDay, uint32 indexed dstChainId, uint32 pageIndex, bytes errorData
     );
 }

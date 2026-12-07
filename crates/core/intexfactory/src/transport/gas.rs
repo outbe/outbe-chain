@@ -17,7 +17,7 @@ pub const RETURN_PER_ITEM: u64 = 9_250;
 pub const RETURN_PROCEEDS_ROUTE: u64 = 400_000;
 
 /// The ICA router, the account creation at the first message and the multicall, as the default
-/// gas of `CrosschainBridge.callRemote` budgets an Interchain Account call.
+/// gas of a remote owner call of CrosschainBridge budgets an Interchain Account call.
 pub const ICA_OVERHEAD: u64 = 200_000;
 
 pub fn intex_auction_start(price_count: usize) -> u64 {

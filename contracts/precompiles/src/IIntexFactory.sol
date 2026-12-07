@@ -38,6 +38,8 @@ interface IIntexFactory {
     error MiningSequenceOverflow();
     error MinedUnitsExceedSeries();
     error IntexNotFound();
+    error InvalidTargetChain(uint32 chainId);
+    error TooManyTargetChains();
     error IntexNotIssued();
     error DateStep(uint8 kind, uint32 dateKey);
 
@@ -45,24 +47,15 @@ interface IIntexFactory {
     ///         `owner`, paying the cost in `asset`. Any caller may pay. The
     ///         settled units stay with the owner. Allowed while uncalled (voluntary)
     ///         and once called (forced, until the deadline).
-    /// @dev Approve the VaultRouter for the `quoteSettlement` amount before calling.
+    /// @dev Approve the VaultRouter for `amountCapMinor` before calling.
     ///      Payment is deposited into the reserve vault through VaultRouter.
     /// @param asset Token registered with the vault router under either of the
     ///        series' currencies. The issuance currency converts through COEN at
     ///        the trailing VWAP snapshot required at this block.
-    /// @param snapshotId The snapshot `quoteSettlement` returned. An issuance-currency
-    ///        payment naming any other snapshot reverts. Ignored on the reference rail.
-    /// @param amountCapMinor The most the payer accepts to pay, in `asset`'s minor units. The
-    ///        payer's allowance and balance must cover it, and a cost above it reverts. Only the
-    ///        cost is taken.
-    function settleIntex(
-        uint256 intexId,
-        address owner,
-        uint256 units,
-        address asset,
-        uint256 snapshotId,
-        uint256 amountCapMinor
-    ) external;
+    /// @param amountCapMinor The most the payer pays, in `asset` units. A payer whose
+    ///        allowance or balance is below it reverts `InsufficientFunds`; a cost above
+    ///        it reverts `CostAboveCap`. The call takes only the cost.
+    function settleIntex(uint256 intexId, address owner, uint256 units, address asset, uint256 amountCapMinor) external;
 
     /// @notice `IPayNoteSettlementReceiver`: settle like `settleIntex`, with `amount` of
     ///         `asset` that the caller approved to this factory. The PayNote pool calls
@@ -151,16 +144,6 @@ interface IIntexFactory {
     /// @notice The chains in Auctions that `emissionDay` started on; empty before its start.
     function targetsOf(uint32 emissionDay) external view returns (uint32[] memory);
 
-    /// @notice Sends the due messages of the outbox to the target chains. Anyone may call it.
-    function flush() external;
-
-    /// @notice The first message of the outbox of `chainId`: its type and day, the messages
-    ///         that wait for that chain, the failed tries of the first one and its next try.
-    function outboxHead(uint32 chainId)
-        external
-        view
-        returns (uint8 msgType, uint32 emissionDay, uint32 pending, uint32 failures, uint64 nextTry);
-
     /// @notice The series was force-called. It settles until `settlementDeadline`, inclusive.
     event IntexSeriesCalled(
         bytes14 indexed seriesId,
@@ -194,6 +177,9 @@ interface IIntexFactory {
         uint256 forfeitedAmountMinor
     );
 
+    /// @notice A vote set the mode of `chainId`: 0 Off, 1 Series, 2 Auctions.
+    event IntexTargetChainModeSet(uint32 indexed chainId, uint8 mode);
+
     /// @notice `sendId` is the Hyperlane message id that CrosschainBridge returned.
     event IntexSeriesSent(
         bytes32 indexed sendId,
@@ -205,13 +191,15 @@ interface IIntexFactory {
     );
     event IntexSeriesCallNoticeSent(bytes32 indexed sendId, bytes14 indexed seriesId, uint32 indexed dstChainId);
 
-    /// @notice A try to send the message failed; `failures` counts the failed tries in a row.
+    /// @notice A sync message carrying `seriesCount` series was sent to `dstChainId`.
+    event IntexSeriesSyncSent(bytes32 indexed sendId, uint32 indexed dstChainId, uint32 seriesCount);
+
+    /// @notice The send of the message reverted; the message is not sent again.
     event IntexSeriesSendFailed(
-        uint32 indexed emissionDay, uint32 indexed dstChainId, uint32 pageIndex, uint32 failures, bytes errorData
+        uint32 indexed emissionDay, uint32 indexed dstChainId, uint32 pageIndex, bytes errorData
     );
-    event IntexSeriesCallNoticeSendFailed(
-        bytes14 indexed seriesId, uint32 indexed dstChainId, uint32 failures, bytes errorData
-    );
+    event IntexSeriesCallNoticeSendFailed(bytes14 indexed seriesId, uint32 indexed dstChainId, bytes errorData);
+    event IntexSeriesSyncSendFailed(uint32 indexed dstChainId, bytes errorData);
 
     /// @notice `amountMinor` native COEN (18 decimals) of `emissionDay`'s auction proceeds from
     ///         `srcChainId` was burned.

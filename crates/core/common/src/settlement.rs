@@ -122,12 +122,11 @@ pub const fn effective_state(
     }
 }
 
-/// Who pays a settlement, in which asset, and against which VWAP snapshot.
+/// Who pays a settlement and in which asset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SettlementPayment {
     pub payer: Address,
     pub asset: Address,
-    pub snapshot_id: U256,
 }
 
 /// Which of a right's two currencies a payment asset is denominated in.

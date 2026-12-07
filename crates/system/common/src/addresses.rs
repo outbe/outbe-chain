@@ -140,6 +140,18 @@ pub const HYPERLANE_CONTROLLER_ADDRESS: Address =
 pub const CROSSCHAIN_BRIDGE_ADDRESS: Address =
     address!("0x000000000000000000000000000000000000EE15");
 
+// ---------------------------------------------------------------------------
+// Bank-Data-Provider / Fingerprint Service native precompiles (0xEE16..0xEE17)
+// ---------------------------------------------------------------------------
+
+/// AttestersRegistry precompile address (`IAttestersRegistry`).
+pub const ATTESTERS_REGISTRY_ADDRESS: Address =
+    address!("0x000000000000000000000000000000000000EE16");
+
+/// EnclaveRegistry precompile address (`IEnclaveRegistry`).
+pub const ENCLAVE_REGISTRY_ADDRESS: Address =
+    address!("0x000000000000000000000000000000000000EE17");
+
 /// Genesis-reserved two-byte class for dynamic stablecoin token addresses.
 pub const STABLECOIN_ADDRESS_PREFIX: [u8; 2] = RESERVED_DYNAMIC_PRECOMPILE_PREFIX;
 

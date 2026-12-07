@@ -1,62 +1,93 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.30;
 
-import {Script} from "forge-std/Script.sol";
-import {console2} from "forge-std/console2.sol";
-
 import {Create3Factory} from "@shared/Create3Factory.sol";
+import {DeployScript} from "@shared/DeployScript.sol";
+import {Create3Label} from "@shared/Create3Label.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
 import {LayerZeroGatewayAdapter} from "src/adapters/LayerZeroGatewayAdapter.sol";
 import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
-import {SALT_VERSION} from "@shared/SaltVersion.sol";
+import {CrosschainCreate3} from "./CrosschainCreate3.sol";
 
-/// @dev Deploys the gateway adapters as UUPS proxies via CREATE3 (same address on every chain).
-///      `run()` deploys each adapter only if its endpoint env is set:
-///      - LayerZero when `LZ_ENDPOINT` is present.
-///      - Hyperlane when `HYPERLANE_MAILBOX` is present.
-///
-///      The deployer owns the adapters until `4_HandOver` gives them to governance.
-///
-/// Required env: `DEPLOYER_PK`, `CONTRACT_SALT` (default `SALT_VERSION`), `CREATE3_FACTORY_ADDRESS`, and at least one of
-/// `LZ_ENDPOINT` / `HYPERLANE_MAILBOX`.
-contract DeployAdapters is Script {
-    function run() public virtual {
-        uint256 deployerPk = vm.envUint("DEPLOYER_PK");
-        string memory salt = vm.envOr("CONTRACT_SALT", SALT_VERSION);
-        address factory = vm.envAddress("CREATE3_FACTORY_ADDRESS");
-        address deployer = vm.addr(deployerPk);
+/// @dev Deploys the gateway adapters as UUPS proxies via CREATE3, each with its owner and the adapters
+///      of the chains of `REMOTE_CHAIN_IDS`, this one included. A proxy that already exists is kept.
+///      DeployAll runs it.
+contract DeployAdapters is DeployScript {
+    error RemoteEidsMismatch(uint256 remoteEids, uint256 remoteChainIds);
 
-        address lzEndpoint = vm.envOr("LZ_ENDPOINT", address(0));
-        address mailbox = vm.envOr("HYPERLANE_MAILBOX", address(0));
-        require(lzEndpoint != address(0) || mailbox != address(0), "set LZ_ENDPOINT and/or HYPERLANE_MAILBOX");
-
-        vm.startBroadcast(deployerPk);
-        if (lzEndpoint != address(0)) {
-            console2.log("LayerZeroGatewayAdapter:", deployLayerZeroAdapter(factory, salt, deployer, lzEndpoint));
-        }
-        if (mailbox != address(0)) {
-            console2.log("HyperlaneGatewayAdapter:", deployHyperlaneAdapter(factory, salt, deployer, mailbox));
-        }
-        vm.stopBroadcast();
+    /// @dev `deployer` sends the factory call; `owner` owns the adapter and is its OApp delegate.
+    function deployLayerZeroAdapter(
+        address factory,
+        string memory salt,
+        address deployer,
+        address owner,
+        address lzEndpoint,
+        uint256[] memory remoteChainIds,
+        uint256[] memory remoteEids
+    ) public returns (address adapter) {
+        adapter = Create3Label.predict(factory, deployer, CrosschainCreate3.LAYER_ZERO_ADAPTER, salt);
+        if (adapter.code.length != 0) return adapter;
+        LayerZeroGatewayAdapter.RemotePeer[] memory peers = layerZeroPeers(adapter, remoteChainIds, remoteEids);
+        Create3Proxy.deploy(
+            Create3Factory(factory),
+            Create3Label.salt(CrosschainCreate3.LAYER_ZERO_ADAPTER, salt),
+            address(new LayerZeroGatewayAdapter(lzEndpoint)),
+            abi.encodeCall(LayerZeroGatewayAdapter.initialize, (owner, peers))
+        );
     }
 
-    function deployLayerZeroAdapter(address factory, string memory salt, address owner, address lzEndpoint)
-        public
-        returns (address)
-    {
-        bytes32 saltHash = keccak256(abi.encodePacked("LayerZeroGatewayAdapter", salt));
-        address impl = address(new LayerZeroGatewayAdapter(lzEndpoint));
-        bytes memory init = abi.encodeCall(LayerZeroGatewayAdapter.initialize, (owner));
-        return Create3Proxy.deploy(Create3Factory(factory), saltHash, impl, init);
+    /// @dev `deployer` sends the factory call; `owner` owns the adapter.
+    function deployHyperlaneAdapter(
+        address factory,
+        string memory salt,
+        address deployer,
+        address owner,
+        address mailbox,
+        uint256[] memory remoteChainIds
+    ) public returns (address adapter) {
+        adapter = Create3Label.predict(factory, deployer, CrosschainCreate3.HYPERLANE_ADAPTER, salt);
+        if (adapter.code.length != 0) return adapter;
+        HyperlaneGatewayAdapter.RemoteRouter[] memory routers = hyperlaneRouters(adapter, remoteChainIds);
+        Create3Proxy.deploy(
+            Create3Factory(factory),
+            Create3Label.salt(CrosschainCreate3.HYPERLANE_ADAPTER, salt),
+            address(new HyperlaneGatewayAdapter(mailbox)),
+            abi.encodeCall(HyperlaneGatewayAdapter.initialize, (owner, routers))
+        );
     }
 
-    function deployHyperlaneAdapter(address factory, string memory salt, address owner, address mailbox)
+    /// @dev The LayerZero peer of each chain of `remoteChainIds`, with the eid at the same index of
+    ///      `remoteEids`.
+    function layerZeroPeers(address adapter, uint256[] memory remoteChainIds, uint256[] memory remoteEids)
         public
-        returns (address)
+        pure
+        returns (LayerZeroGatewayAdapter.RemotePeer[] memory peers)
     {
-        bytes32 saltHash = keccak256(abi.encodePacked("HyperlaneGatewayAdapter", salt));
-        address impl = address(new HyperlaneGatewayAdapter(mailbox));
-        bytes memory init = abi.encodeCall(HyperlaneGatewayAdapter.initialize, (owner));
-        return Create3Proxy.deploy(Create3Factory(factory), saltHash, impl, init);
+        if (remoteEids.length != remoteChainIds.length) {
+            revert RemoteEidsMismatch(remoteEids.length, remoteChainIds.length);
+        }
+        peers = new LayerZeroGatewayAdapter.RemotePeer[](remoteChainIds.length);
+        for (uint256 i = 0; i < remoteChainIds.length; i++) {
+            // forge-lint: disable-next-line(unsafe-typecast) -- a LayerZero eid is a uint32
+            peers[i] = LayerZeroGatewayAdapter.RemotePeer(uint32(remoteEids[i]), _bytes32(adapter), remoteChainIds[i]);
+        }
+    }
+
+    /// @dev The Hyperlane router of each chain of `remoteChainIds`, this one included; its domain is
+    ///      its chain id.
+    function hyperlaneRouters(address adapter, uint256[] memory remoteChainIds)
+        public
+        pure
+        returns (HyperlaneGatewayAdapter.RemoteRouter[] memory routers)
+    {
+        routers = new HyperlaneGatewayAdapter.RemoteRouter[](remoteChainIds.length);
+        for (uint256 i = 0; i < remoteChainIds.length; i++) {
+            uint256 chainId = remoteChainIds[i];
+            routers[i] = HyperlaneGatewayAdapter.RemoteRouter(_domain(chainId), _bytes32(adapter), chainId);
+        }
+    }
+
+    function _bytes32(address account) internal pure returns (bytes32) {
+        return bytes32(uint256(uint160(account)));
     }
 }

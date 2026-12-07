@@ -4,10 +4,10 @@ pragma solidity ^0.8.30;
 
 import {Vm} from "forge-std/Vm.sol";
 
-/// @dev Reads the MessageSent and MessageExecuted events from recorded logs, to check the message id.
+/// @dev Reads the MessageSent and MessageDelivered events from recorded logs, to check the message id.
 library MessageLogs {
     bytes32 internal constant SENT = keccak256("MessageSent(bytes32,bytes,bytes,bytes,uint256,bytes[])");
-    bytes32 internal constant EXECUTED = keccak256("MessageExecuted(bytes32,address)");
+    bytes32 internal constant DELIVERED = keccak256("MessageDelivered(bytes32,address)");
 
     /// @dev The first MessageSent from `emitter`: its sendId, sender and payload.
     function sent(Vm.Log[] memory logs, address emitter)
@@ -23,12 +23,12 @@ library MessageLogs {
         revert("MessageSent not found");
     }
 
-    /// @dev The receiveId of the first MessageExecuted from `hub`.
-    function executed(Vm.Log[] memory logs, address hub) internal pure returns (bytes32) {
+    /// @dev The receiveId of the first MessageDelivered from `hub`.
+    function delivered(Vm.Log[] memory logs, address hub) internal pure returns (bytes32) {
         for (uint256 i = 0; i < logs.length; ++i) {
-            if (logs[i].emitter == hub && logs[i].topics[0] == EXECUTED) return logs[i].topics[1];
+            if (logs[i].emitter == hub && logs[i].topics[0] == DELIVERED) return logs[i].topics[1];
         }
-        revert("MessageExecuted not found");
+        revert("MessageDelivered not found");
     }
 
     /// @dev The hub id that an indexer derives from the adapter's MessageSent (sender = source hub,

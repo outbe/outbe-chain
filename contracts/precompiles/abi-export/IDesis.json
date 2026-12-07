@@ -44,10 +44,28 @@
   },
   {
     "type": "function",
-    "name": "flush",
+    "name": "cleanup",
     "inputs": [],
     "outputs": [],
     "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "desisCleanupQueue",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "queuedDays",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "nextDay",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ],
+    "stateMutability": "view"
   },
   {
     "type": "function",
@@ -88,45 +106,6 @@
         "name": "",
         "type": "bool",
         "internalType": "bool"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "outboxHead",
-    "inputs": [
-      {
-        "name": "chainId",
-        "type": "uint32",
-        "internalType": "uint32"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "msgType",
-        "type": "uint8",
-        "internalType": "uint8"
-      },
-      {
-        "name": "emissionDay",
-        "type": "uint32",
-        "internalType": "uint32"
-      },
-      {
-        "name": "pending",
-        "type": "uint32",
-        "internalType": "uint32"
-      },
-      {
-        "name": "failures",
-        "type": "uint32",
-        "internalType": "uint32"
-      },
-      {
-        "name": "nextTry",
-        "type": "uint64",
-        "internalType": "uint64"
       }
     ],
     "stateMutability": "view"
@@ -476,12 +455,6 @@
         "internalType": "uint32"
       },
       {
-        "name": "failures",
-        "type": "uint32",
-        "indexed": false,
-        "internalType": "uint32"
-      },
-      {
         "name": "errorData",
         "type": "bytes",
         "indexed": false,
@@ -532,12 +505,6 @@
         "internalType": "uint32"
       },
       {
-        "name": "failures",
-        "type": "uint32",
-        "indexed": false,
-        "internalType": "uint32"
-      },
-      {
         "name": "errorData",
         "type": "bytes",
         "indexed": false,
@@ -585,12 +552,6 @@
         "name": "dstChainId",
         "type": "uint32",
         "indexed": true,
-        "internalType": "uint32"
-      },
-      {
-        "name": "failures",
-        "type": "uint32",
-        "indexed": false,
         "internalType": "uint32"
       },
       {
@@ -656,12 +617,6 @@
         "internalType": "uint32"
       },
       {
-        "name": "failures",
-        "type": "uint32",
-        "indexed": false,
-        "internalType": "uint32"
-      },
-      {
         "name": "errorData",
         "type": "bytes",
         "indexed": false,
@@ -713,12 +668,6 @@
       },
       {
         "name": "pageIndex",
-        "type": "uint32",
-        "indexed": false,
-        "internalType": "uint32"
-      },
-      {
-        "name": "failures",
         "type": "uint32",
         "indexed": false,
         "internalType": "uint32"
@@ -937,6 +886,60 @@
     "type": "error",
     "name": "ScheduleTimestampExceedsU32",
     "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "TargetChainInOpenDay",
+    "inputs": [
+      {
+        "name": "chainId",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "emissionDay",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "TargetChainModeUnchanged",
+    "inputs": [
+      {
+        "name": "chainId",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "mode",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "TargetChainNotInSeries",
+    "inputs": [
+      {
+        "name": "chainId",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "TargetChainUnknownToHyperlane",
+    "inputs": [
+      {
+        "name": "chainId",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ]
   },
   {
     "type": "error",

@@ -13,7 +13,7 @@ use crate::seed_codec::{
     parse_i128, parse_u256, parse_u64, pubkey_bytes, radicle_node_id_bytes, u64_bytes,
     write_mapping_bytes, StorageBuilder, DEFAULT_EPOCH_LENGTH_BLOCKS,
     DEFAULT_REREGISTRATION_COOLDOWN_BLOCKS, DEFAULT_UNBONDING_PERIOD, HYPERLANE_CONTROLLER_ADDRESS,
-    HYPERLANE_CONTROLLER_BOOTSTRAP_ADMIN_SLOT, MIN_STAKE, STAKING_ADDRESS, VALIDATOR_SET_ADDRESS,
+    HYPERLANE_CONTROLLER_DEPLOYER_SLOT, MIN_STAKE, STAKING_ADDRESS, VALIDATOR_SET_ADDRESS,
     VAULT_ROUTER_ADDRESS,
 };
 use crate::seed_economy::{merge_storage_into_alloc, seed_vault_router};
@@ -315,18 +315,21 @@ pub fn seed_founders(
     seed_vault_router(&mut vault_router_storage)?;
     merge_storage_into_alloc(alloc, VAULT_ROUTER_ADDRESS, &vault_router_storage)?;
 
-    let default_admin = validators[0]
+    // The address of DEPLOYER_PK, the only key that can call `initialize` of
+    // the controller. A network without one (localnet) deploys with the key
+    // of validator 0.
+    let validator0 = validators[0]
         .get("address")
         .and_then(Value::as_str)
         .ok_or_else(|| GenesisError::validation("validator 0 missing address"))?;
-    let hyperlane_admin = seed
-        .pointer("/hyperlane_controller/admin")
+    let hyperlane_deployer = seed
+        .pointer("/hyperlane_controller/deployer")
         .and_then(Value::as_str)
-        .unwrap_or(default_admin);
+        .unwrap_or(validator0);
     let mut hyperlane_storage = StorageBuilder::new();
     hyperlane_storage.set_slot(
-        HYPERLANE_CONTROLLER_BOOTSTRAP_ADMIN_SLOT,
-        address_as_u256(hyperlane_admin)?,
+        HYPERLANE_CONTROLLER_DEPLOYER_SLOT,
+        address_as_u256(hyperlane_deployer)?,
     );
     merge_storage_into_alloc(alloc, HYPERLANE_CONTROLLER_ADDRESS, &hyperlane_storage)?;
 

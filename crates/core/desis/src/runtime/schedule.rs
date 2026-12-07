@@ -10,18 +10,19 @@ use sweep::Sweep;
 
 mod sweep;
 
-/// Cycle `advance_intex_auctions` trigger: takes the emission days whose auction is due, then
+/// Cycle `advance_desis` trigger, at 00:00: takes the emission days whose auction is due, then
 /// advances every scheduled day that has a due step.
 /// Each day runs in its own checkpoint. A day that reverts is retried on a later pass.
-/// The sweep stops before a day whose due steps the rest of the trigger budget cannot pay for.
-pub fn advance_intex_auctions(ctx: &BlockRuntimeContext) -> Result<()> {
+/// The sweep stops before a day whose due steps the rest of the trigger budget cannot pay for
+/// and returns `false`, so the Cycle runs it again in the next block.
+pub fn advance_desis(ctx: &BlockRuntimeContext) -> Result<bool> {
     let genesis_day = timestamp_to_date_key(ctx.block.genesis_timestamp);
     ctx.storage
         .with_checkpoint(|| take_due_days(&ctx.storage, genesis_day, ctx.block.timestamp))?;
-    advance_intex_auctions_at(&ctx.storage, ctx.block.timestamp)
+    advance_desis_at(&ctx.storage, ctx.block.timestamp)
 }
 
-pub(crate) fn advance_intex_auctions_at(storage: &StorageHandle<'_>, now: u64) -> Result<()> {
+pub(crate) fn advance_desis_at(storage: &StorageHandle<'_>, now: u64) -> Result<bool> {
     storage.with_checkpoint(|| poll_schedule(storage, now))
 }
 
@@ -58,20 +59,22 @@ pub(crate) fn take_due_days(storage: &StorageHandle<'_>, genesis_day: u32, now: 
     Ok(())
 }
 
-fn poll_schedule(storage: &StorageHandle<'_>, now: u64) -> Result<()> {
+fn poll_schedule(storage: &StorageHandle<'_>, now: u64) -> Result<bool> {
     let contract = storage.contract::<DesisContract>();
     let count = contract.sched_active_count.read()?;
     if count == 0 {
-        return Ok(());
+        return Ok(true);
     }
     let cursor = contract.sched_poll_cursor.read()?;
     let mut sweep = Sweep::new(cursor % count, count);
     let mut next = 0;
+    let mut reached_all = true;
     while let Some(index) = sweep.next() {
         let day = contract.sched_active_at.read(&index)?.into();
         if !budget_pays_for(storage, due_work_gas(&contract, day, now)?)? {
             // The next run starts with the days that this run did not reach.
             next = index;
+            reached_all = false;
             break;
         }
         match storage.with_checkpoint(|| advance_day(storage, day, now)) {
@@ -90,7 +93,7 @@ fn poll_schedule(storage: &StorageHandle<'_>, now: u64) -> Result<()> {
     if next != cursor {
         contract.sched_poll_cursor.write(next)?;
     }
-    Ok(())
+    Ok(reached_all)
 }
 
 /// Whether the rest of the trigger budget pays for `gas`. A run outside a trigger scope has no budget.
@@ -292,7 +295,6 @@ fn fail_intex_auction(
         stage: IDesis::AuctionStage::try_from(stage as u8)
             .map_err(|_| DesisError::InvalidStageTransition)?,
     })?;
-    contract.remove_gate_active(emission_day)?;
     contract.clearing_initiated.write(&emission_day, 0u8)?;
     contract.pending_desis_limit_units.write(&emission_day, 0)?;
     contract.clearing_deadline.clear(&emission_day)?;
@@ -302,6 +304,24 @@ fn fail_intex_auction(
     outbe_emission::api::record_desis_failed(storage.clone(), emission_day.value())?;
     contract.queue_intake_cleanup(emission_day)?;
     contract.remove_sched_active(emission_day)
+}
+
+/// Cancels a day before its result.
+pub(super) fn cancel_day(
+    storage: &StorageHandle<'_>,
+    emission_day: EmissionDate,
+    stage: AuctionStage,
+    reason: u8,
+) -> Result<()> {
+    let mut contract = storage.contract::<DesisContract>();
+    cancel_intex_auction(storage, &mut contract, emission_day, stage, reason)
+}
+
+/// Fails a started day that has no result.
+pub(super) fn fail_day(storage: &StorageHandle<'_>, emission_day: EmissionDate) -> Result<()> {
+    let mut contract = storage.contract::<DesisContract>();
+    let stage = contract.read_stage(emission_day)?;
+    fail_intex_auction(storage, &mut contract, emission_day, stage)
 }
 
 /// The last moment a started day may still clear: early enough that its result reaches every
@@ -453,9 +473,11 @@ fn return_unused_desis_limit(
 }
 
 /// Arm the clearing from the Desis Limit: convert raw PROMIS to whole Intex
-/// units, start the fan-in gate and broadcast the collecting-bids stage.
+/// units, start the fan-in gate and broadcast the collecting-bids stage. The fan-in ends at the
+/// 08:00 tick, [`BIDS_FANIN_TIMEOUT_SECS`] after the reveal end. A day armed after that, once the
+/// chain stood still over 08:00, has no fan-in end and clears only when all its chains report.
 fn arm_clearing(storage: &StorageHandle<'_>, emission_day: EmissionDate, now: u64) -> Result<()> {
-    let mut contract = storage.contract::<DesisContract>();
+    let contract = storage.contract::<DesisContract>();
     let config = contract.read_auction_config(emission_day)?;
     if config.promis_load_minor == 0 {
         return Err(DesisError::InvalidEmissionDay(emission_day).into());
@@ -469,10 +491,14 @@ fn arm_clearing(storage: &StorageHandle<'_>, emission_day: EmissionDate, now: u6
     contract
         .pending_desis_limit_units
         .write(&emission_day, desis_limit_units)?;
-    contract
-        .clearing_deadline
-        .write(&emission_day, now.saturating_add(BIDS_FANIN_TIMEOUT_SECS))?;
-    contract.push_gate_active(emission_day)?;
+    let fanin_end = day_windows(emission_day)?
+        .1
+        .reveal_end
+        .saturating_add(BIDS_FANIN_TIMEOUT_SECS);
+    contract.clearing_deadline.write(
+        &emission_day,
+        if now < fanin_end { fanin_end } else { u64::MAX },
+    )?;
     contract.write_stage(emission_day, AuctionStage::CollectingBids)?;
 
     let targets = fetch_targets(storage, emission_day)?;
@@ -494,7 +520,7 @@ fn arm_clearing(storage: &StorageHandle<'_>, emission_day: EmissionDate, now: u6
         contract
             .clearing_gas
             .write(&DesisContract::chain_key(emission_day, chain_id), gas)?;
-        crate::outbox::push_to(storage, &[chain_id], label, gas, &payload)?;
+        crate::send::send_to(storage, &[chain_id], label, gas, &payload)?;
     }
     Ok(())
 }

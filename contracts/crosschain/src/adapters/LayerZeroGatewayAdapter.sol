@@ -54,8 +54,9 @@ contract LayerZeroGatewayAdapter is OAppUpgradeable, UUPSUpgradeable, IERC7786Ga
     // keccak256(abi.encode(uint256(keccak256("outbe.crosschain.LayerZeroGatewayAdapter")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant _STORAGE_SLOT = 0xf82677abd6da6aac4bbf225d3f3184852009da66eb49ef6e427071fcce374a00;
 
-    event ChainRegistered(uint256 indexed chainId, uint32 indexed eid, bytes32 peer);
-    event DefaultGasLimitUpdated(uint128 gasLimit);
+    /// @dev The peer comes in the LayerZero `PeerSet` event of the same call.
+    event ChainEidSet(uint256 indexed chainId, uint32 indexed eid);
+    event DefaultGasLimitSet(uint128 gasLimit);
     event MessageReceived(uint32 indexed srcEid, bytes32 indexed sender, bytes payload);
 
     error UnknownDestinationChain(uint256 chainId);
@@ -66,10 +67,21 @@ contract LayerZeroGatewayAdapter is OAppUpgradeable, UUPSUpgradeable, IERC7786Ga
         _disableInitializers();
     }
 
-    function initialize(address owner_) external initializer {
+    /// @dev The adapter on another LayerZero endpoint, as `initialize` takes it.
+    struct RemotePeer {
+        uint32 eid;
+        bytes32 peer;
+        uint256 chainId;
+    }
+
+    /// @param owner_ The owner, also the OApp delegate of the endpoint.
+    function initialize(address owner_, RemotePeer[] calldata peers_) external initializer {
         __Ownable_init(owner_);
         __OApp_init(owner_);
         _s().defaultGasLimit = 200_000;
+        for (uint256 i = 0; i < peers_.length; i++) {
+            _setPeerWithChain(peers_[i].eid, peers_[i].peer, peers_[i].chainId);
+        }
     }
 
     function _authorizeUpgrade(address) internal override onlyOwner {}
@@ -97,28 +109,33 @@ contract LayerZeroGatewayAdapter is OAppUpgradeable, UUPSUpgradeable, IERC7786Ga
     // =================================================== Config ====================================================
 
     /**
-     * @dev Registers the remote adapter (`peer`) for a LayerZero `eid` and binds that `eid` to an
+     * @dev Sets the remote adapter (`peer`) for a LayerZero `eid` and binds that `eid` to an
      * EVM `chainId`. Mirrors LayerZero's peer model and adds the chainId equivalence that the
      * ERC-7786 layer needs.
      */
     function setPeerWithChain(uint32 eid, bytes32 peer, uint256 chainId) public virtual onlyOwner {
-        setPeer(eid, peer);
+        _setPeerWithChain(eid, peer, chainId);
+    }
+
+    function _setPeerWithChain(uint32 eid, bytes32 peer, uint256 chainId) internal {
+        _getOAppCoreStorage().peers[eid] = peer;
+        emit PeerSet(eid, peer);
         LayerZeroGatewayAdapterStorage storage $ = _s();
         $.chainIdToEid[chainId] = eid;
         $.eidToChainId[eid] = chainId;
-        emit ChainRegistered(chainId, eid, peer);
+        emit ChainEidSet(chainId, eid);
     }
 
     function setDefaultGasLimit(uint128 gasLimit) public virtual onlyOwner {
         _s().defaultGasLimit = gasLimit;
-        emit DefaultGasLimitUpdated(gasLimit);
+        emit DefaultGasLimitSet(gasLimit);
     }
 
     // ============================================ IERC7786GatewaySource ============================================
 
     /// @inheritdoc IERC7786GatewaySource
     function supportsAttribute(bytes4 selector) public pure virtual returns (bool) {
-        return selector == GasLimitAttribute.SELECTOR || selector == GasLimitAttribute.REFUND_SELECTOR;
+        return selector == GasLimitAttribute.SELECTOR || selector == GasLimitAttribute.RETURN_SELECTOR;
     }
 
     /// @inheritdoc IERC7786GatewaySource
@@ -137,14 +154,14 @@ contract LayerZeroGatewayAdapter is OAppUpgradeable, UUPSUpgradeable, IERC7786Ga
         bytes memory options = _options(GasLimitAttribute.resolve(attributes, defaultGasLimit()));
 
         // msg.value funds the LayerZero native fee. The endpoint sends the extra fee to the
-        // refundAddress attribute, or to the caller (the hub) when the attribute is absent.
+        // returnAddress attribute, or to the caller (the hub) when the attribute is absent.
         // The LayerZero guid is returned as sendId, to follow the delivery in LayerZero Scan.
         MessagingReceipt memory receipt = _lzSend(
             dstEid,
             adapterPayload,
             options,
             MessagingFee(msg.value, 0),
-            payable(GasLimitAttribute.refundAddress(attributes, msg.sender))
+            payable(GasLimitAttribute.returnAddress(attributes, msg.sender))
         );
 
         emit MessageSent(receipt.guid, sender, recipient, payload, msg.value, attributes);

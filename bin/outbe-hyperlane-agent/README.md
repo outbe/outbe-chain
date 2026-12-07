@@ -27,7 +27,7 @@ source and the changes.
                                                    │
                                                    ├──► announce (each origin chain)
                                                    ├──► submitReport (Outbe)
-                                                   └──► relayer role ──► process (destination chains)
+                                                   └──► relayer role ──► HyperlaneRelay (destination chains)
 ```
 
 1. **Discovery.** Every `poll_interval_secs`, the daemon reads the domains
@@ -36,8 +36,8 @@ source and the changes.
    `MerkleTreeHook` up to the finalized block. A leaf becomes verified only
    when enough `rpc_urls` return the same `latestCheckpoint()` as the local
    tree (the RPC vote).
-3. **Sign.** The daemon signs the latest verified leaf first. A backfill
-   worker then signs every earlier leaf in index order.
+3. **Sign.** The daemon signs the latest verified leaf first. Then it signs
+   every earlier leaf in index order, before it reads new leaves.
 4. **Store.** Leaves, signed roots and the sync cursor go to a local MDBX
    store.
 5. **Serve.** Port 9000 serves the signed checkpoints as an S3-compatible
@@ -56,7 +56,7 @@ source and the changes.
 | Address | Purpose | Binding |
 |---|---|---|
 | `V` | Validator, stake and TEE renewal | Existing validator identity. Set it as `validator_address`. |
-| `H` | Checkpoint signer, announce sender, `submitReport` sender, relayer `process` sender | `V` calls `ValidatorSet.setDelegate(2, H)`. Set it as `private_key`. |
+| `H` | Checkpoint signer, announce sender, `submitReport` sender, relayer delivery sender | `V` calls `ValidatorSet.setDelegate(2, H)`. Set it as `private_key`. |
 
 The price feeder uses its own key `P` (`ValidatorSet.setDelegate(1, P)`).
 Use three distinct addresses.
@@ -79,7 +79,7 @@ validator key remains accepted for Hyperlane calls.
 |---|---|
 | Bucket name | The lowercase `0x` address of `H`. |
 | Gas for announce | `H` needs native gas on every origin chain, Outbe included. The announce is a normal transaction. |
-| Gas for the relayer | `H` pays for each `process` transaction on the destination chain. |
+| Gas for the relayer | `H` pays for each delivery transaction on the destination chain. The `HyperlaneRelay` pays the gas of the delivered messages back at the base fee while it has a balance. `H` pays the priority fee. |
 | Gas for liveness | With `gasless = true`, `submitReport` on Outbe uses the ZeroFee policy and costs no gas. |
 | One process per `H` | Do not run a second process with `H`. Both processes would use the same nonces. |
 
@@ -147,9 +147,10 @@ Domain lifecycle:
 | Event | Behavior |
 |---|---|
 | `icaRouter()` is zero | The controller is not initialized. The daemon waits and polls again. It does not stop. |
-| New domain with an `[[origin]]` block | The domain starts: sync, signing, backfill, optional WebSocket waker, announce. |
+| New domain with an `[[origin]]` block | The domain starts: sync, signing, optional WebSocket waker, announce. |
 | Domain without an `[[origin]]` block | An error of that domain only. The other domains continue. |
 | `hookByDomain` changes | The daemon stops that domain and shows an error. The domain does not start again in this process. |
+| `relayByDomain` changes | A domain that is removed and added again can get a new `HyperlaneRelay`. The relayer sends the next deliveries of that domain to it. |
 | `ismByDomain` changes | The relayer takes the controller ISM of a domain as fixed. On a change it stops the deliveries of that domain and shows `relay.error`. The validator role of the domain continues. Restart the agent: it then reads the new ISM. To change an ISM, remove the domain and add it again. |
 | Controller removes the domain | The daemon stops the domain. |
 
@@ -201,7 +202,8 @@ While the daemon waits for the controller, `/health` returns 200.
 | `active` | `V` is in the active validator set. `null` before the first read. |
 | `signer_error` | Why `H` is not the accepted checkpoint signer, or `null`. |
 | `miss_count` | `missCount(V)` on the controller. |
-| `relayer.delivered` | `process` transactions of this relayer that a block included, since the start. |
+| `relayer.delivered` | Messages that this relayer sent to a `HyperlaneRelay`, since the start. A sent transaction can still revert or be cancelled. |
+| `relayer.underpaid` | Messages that the relayer dropped for their IGP payment, since the start. |
 | `relayer.last_delivery` | Origin domain, leaf index, destination domain, transaction hash and Unix time of the last one, or `null`. |
 | `submitted`, `failed` | `submitReport` counters since the start. `submitted` counts only transactions with a successful receipt. A revert or no receipt is a failure. |
 | `last_submit_time` | Unix time of the last successful `submitReport` receipt. `0` before the first one. |
@@ -304,7 +306,7 @@ not start and `/status` shows an error. Stop the daemon and delete the
 `db_path` directory. Every domain then syncs and signs again. RFC 6979
 signatures are deterministic, so the same roots get the same signatures.
 
-Key rotation: after a change of `H`, the backfill starts at index 0 once. It
+Key rotation: after a change of `H`, the signing starts at index 0 once. It
 signs every stored checkpoint again with the new key. Only the signature
 changes. A different root is a conflict and halts the domain. A new `H` also
 gives a new bucket name, so the daemon announces again on every origin chain.
@@ -316,7 +318,7 @@ is jailed:
 
 | Part | Behavior |
 |---|---|
-| Sync, sign, backfill | Continue. |
+| Sync, sign | Continue. |
 | Port 9000, announce | Continue. |
 | `submitReport` | Skipped. The controller would reject it. |
 | Relayer | Sends no transaction. It deletes a message from its queue when another relayer delivers that message. |
@@ -346,17 +348,14 @@ The call has these parts:
   the read fails, when another key signed the checkpoint, or when the root is
   not the root of this daemon. When no validator answers, the daemon names
   nobody: the cause can be its own network.
-- Report: `notDelivered`, the active validators that did not deliver a message
-  in their turn. The check starts at `deliveryIndex(domain)` of the
-  controller and goes up to the target index. For each validator, the daemon
-  looks at the first message whose first turn that validator has. It reads
-  `processor(id)` and `processedAt(id)` of the destination Mailbox at a final
-  block. The validator goes to the list only when another active validator
-  delivered the message later than 40 seconds after the message was ready.
-  The message is ready at the time of the origin block that makes its block
-  final (`reorg_period` blocks later). Only chain data decides, so every
-  daemon gets the same result. An origin with a finality tag has no delivery
-  check.
+- Report: `notDelivered`, the active validators that did not do their turns.
+  The check reads the messages from `deliveryIndex(domain)` of the controller
+  to the target index, and the `Delivered` and `Failed` events of the
+  `HyperlaneRelay` of each destination chain, up to a final block. A
+  validator did its turn for a message when it has the first turn and an
+  event for that message has its key `H`. A message that nobody delivered
+  does not count. The validator goes to the list when it did fewer than two
+  thirds of its turns. The time of an event does not count.
 
 The two lists hold 23 addresses together. A validator that a quorum names in
 a list gets a liveness miss. A validator that gave a report and did not name
@@ -412,9 +411,20 @@ For each message, the relayer does these steps:
    (10 at most) and stops when one root has the threshold of signatures.
    When one validator serves a JSON object at `reorg_flag.json`, the relayer
    does not deliver.
-7. **Send.** It sends `process(metadata, message)` to the destination
-   Mailbox. The gas limit is the estimate plus 75,000. `H` pays the gas. A
-   delivery with an estimate above 3,000,000 gas is not sent.
+7. **Dry run.** It estimates `process(metadata, message)` on the destination
+   Mailbox. A message with an estimate above 3,000,000 gas is not sent.
+8. **Send.** It sends `deliver(metadata[], messages[])` to the
+   `HyperlaneRelay` of the destination chain,
+   `HyperlaneController.relayByDomain(destination)`. That contract calls the
+   Mailbox and emits `Delivered` or `Failed` for each message. The messages
+   to one chain go in one transaction, 10 at most. The relayer sends when 10
+   messages are ready, and sends the rest at the end of the pass. The gas limit is the estimate plus 75,000. `H` pays the gas, and the
+   contract pays the gas of the delivered messages back to `H`. A chain with
+   no `HyperlaneRelay` gets no delivery: the message waits.
+
+When the dry run fails, the relayer with the first turn sends the message one
+time all the same, in its own transaction. The `Failed` event shows that it
+did its turn.
 
 Delivery order. Every validator runs a relayer, so the relayers take turns:
 
@@ -422,14 +432,14 @@ Delivery order. Every validator runs a relayer, so the relayers take turns:
   `keccak256(message id || validator address)`. Every relayer gets the same
   order. The order is different for each message.
 - The first validator of the order sends at once.
-- Each next validator waits 40 seconds more, and sends only when the
-  message is still not delivered. The 40 seconds are a constant of the agent,
+- Each next validator waits 20 seconds more, and sends only when the
+  message is still not delivered. The 20 seconds are a constant of the agent,
   the same for every validator and every chain.
 - The relayers do not talk to each other. Each one reads `delivered(id)`
   before it sends.
 
 Example with four validators: the first relayer
-sends at 0 s, the second at 40 s, the third at 80 s, the fourth at 120 s.
+sends at 0 s, the second at 20 s, the third at 40 s, the fourth at 60 s.
 When the first relayer works, the others send nothing.
 
 | Rule | Detail |
@@ -439,13 +449,13 @@ When the first relayer works, the others send nothing.
 | Retry | A failed attempt follows the upstream schedule: 5 s, 10 s, 30 s, 60 s, then 3 minutes, and longer pauses later. Missing signatures get three fast retries of 2 s. Every error counts as a failed attempt, also an RPC error. The relayer then reads from the next RPC endpoint. |
 | Order | Messages with no failed attempt go first, then the retries by the time of their next attempt. |
 | Dropped | After 66 attempts (about two weeks) the row stays as dropped. `/status` counts it. Anyone can still deliver the message by hand. |
-| One transaction at a time | The relayer sends one `process` transaction for each chain and waits up to 90 seconds for the receipt. On one chain, the relayer, the liveness and the announce never read a nonce at the same time. |
+| Transactions in the pool | The relayer sends a `deliver` transaction and does not wait for the receipt. Up to 16 transactions of `H` can be in the pool of one chain. The relayer does the reads for up to 16 messages at the same time, so the transactions do not always go in the order of the messages. A sent message is looked at again after one turn (20 seconds), and the send counts as an attempt of the retry schedule. The nonce comes from the node. On one chain, the relayer, the liveness and the announce never read a nonce at the same time. |
 | Gas price | EIP-1559 fees. On a chain with no base fee or a zero base fee, a legacy transaction with the gas price of the node. |
 | Fee cap on Outbe | A delivery to Outbe has a fee cap of 10 base fees. It pays the base fee of its block, not the cap. A delivery that stays in the pool also stops every `submitReport` of `H` behind it, because `H` has one nonce sequence. ZeroFee removes the fee, not the place in that sequence. |
 | Storage locations | Only `s3+http://` and `s3+https://` locations. Only status 200 is an object. No redirect, a 10 second timeout, a 50 KiB body. An ISM validator chooses its location: the relayer does not refuse a private address. |
-| Largest delivery | 3,000,000 gas. There is no gas payment check yet, so `H` pays each delivery, and `H` also pays the liveness transactions. |
+| Largest delivery | 3,000,000 gas. `H` pays each delivery, and `H` also pays the liveness transactions. |
 | ISM limits | At most 13 ISMs in a row. The validator set must have 1 to 50 validators and a threshold above 0. |
-| Payment | The relayer does not check the IGP payment. It delivers every message that the ISM accepts. |
+| Payment | The relayer delivers a message only when its sender paid the IGP of the origin chain for one half of the gas of the delivery or more. It drops a message with a smaller payment. The messages of the ICA router of Outbe need no payment. |
 
 ## Limits
 
@@ -455,8 +465,8 @@ When the first relayer works, the others send nothing.
 | Outbe `eth_getLogs` | The Outbe RPC rejects ranges above 100,000 blocks. The sync uses at most 100,000 and halves the range after a range error. |
 | `metadata_latest.json` | Not served. The relayer does not read it. |
 | Relayer history | The relayer takes in the older messages after the new ones, 32 leaves for each poll and only while fewer than 32 messages are in the queue: one `delivered` call for each old message. An old leaf whose `Dispatch` log no RPC endpoint of the chain has is passed with an error in the log. |
-| Relayer gas price | No gas price escalation. A transaction that stays in the pool stops the deliveries to that chain until a block includes it. |
+| Relayer gas price | No gas price escalation of a delivery. A transaction of `H` that is the first one in the pool of a chain for one turn (20 seconds) is cancelled: the relayer sends an empty transaction of `H` to itself with the same nonce and higher fees, 12.5% more for each try, at most 3 estimates of the node. The next relayer has the turn and delivers the message. Without the cancel, that transaction stops every later transaction of `H` on the chain, also the `submitReport` on Outbe. A cancel costs the gas of a transfer. The relayer looks at the pool at each poll, also with no message to send. |
 | Relayer ISM | Only the multisig ISM of the HyperlaneController for the destination domain, also behind routing ISMs. A recipient with its own ISM gets no delivery from this relayer: its owner must run a relayer. |
 | Dropped rows | The relayer reads `delivered(id)` for a dropped row once an hour and removes the row when someone delivered the message. |
-| Relayer differences from upstream | No cache of contract reads and checkpoints. No gas payment check. The delivery is final at a final block of the destination (`reorg_period`), not after a fixed 10 minutes. The Classic submit path, not Lander. |
+| Relayer differences from upstream | No cache of contract reads and checkpoints. The gas payment check reads only the block of the dispatch. The delivery is final at a final block of the destination (`reorg_period`), not after a fixed 10 minutes. The Classic submit path, not Lander. |
 | Private key | The key is plaintext in the config file. |

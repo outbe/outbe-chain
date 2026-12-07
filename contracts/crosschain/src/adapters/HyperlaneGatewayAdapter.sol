@@ -64,9 +64,9 @@ contract HyperlaneGatewayAdapter is
     /// @dev Variant selector of Hyperlane's StandardHookMetadata (the gas/value override format).
     uint16 private constant HOOK_METADATA_VARIANT = 1;
 
-    event RouterRegistered(uint256 indexed chainId, uint32 indexed domain, bytes32 router);
+    event RouterSet(uint256 indexed chainId, uint32 indexed domain, bytes32 router);
     event MessageReceived(uint32 indexed origin, bytes32 indexed sender, bytes payload);
-    event DefaultGasLimitUpdated(uint128 gasLimit);
+    event DefaultGasLimitSet(uint128 gasLimit);
 
     error UnknownDestinationChain(uint256 chainId);
     error RemoteRouterNotSet(uint32 domain);
@@ -80,9 +80,19 @@ contract HyperlaneGatewayAdapter is
         _disableInitializers();
     }
 
-    function initialize(address owner_) external initializer {
+    /// @dev The adapter on another Hyperlane domain, as `initialize` takes it.
+    struct RemoteRouter {
+        uint32 domain;
+        bytes32 router;
+        uint256 chainId;
+    }
+
+    function initialize(address owner_, RemoteRouter[] calldata routers_) external initializer {
         __Ownable_init(owner_);
         _s().defaultGasLimit = 200_000;
+        for (uint256 i = 0; i < routers_.length; i++) {
+            _setRouterWithChain(routers_[i].domain, routers_[i].router, routers_[i].chainId);
+        }
     }
 
     function _authorizeUpgrade(address) internal override onlyOwner {}
@@ -114,27 +124,31 @@ contract HyperlaneGatewayAdapter is
     // =================================================== Config ====================================================
 
     /**
-     * @dev Registers the remote adapter (`router`) for a Hyperlane `domain` and binds that domain
+     * @dev Sets the remote adapter (`router`) for a Hyperlane `domain` and binds that domain
      * to an EVM `chainId`.
      */
     function setRouterWithChain(uint32 domain, bytes32 router, uint256 chainId) public virtual onlyOwner {
+        _setRouterWithChain(domain, router, chainId);
+    }
+
+    function _setRouterWithChain(uint32 domain, bytes32 router, uint256 chainId) internal {
         HyperlaneGatewayAdapterStorage storage $ = _s();
         $.routers[domain] = router;
         $.chainIdToDomain[chainId] = domain;
         $.domainToChainId[domain] = chainId;
-        emit RouterRegistered(chainId, domain, router);
+        emit RouterSet(chainId, domain, router);
     }
 
     function setDefaultGasLimit(uint128 gasLimit) public virtual onlyOwner {
         _s().defaultGasLimit = gasLimit;
-        emit DefaultGasLimitUpdated(gasLimit);
+        emit DefaultGasLimitSet(gasLimit);
     }
 
     // ============================================ IERC7786GatewaySource ============================================
 
     /// @inheritdoc IERC7786GatewaySource
     function supportsAttribute(bytes4 selector) public pure virtual returns (bool) {
-        return selector == GasLimitAttribute.SELECTOR || selector == GasLimitAttribute.REFUND_SELECTOR;
+        return selector == GasLimitAttribute.SELECTOR || selector == GasLimitAttribute.RETURN_SELECTOR;
     }
 
     /// @inheritdoc IERC7786GatewaySource
@@ -153,7 +167,7 @@ contract HyperlaneGatewayAdapter is
 
         bytes memory metadata = _metadata(
             GasLimitAttribute.resolve(attributes, defaultGasLimit()),
-            GasLimitAttribute.refundAddress(attributes, msg.sender)
+            GasLimitAttribute.returnAddress(attributes, msg.sender)
         );
 
         // msg.value funds the Hyperlane native fee.
@@ -214,10 +228,10 @@ contract HyperlaneGatewayAdapter is
     }
 
     /// @dev Hyperlane StandardHookMetadata that overrides the destination gas limit. The hooks send
-    ///      the extra fee to `refundTo`.
-    ///      Layout: variant | msgValue(0) | gasLimit | refundAddress.
-    function _metadata(uint128 gasLimit, address refundTo) private pure returns (bytes memory) {
-        return abi.encodePacked(HOOK_METADATA_VARIANT, uint256(0), uint256(gasLimit), refundTo);
+    ///      the extra fee to `returnTo`.
+    ///      Layout: variant | msgValue(0) | gasLimit | refundAddress (the Hyperlane field name).
+    function _metadata(uint128 gasLimit, address returnTo) private pure returns (bytes memory) {
+        return abi.encodePacked(HOOK_METADATA_VARIANT, uint256(0), uint256(gasLimit), returnTo);
     }
 
     function _quoteWithGas(bytes calldata recipient, bytes calldata payload, uint128 gasLimit)

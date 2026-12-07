@@ -2,7 +2,7 @@
 pragma solidity 0.8.30;
 
 import {ITheCompact} from "the-compact/src/interfaces/ITheCompact.sol";
-import {IAuction} from "../../interfaces/IAuction.sol";
+import {IIntentAuction} from "../../interfaces/IIntentAuction.sol";
 import {ISolverEscrow} from "../../interfaces/ISolverEscrow.sol";
 
 /**
@@ -13,7 +13,7 @@ import {ISolverEscrow} from "../../interfaces/ISolverEscrow.sol";
 abstract contract RouterAccessors {
     function _compact() internal view virtual returns (ITheCompact);
     function _lockTag() internal view virtual returns (bytes12);
-    function _auction() internal view virtual returns (IAuction);
+    function _intentAuction() internal view virtual returns (IIntentAuction);
     function _solverEscrow() internal view virtual returns (ISolverEscrow);
     function _localDomain() internal view virtual returns (uint32);
 }

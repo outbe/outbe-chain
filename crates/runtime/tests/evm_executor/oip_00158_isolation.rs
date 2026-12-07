@@ -3,7 +3,6 @@ use super::*;
 use evm2::evm::DynDatabase;
 use outbe_evm::executor::witness::clear_detached_trace_witness;
 
-mod cycle;
 mod host;
 mod system;
 mod user;

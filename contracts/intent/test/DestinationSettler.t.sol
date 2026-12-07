@@ -6,9 +6,9 @@ import {TypeCasts} from "../src/libs/TypeCasts.sol";
 import {BaseTest} from "./BaseTest.sol";
 import {DestinationSettler} from "../src/router/destination/DestinationSettler.sol";
 import {IDestinationSettler} from "../src/interfaces/IDestinationSettler.sol";
-import {IAuction} from "../src/interfaces/IAuction.sol";
+import {IIntentAuction} from "../src/interfaces/IIntentAuction.sol";
 import {ISolverEscrow} from "../src/interfaces/ISolverEscrow.sol";
-import {Auction} from "../src/Auction.sol";
+import {IntentAuction} from "../src/IntentAuction.sol";
 import {OrderStatusStorage} from "../src/router/common/OrderStatusStorage.sol";
 import {ITheCompact} from "the-compact/src/interfaces/ITheCompact.sol";
 import {OrderData, OrderEncoder} from "../src/libs/OrderEncoder.sol";
@@ -21,7 +21,7 @@ event Refund(bytes32[] orderIds);
 
 contract DestinationSettlerForTest is DestinationSettler {
     uint32 private immutable _FIXED_LOCAL_DOMAIN;
-    IAuction private _auctionContract;
+    IIntentAuction private _auctionContract;
     ISolverEscrow private _solverEscrowContract;
 
     uint32 public dispatchedOriginDomain;
@@ -30,14 +30,14 @@ contract DestinationSettlerForTest is DestinationSettler {
 
     constructor(uint32 fixedDomain, address auction_) {
         _FIXED_LOCAL_DOMAIN = fixedDomain;
-        _auctionContract = IAuction(auction_);
+        _auctionContract = IIntentAuction(auction_);
     }
 
     function _localDomain() internal view override returns (uint32) {
         return _FIXED_LOCAL_DOMAIN;
     }
 
-    function _auction() internal view override returns (IAuction) {
+    function _intentAuction() internal view override returns (IIntentAuction) {
         return _auctionContract;
     }
 
@@ -93,16 +93,19 @@ contract DestinationSettlerTest is BaseTest {
     using TypeCasts for address;
 
     DestinationSettlerForTest internal destinationSettler;
-    Auction internal auction;
+    IntentAuction internal auction;
 
     bytes32 constant SALT = bytes32(uint256(42));
 
     function setUp() public override {
         super.setUp();
 
-        auction = Proxies.auction(address(this));
+        // The auction takes the settler as its IntentRouter: the settler comes after the auction
+        // implementation and proxy.
+        address settler = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 2);
+        auction = Proxies.auction(address(this), settler);
         destinationSettler = new DestinationSettlerForTest(destination, address(auction));
-        auction.setRouter(address(destinationSettler));
+        assertEq(address(destinationSettler), settler);
 
         balanceId[address(destinationSettler)] = 4;
         users.push(address(destinationSettler));
@@ -129,7 +132,7 @@ contract DestinationSettlerTest is BaseTest {
         });
     }
 
-    /// @dev Commit pre-image that Auction.reveal expects: the committer is part of the hash
+    /// @dev Commit pre-image that IntentAuction.reveal expects: the committer is part of the hash
     function _commitHash(address solver, bytes32 orderId, uint256 outputAmount, bytes32 salt)
         internal
         pure
@@ -140,12 +143,12 @@ contract DestinationSettlerTest is BaseTest {
 
     function _commit(address solver, bytes32 orderId, uint256 outputAmount) internal {
         vm.prank(solver);
-        auction.commit(orderId, _commitHash(solver, orderId, outputAmount, SALT));
+        auction.commitQuote(orderId, _commitHash(solver, orderId, outputAmount, SALT));
     }
 
     function _reveal(address solver, bytes32 orderId, uint256 outputAmount, bytes memory originData) internal {
         vm.prank(solver);
-        auction.reveal(orderId, outputAmount, SALT, originData);
+        auction.revealQuote(orderId, outputAmount, SALT, originData);
     }
 
     /// @dev Single-solver full auction: commit -> roll -> reveal -> roll -> ended
@@ -167,16 +170,16 @@ contract DestinationSettlerTest is BaseTest {
     ) internal {
         // Use different salts per solver via separate commit hashes
         vm.prank(solver1);
-        auction.commit(orderId, _commitHash(solver1, orderId, amount1, bytes32(uint256(1))));
+        auction.commitQuote(orderId, _commitHash(solver1, orderId, amount1, bytes32(uint256(1))));
         vm.prank(solver2);
-        auction.commit(orderId, _commitHash(solver2, orderId, amount2, bytes32(uint256(2))));
+        auction.commitQuote(orderId, _commitHash(solver2, orderId, amount2, bytes32(uint256(2))));
 
         vm.roll(vm.getBlockNumber() + auction.commitPeriod());
 
         vm.prank(solver1);
-        auction.reveal(orderId, amount1, bytes32(uint256(1)), originData);
+        auction.revealQuote(orderId, amount1, bytes32(uint256(1)), originData);
         vm.prank(solver2);
-        auction.reveal(orderId, amount2, bytes32(uint256(2)), originData);
+        auction.revealQuote(orderId, amount2, bytes32(uint256(2)), originData);
 
         vm.roll(vm.getBlockNumber() + auction.revealPeriod());
     }
@@ -423,7 +426,7 @@ contract DestinationSettlerTest is BaseTest {
         vm.roll(vm.getBlockNumber() + auction.commitPeriod());
         _reveal(vegeta, orderId, amount, originData);
 
-        vm.expectRevert(IAuction.RevealNotEnded.selector);
+        vm.expectRevert(IIntentAuction.RevealNotEnded.selector);
         destinationSettler.claimOrder(orderId, originData);
     }
 
@@ -453,7 +456,7 @@ contract DestinationSettlerTest is BaseTest {
         assertEq(destinationSettler.getOrderId(order), OrderEncoder.id(orderData));
     }
 
-    // ========== Auction: commit ==========
+    // ========== IntentAuction: commit ==========
 
     function test_commit_works() public {
         OrderData memory orderData = _prepareOrderData();
@@ -472,8 +475,8 @@ contract DestinationSettlerTest is BaseTest {
         _commit(vegeta, orderId, amount);
 
         vm.prank(vegeta);
-        vm.expectRevert(IAuction.AlreadyCommitted.selector);
-        auction.commit(orderId, _commitHash(vegeta, orderId, amount + 1, SALT));
+        vm.expectRevert(IIntentAuction.AlreadyCommitted.selector);
+        auction.commitQuote(orderId, _commitHash(vegeta, orderId, amount + 1, SALT));
     }
 
     function test_commit_commitPhaseEnded() public {
@@ -486,11 +489,11 @@ contract DestinationSettlerTest is BaseTest {
         vm.roll(vm.getBlockNumber() + auction.commitPeriod());
 
         vm.prank(kakaroto);
-        vm.expectRevert(IAuction.CommitPhaseEnded.selector);
-        auction.commit(orderId, _commitHash(kakaroto, orderId, amount, SALT));
+        vm.expectRevert(IIntentAuction.CommitPhaseEnded.selector);
+        auction.commitQuote(orderId, _commitHash(kakaroto, orderId, amount, SALT));
     }
 
-    // ========== Auction: reveal ==========
+    // ========== IntentAuction: reveal ==========
 
     function test_reveal_works() public {
         OrderData memory orderData = _prepareOrderData();
@@ -501,7 +504,7 @@ contract DestinationSettlerTest is BaseTest {
         vm.roll(vm.getBlockNumber() + auction.commitPeriod());
         _reveal(vegeta, orderId, amount, originData);
 
-        assertEq(auction.getQuoteCount(orderId), 1);
+        assertEq(auction.quoteCount(orderId), 1);
         // After reveal, the auction clears the commit
         assertFalse(auction.hasSolverCommitted(orderId, vegeta));
     }
@@ -515,8 +518,8 @@ contract DestinationSettlerTest is BaseTest {
         vm.roll(vm.getBlockNumber() + auction.commitPeriod());
 
         vm.prank(vegeta);
-        vm.expectRevert(IAuction.InvalidReveal.selector);
-        auction.reveal(orderId, amount + 1, SALT, originData); // wrong amount
+        vm.expectRevert(IIntentAuction.InvalidReveal.selector);
+        auction.revealQuote(orderId, amount + 1, SALT, originData); // wrong amount
     }
 
     function test_reveal_notCommitted() public {
@@ -530,8 +533,8 @@ contract DestinationSettlerTest is BaseTest {
 
         // Vegeta tries to reveal without committing
         vm.prank(vegeta);
-        vm.expectRevert(IAuction.NotCommitted.selector);
-        auction.reveal(orderId, amount, SALT, originData);
+        vm.expectRevert(IIntentAuction.NotCommitted.selector);
+        auction.revealQuote(orderId, amount, SALT, originData);
     }
 
     function test_reveal_revealPhaseNotActive() public {
@@ -543,11 +546,11 @@ contract DestinationSettlerTest is BaseTest {
 
         // Try to reveal during commit phase (no roll)
         vm.prank(vegeta);
-        vm.expectRevert(IAuction.RevealPhaseNotActive.selector);
-        auction.reveal(orderId, amount, SALT, originData);
+        vm.expectRevert(IIntentAuction.RevealPhaseNotActive.selector);
+        auction.revealQuote(orderId, amount, SALT, originData);
     }
 
-    // ========== Auction: commit binds the committer ==========
+    // ========== IntentAuction: commit binds the committer ==========
 
     /// @dev Copier stores the exact commit hash of the original solver and replays the revealed values
     function test_copied_commit_cannot_be_revealed() public {
@@ -557,18 +560,18 @@ contract DestinationSettlerTest is BaseTest {
         bytes32 hashA = _commitHash(vegeta, orderId, amount + 10, SALT);
 
         vm.prank(vegeta);
-        auction.commit(orderId, hashA);
+        auction.commitQuote(orderId, hashA);
         vm.prank(kakaroto);
-        auction.commit(orderId, hashA);
+        auction.commitQuote(orderId, hashA);
         vm.roll(vm.getBlockNumber() + auction.commitPeriod());
 
         _reveal(vegeta, orderId, amount + 10, originData);
 
         vm.prank(kakaroto);
-        vm.expectRevert(IAuction.InvalidReveal.selector);
-        auction.reveal(orderId, amount + 10, SALT, originData);
+        vm.expectRevert(IIntentAuction.InvalidReveal.selector);
+        auction.revealQuote(orderId, amount + 10, SALT, originData);
 
-        assertEq(auction.getQuoteCount(orderId), 1);
+        assertEq(auction.quoteCount(orderId), 1);
     }
 
     function test_vickrey_price_survives_a_copy_attempt() public {
@@ -578,20 +581,20 @@ contract DestinationSettlerTest is BaseTest {
         bytes32 hashA = _commitHash(vegeta, orderId, amount + 10, SALT);
 
         vm.prank(vegeta);
-        auction.commit(orderId, hashA);
+        auction.commitQuote(orderId, hashA);
         vm.prank(kakaroto);
-        auction.commit(orderId, hashA);
+        auction.commitQuote(orderId, hashA);
         _commit(karpincho, orderId, amount);
         vm.roll(vm.getBlockNumber() + auction.commitPeriod());
 
         _reveal(vegeta, orderId, amount + 10, originData);
         vm.prank(kakaroto);
-        vm.expectRevert(IAuction.InvalidReveal.selector);
-        auction.reveal(orderId, amount + 10, SALT, originData);
+        vm.expectRevert(IIntentAuction.InvalidReveal.selector);
+        auction.revealQuote(orderId, amount + 10, SALT, originData);
         _reveal(karpincho, orderId, amount, originData);
         vm.roll(vm.getBlockNumber() + auction.revealPeriod());
 
-        (address winner, uint256 winningAmount) = auction.getWinner(orderId);
+        (address winner, uint256 winningAmount) = auction.winner(orderId);
         assertEq(winner, vegeta);
         assertEq(winningAmount, amount); // the genuine third bid sets the price, not the copied top bid
     }
@@ -603,19 +606,19 @@ contract DestinationSettlerTest is BaseTest {
         bytes32 hashA = _commitHash(vegeta, orderId, amount + 10, SALT);
 
         vm.prank(vegeta);
-        auction.commit(orderId, hashA);
+        auction.commitQuote(orderId, hashA);
         vm.prank(kakaroto);
-        auction.commit(orderId, hashA);
+        auction.commitQuote(orderId, hashA);
         vm.roll(vm.getBlockNumber() + auction.commitPeriod());
 
         // The copier front-runs the reveal of the original solver with the same values
         vm.prank(kakaroto);
-        vm.expectRevert(IAuction.InvalidReveal.selector);
-        auction.reveal(orderId, amount + 10, SALT, originData);
+        vm.expectRevert(IIntentAuction.InvalidReveal.selector);
+        auction.revealQuote(orderId, amount + 10, SALT, originData);
         _reveal(vegeta, orderId, amount + 10, originData);
         vm.roll(vm.getBlockNumber() + auction.revealPeriod());
 
-        (address winner,) = auction.getWinner(orderId);
+        (address winner,) = auction.winner(orderId);
         assertEq(winner, vegeta);
     }
 
@@ -628,8 +631,8 @@ contract DestinationSettlerTest is BaseTest {
         vm.roll(vm.getBlockNumber() + auction.commitPeriod());
         _reveal(vegeta, orderId, amount, originData);
 
-        assertEq(auction.getQuoteCount(orderId), 1);
-        IAuction.Quote[] memory quotes = auction.getQuotes(orderId);
+        assertEq(auction.quoteCount(orderId), 1);
+        IIntentAuction.Quote[] memory quotes = auction.quotes(orderId);
         assertEq(quotes[0].solver, vegeta);
         assertEq(quotes[0].outputAmount, amount);
     }
@@ -642,38 +645,38 @@ contract DestinationSettlerTest is BaseTest {
 
         _doFullAuctionTwo(kakaroto, amount + 10, vegeta, amount + 10, orderId, originData);
 
-        (address winner, uint256 winningAmount) = auction.getWinner(orderId);
+        (address winner, uint256 winningAmount) = auction.winner(orderId);
         assertEq(winner, kakaroto); // first revealer wins the tie
         assertEq(winningAmount, amount + 10);
     }
 
-    // ========== Auction: getWinner (Vickrey) ==========
+    // ========== IntentAuction: winner (Vickrey) ==========
 
-    function test_getWinner_singleSolver() public {
+    function test_winner_singleSolver() public {
         OrderData memory orderData = _prepareOrderData();
         bytes32 orderId = OrderEncoder.id(orderData);
         bytes memory originData = OrderEncoder.encode(orderData);
 
         _doFullAuction(vegeta, orderId, amount, originData);
 
-        (address winner, uint256 winningAmount) = auction.getWinner(orderId);
+        (address winner, uint256 winningAmount) = auction.winner(orderId);
         assertEq(winner, vegeta);
         assertEq(winningAmount, amount); // single solver pays own amount
     }
 
-    function test_getWinner_vickreySecondPrice() public {
+    function test_winner_vickreySecondPrice() public {
         OrderData memory orderData = _prepareOrderData();
         bytes32 orderId = OrderEncoder.id(orderData);
         bytes memory originData = OrderEncoder.encode(orderData);
 
         _doFullAuctionTwo(kakaroto, amount + 10, vegeta, amount, orderId, originData);
 
-        (address winner, uint256 winningAmount) = auction.getWinner(orderId);
+        (address winner, uint256 winningAmount) = auction.winner(orderId);
         assertEq(winner, kakaroto); // highest bidder wins
         assertEq(winningAmount, amount); // pays second-highest price
     }
 
-    function test_getWinner_revealNotEnded() public {
+    function test_winner_revealNotEnded() public {
         OrderData memory orderData = _prepareOrderData();
         bytes32 orderId = OrderEncoder.id(orderData);
         bytes memory originData = OrderEncoder.encode(orderData);
@@ -683,19 +686,19 @@ contract DestinationSettlerTest is BaseTest {
         _reveal(vegeta, orderId, amount, originData);
 
         // Don't roll past reveal
-        vm.expectRevert(IAuction.RevealNotEnded.selector);
-        auction.getWinner(orderId);
+        vm.expectRevert(IIntentAuction.RevealNotEnded.selector);
+        auction.winner(orderId);
     }
 
-    function test_getWinner_noQuotes() public {
+    function test_winner_noQuotes() public {
         OrderData memory orderData = _prepareOrderData();
         bytes32 orderId = OrderEncoder.id(orderData);
 
-        vm.expectRevert(IAuction.NoQuotes.selector);
-        auction.getWinner(orderId);
+        vm.expectRevert(IIntentAuction.NoQuotes.selector);
+        auction.winner(orderId);
     }
 
-    // ========== Auction: reset ==========
+    // ========== IntentAuction: reset ==========
 
     function test_auction_afterReset_works() public {
         OrderData memory orderData = _prepareOrderData();
@@ -704,8 +707,8 @@ contract DestinationSettlerTest is BaseTest {
 
         _doFullAuction(vegeta, orderId, amount, originData);
 
-        (address winner,) = auction.getWinner(orderId);
+        (address winner,) = auction.winner(orderId);
         assertEq(winner, vegeta);
-        assertEq(auction.getQuoteCount(orderId), 1);
+        assertEq(auction.quoteCount(orderId), 1);
     }
 }

@@ -83,7 +83,8 @@ library TargetInbound {
     ///      - a failed day, which found no result in time
     ///      - a day this chain never opened
     ///      A day whose commit stage is still running propagates. Time alone makes the transition
-    ///      valid, so the relayer redelivers. Only the outbound intexAuctionBidsSendState is caught (parked on failure).
+    ///      valid, so the relayer redelivers. A failed outbound send is caught (parked); a round without
+    ///      gas for one page reverts.
     function handleIntexAuctionClearingStart(
         IntexAuctionTargetRouterStorage storage $,
         TargetLinks memory links,
@@ -111,12 +112,11 @@ library TargetInbound {
         }
 
         // Carry the bids as far as this delivery's gas allows, holding back enough to report the rest.
-        // The self-call keeps a failed round from taking the stage flip with it.
+        // A round without gas for one page reverts the delivery, so the relayer's estimate covers a page.
         IntexAuctionBidsSendState storage state = $.intexAuctionBidsSendState[emissionDay];
         if (state.done) return;
         if (gasleft() <= IntexGas.SEND_PAUSE_GAS) {
-            emit IIntexAuctionTargetRouter.IntexAuctionBidsSendFailed(emissionDay, state.nextPage, state.totalPages, "");
-            return;
+            revert IIntexAuctionTargetRouter.IntexAuctionBidsSendOutOfGas(emissionDay, state.nextPage, state.totalPages);
         }
         uint16 pageBefore = state.nextPage;
         try IIntexAuctionTargetRouterShims(address(this))
@@ -124,6 +124,15 @@ library TargetInbound {
             emissionDay
         ) {}
         catch (bytes memory errorData) {
+            // Running out of gas leaves no revert data.
+            if (
+                errorData.length == 0
+                    || _selectorOf(errorData) == IIntexAuctionTargetRouter.IntexAuctionBidsSendOutOfGas.selector
+            ) {
+                revert IIntexAuctionTargetRouter.IntexAuctionBidsSendOutOfGas(
+                    emissionDay, state.nextPage, state.totalPages
+                );
+            }
             emit IIntexAuctionTargetRouter.IntexAuctionBidsSendFailed(
                 emissionDay, state.nextPage, state.totalPages, errorData
             );
@@ -332,6 +341,33 @@ library TargetInbound {
 
         if (seen == totalPages) {
             emit IIntexAuctionTargetRouter.IntexSeriesAllReceived(emissionDay, srcChainId, totalPages);
+        }
+    }
+
+    /// @notice Apply INTEX_SERIES_SYNC: create each series this chain has not seen and call each
+    ///         one Outbe called. A series under other terms is ignored alone.
+    function handleIntexSeriesSync(
+        IntexAuctionTargetRouterStorage storage $,
+        TargetLinks memory links,
+        uint32 srcChainId,
+        bytes calldata message
+    ) external {
+        (BridgeMsgCodec.IntexSeriesPayload[] memory series, uint64[] memory calledAt) =
+            BridgeMsgCodec.decodeIntexSeriesSync(message);
+        for (uint256 s = 0; s < series.length; s++) {
+            if (series[s].totalUnits == 0) {
+                _ignoreMessage(BridgeMsgCodec.MSG_INTEX_SERIES_SYNC, series[s].emissionDay, InboundReason.INVALID);
+                continue;
+            }
+            bool known = links.intexNFT1155.seriesExists(series[s].seriesId);
+            if (known && !_sameSeries(links, series[s])) {
+                _ignoreMessage(BridgeMsgCodec.MSG_INTEX_SERIES_SYNC, series[s].emissionDay, InboundReason.CONFLICT);
+                continue;
+            }
+            _applyIssuance($, links, srcChainId, series[s], known);
+            if (calledAt[s] != 0) {
+                _applyIntexSeriesCallNotice($, links, srcChainId, series[s].seriesId, calledAt[s]);
+            }
         }
     }
 

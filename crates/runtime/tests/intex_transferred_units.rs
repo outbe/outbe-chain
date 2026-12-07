@@ -247,7 +247,6 @@ impl World {
             owner,
             units: U256::from(units),
             asset: ASSET,
-            snapshotId: U256::ZERO,
             amountCapMinor: amount_cap_minor,
         }
         .abi_encode();

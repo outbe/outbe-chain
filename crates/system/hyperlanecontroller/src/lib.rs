@@ -11,7 +11,7 @@
 //! - `sync` rotates validators through `set_validators_and_threshold`.
 //!   Begin-block liveness calls the same rotation.
 //! - A write to an ISM or the ICA router is an owner call: the controller
-//!   calls `crosschainbridge` like a contract (`callLocal`, `callRemote`).
+//!   makes it through `outbe_system_common::crosschain_bridge`.
 //! - [`HyperlaneVoteTarget`] adds and removes the Hyperlane chains and sets
 //!   the gas data of the IGPs by a validator vote. Permissionless
 //!   `applyApproved` runs an approved action.
@@ -25,14 +25,15 @@ pub mod schema;
 pub mod sol_ext;
 
 mod complaints;
+mod domains;
 mod gas;
-mod ism;
 mod liveness;
 mod runtime;
 mod signer;
 mod targets;
 mod vote_target;
 
+pub use domains::DomainContracts;
 pub use gas::{GAS_MARKUP_BPS, TOKEN_EXCHANGE_RATE_SCALE};
 pub use lifecycle::HyperlaneModule;
 pub use liveness::{miss_reason, Report, MAX_MISSES, MAX_REPORT_ADDRESSES};

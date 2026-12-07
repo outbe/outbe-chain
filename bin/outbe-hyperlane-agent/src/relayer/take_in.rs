@@ -192,6 +192,7 @@ impl TakeIn {
                             attempts: 0,
                             next_attempt: now,
                             dropped: false,
+                            sent: false,
                             message: raw,
                         },
                     )),

@@ -5,9 +5,14 @@ import {ResetPeriod} from "the-compact/src/types/ResetPeriod.sol";
 import {Scope} from "the-compact/src/types/Scope.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 
-import {Router} from "../src/router/Router.sol";
+import {IntentRouter} from "../src/router/IntentRouter.sol";
 import {BaseRouter} from "../src/router/BaseRouter.sol";
-import {Auction} from "../src/Auction.sol";
+import {IntentAuction} from "../src/IntentAuction.sol";
+import {IIntentAuction, RESTART_LOW_COLLATERAL, RESTART_LOCK_FAILED} from "../src/interfaces/IIntentAuction.sol";
+import {IOriginSettler, IGNORED_NOT_OPEN} from "../src/interfaces/IOriginSettler.sol";
+import {ISolverEscrow} from "../src/interfaces/ISolverEscrow.sol";
+import {DestinationSettler} from "../src/router/destination/DestinationSettler.sol";
+import {Vm} from "forge-std/Test.sol";
 import {SolverAllocator} from "../src/allocators/SolverAllocator.sol";
 import {SolverEscrow} from "../src/SolverEscrow.sol";
 import {OnchainCrossChainOrder} from "../src/interfaces/OrderTypes.sol";
@@ -27,7 +32,7 @@ event Settle(bytes32[] orderIds, bytes[] ordersFillerData);
 event Refund(bytes32[] orderIds);
 
 /// @dev Test wrapper with a fixed local domain (domain == logical chain id for the simulation).
-contract RouterWithDomain is Router {
+contract RouterWithDomain is IntentRouter {
     uint32 private immutable _FIXED_LOCAL_DOMAIN;
 
     constructor(
@@ -37,7 +42,7 @@ contract RouterWithDomain is Router {
         bytes12 _lockTag,
         address _escrow,
         address _auction
-    ) Router(_bridge, _compact, _lockTag, _escrow, _auction) {
+    ) IntentRouter(_bridge, _compact, _lockTag, _escrow, _auction) {
         _FIXED_LOCAL_DOMAIN = fixedDomain;
     }
 
@@ -47,7 +52,7 @@ contract RouterWithDomain is Router {
 }
 
 /// @title RouterE2E
-/// @notice End-to-end tests for the composition {Router} using a loopback ERC-7786 bridge mock.
+/// @notice End-to-end tests for the composition {IntentRouter} using a loopback ERC-7786 bridge mock.
 contract RouterE2E is BaseTest {
     using TypeCasts for address;
 
@@ -61,7 +66,7 @@ contract RouterE2E is BaseTest {
     RouterWithDomain internal originRouter;
     RouterWithDomain internal destinationRouter;
 
-    Auction internal auction;
+    IntentAuction internal auction;
 
     address internal owner = address(this);
     bytes32 constant SALT = bytes32(uint256(42));
@@ -78,10 +83,13 @@ contract RouterE2E is BaseTest {
         mockCompact = new MockTheCompact();
         destCompact = new MockTheCompact();
 
-        auction = Proxies.auction(owner);
+        // The auction takes the destination IntentRouter proxy, the 8th creation from here: the
+        // auction (2), then _deployRouterWithEscrow: allocator (2), escrow (2), router (2).
+        address destinationRouterAddress = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 7);
+        auction = Proxies.auction(owner, destinationRouterAddress);
 
         (destinationRouter, destEscrow) = _deployRouterWithEscrow(destBridge, destination, destCompact, 1000);
-        auction.setRouter(address(destinationRouter));
+        assertEq(address(destinationRouter), destinationRouterAddress);
 
         // Solvers deposit collateral on destination.
         uint256 collateralDeposit = 1000;
@@ -90,8 +98,8 @@ contract RouterE2E is BaseTest {
             vm.startPrank(solvers[i]);
             destCompact.setOperator(address(destEscrow), true);
             outputToken.approve(address(destEscrow), collateralDeposit);
-            destEscrow.deposit(address(outputToken), collateralDeposit);
-            destEscrow.deposit{value: collateralDeposit}(address(0), 0);
+            destEscrow.depositCollateral(address(outputToken), collateralDeposit);
+            destEscrow.depositCollateral{value: collateralDeposit}(address(0), 0);
             vm.stopPrank();
         }
 
@@ -101,7 +109,7 @@ contract RouterE2E is BaseTest {
             )
         );
 
-        // Register the matching Router on each side
+        // Register the matching IntentRouter on each side
         // (ERC-7930 interop addresses, domain == chainId).
         originRouter.setRemoteRouter(destination, _interop(destination, address(destinationRouter)));
         destinationRouter.setRemoteRouter(origin, _interop(origin, address(originRouter)));
@@ -140,32 +148,38 @@ contract RouterE2E is BaseTest {
 
     function _doFullAuction(address solver, bytes32 orderId, uint256 outputAmount, bytes memory originData) internal {
         vm.prank(solver);
-        auction.commit(orderId, keccak256(abi.encode(orderId, solver, outputAmount, SALT)));
+        auction.commitQuote(orderId, keccak256(abi.encode(orderId, solver, outputAmount, SALT)));
         vm.roll(vm.getBlockNumber() + auction.commitPeriod());
         vm.prank(solver);
-        auction.reveal(orderId, outputAmount, SALT, originData);
+        auction.revealQuote(orderId, outputAmount, SALT, originData);
         vm.roll(vm.getBlockNumber() + auction.revealPeriod());
     }
 
     function _router(RouterWithDomain implementation) internal returns (RouterWithDomain) {
-        return RouterWithDomain(Proxies.proxy(address(implementation), abi.encodeCall(Router.initialize, (owner))));
+        return RouterWithDomain(
+            Proxies.proxy(
+                address(implementation),
+                abi.encodeCall(IntentRouter.initialize, (owner, new IntentRouter.RemoteRouter[](0)))
+            )
+        );
     }
 
     function _deployRouterWithEscrow(MockERC7786Bridge bridge, uint32 fixedDomain, MockTheCompact compact, uint256 bps)
         internal
         returns (RouterWithDomain router, SolverEscrow esc)
     {
-        SolverAllocator alloc = Proxies.solverAllocator(address(compact), address(this));
+        SolverAllocator alloc = Proxies.solverAllocatorForNextEscrow(address(compact), address(this));
         bytes12 tag = alloc.buildLockTag(Scope.ChainSpecific, ResetPeriod.TenMinutes);
 
-        esc = Proxies.solverEscrow(address(compact), tag, bps, address(this));
-        alloc.setArbiter(address(esc));
-
+        // The escrow takes the IntentRouter proxy, which comes after the escrow (2) and the router
+        // implementation (1).
+        address routerAddress = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 3);
+        esc = Proxies.solverEscrow(address(compact), tag, bps, address(this), routerAddress);
         router = _router(
             new RouterWithDomain(address(bridge), fixedDomain, address(compact), tag, address(esc), address(auction))
         );
-
-        esc.setAuthorizedCaller(address(router));
+        assertEq(address(router), routerAddress);
+        assertEq(alloc.arbiter(), address(esc));
     }
 
     function _openOrder() internal returns (bytes32 orderId, OnchainCrossChainOrder memory order) {
@@ -230,10 +244,12 @@ contract RouterE2E is BaseTest {
         vm.prank(vegeta);
         destCompact.setOperator(address(destEscrow), false);
 
+        vm.expectEmit(true, true, false, true, address(auction));
+        emit IIntentAuction.AuctionRestarted(orderId, vegeta, RESTART_LOCK_FAILED);
         destinationRouter.claimOrder(orderId, order.orderData);
 
         assertEq(destinationRouter.destinationOrderStatus(orderId), destinationRouter.UNKNOWN(), "order not claimed");
-        assertEq(auction.getQuoteCount(orderId), 0, "auction restarted with quotes cleared");
+        assertEq(auction.quoteCount(orderId), 0, "auction restarted with quotes cleared");
 
         // The order is still claimable by a solver whose collateral can be taken into custody.
         _doFullAuction(kakaroto, orderId, amount, order.orderData);
@@ -241,7 +257,57 @@ contract RouterE2E is BaseTest {
         assertEq(destinationRouter.destinationOrderStatus(orderId), destinationRouter.CLAIMED(), "claimed by other");
     }
 
-    /// @dev The transport sends the extra fee to the refundAddress attribute, so it must be the caller.
+    /// @dev A winner without the free collateral of its quote loses its place.
+    function test_claimOrder_lowCollateral_restartsAuction() public {
+        (bytes32 orderId, OnchainCrossChainOrder memory order) = _openOrder();
+        // 10% of 1_000_000 is above the 1000 that vegeta deposited.
+        _doFullAuction(vegeta, orderId, 1_000_000, order.orderData);
+
+        vm.expectEmit(true, true, false, true, address(auction));
+        emit IIntentAuction.AuctionRestarted(orderId, vegeta, RESTART_LOW_COLLATERAL);
+        destinationRouter.claimOrder(orderId, order.orderData);
+    }
+
+    /// @dev A refund can run again to send its message again. The second refund does not slash the
+    ///      claimed order again and emits no slash failure. The origin ignores the second message.
+    function test_refund_again_doesNotSlashAgain() public {
+        (bytes32 orderId, OnchainCrossChainOrder memory order) = _openOrder();
+        _doFullAuction(vegeta, orderId, amount, order.orderData);
+        destinationRouter.claimOrder(orderId, order.orderData);
+        vm.warp(order.fillDeadline + 1);
+        OnchainCrossChainOrder[] memory orders = new OnchainCrossChainOrder[](1);
+        orders[0] = order;
+
+        vm.expectEmit(true, false, false, true, address(destEscrow));
+        emit ISolverEscrow.CollateralSlashed(orderId);
+        destinationRouter.refund(orders);
+
+        vm.recordLogs();
+        destinationRouter.refund(orders);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        bool ignored;
+        for (uint256 i = 0; i < logs.length; i++) {
+            bytes32 topic = logs[i].topics[0];
+            assertTrue(topic != ISolverEscrow.CollateralSlashed.selector, "no second slash");
+            assertTrue(topic != DestinationSettler.CollateralSlashFailed.selector, "no slash failure");
+            if (topic == IOriginSettler.OrderRefundIgnored.selector) {
+                assertEq(logs[i].topics[1], orderId);
+                assertEq(abi.decode(logs[i].data, (uint8)), IGNORED_NOT_OPEN);
+                ignored = true;
+            }
+        }
+        assertTrue(ignored, "origin ignores the second refund");
+    }
+
+    function test_setRemoteRouter_RevertWhen_ChainMismatch() public {
+        bytes memory interop = _interop(destination + 1, address(destinationRouter));
+        vm.expectRevert(
+            abi.encodeWithSelector(IntentRouter.RemoteRouterChainMismatch.selector, destination, destination + 1)
+        );
+        originRouter.setRemoteRouter(destination, interop);
+    }
+
+    /// @dev The transport sends the extra fee to the returnAddress attribute, so it must be the caller.
     function test_refund_namesTheCallerAsTheRefundAddress() public {
         (, OnchainCrossChainOrder memory order) = _openOrder();
         vm.warp(order.fillDeadline + 1);
@@ -253,7 +319,7 @@ contract RouterE2E is BaseTest {
 
         assertEq(
             destBridge.lastFirstAttribute(),
-            abi.encodeWithSelector(bytes4(keccak256("refundAddress(address)")), kakaroto)
+            abi.encodeWithSelector(bytes4(keccak256("returnAddress(address)")), kakaroto)
         );
     }
 
@@ -318,7 +384,7 @@ contract RouterE2E is BaseTest {
         bytes memory sender = _interop(origin, address(originRouter));
 
         vm.prank(address(destBridge));
-        vm.expectRevert(abi.encodeWithSelector(Router.BatchTooLarge.selector, n));
+        vm.expectRevert(abi.encodeWithSelector(IntentRouter.BatchTooLarge.selector, n));
         destinationRouter.receiveMessage(bytes32(0), sender, payload);
     }
 
@@ -371,14 +437,14 @@ contract RouterE2E is BaseTest {
         bytes memory sender = _interop(chainId, address(originRouter));
 
         vm.prank(address(destBridge));
-        vm.expectRevert(abi.encodeWithSelector(Router.DomainTooLarge.selector, chainId));
+        vm.expectRevert(abi.encodeWithSelector(IntentRouter.DomainTooLarge.selector, chainId));
         destinationRouter.receiveMessage(bytes32(0), sender, "");
     }
 
     function test_RevertWhen_ReceiveFromNonBridge() public {
         bytes memory sender = _interop(origin, address(originRouter));
         vm.prank(makeAddr("intruder"));
-        vm.expectRevert(abi.encodeWithSelector(Router.UnauthorizedBridge.selector, makeAddr("intruder")));
+        vm.expectRevert(abi.encodeWithSelector(IntentRouter.UnauthorizedBridge.selector, makeAddr("intruder")));
         destinationRouter.receiveMessage(bytes32(0), sender, "");
     }
 

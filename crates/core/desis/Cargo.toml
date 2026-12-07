@@ -15,8 +15,11 @@ outbe-intex.workspace = true
 outbe-oracle.workspace = true
 outbe-promislimit.workspace = true
 outbe-emission.workspace = true
+outbe-hyperlanecontroller.workspace = true
 alloy-primitives.workspace = true
 alloy-sol-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

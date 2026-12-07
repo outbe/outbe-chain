@@ -1,6 +1,6 @@
 use super::*;
 use crate::network::{
-    build_genesis::{ensure_base_genesis, read_hyperlane_admin_slot},
+    build_genesis::{ensure_base_genesis, read_hyperlane_deployer_slot},
     build_joining::joining_operator_config,
     build_vm::{emit_vm_founder_trees, write_vm_bootnodes, VmTreeInputs},
 };
@@ -541,7 +541,7 @@ genesis:
 }
 
 #[test]
-fn devnet_seeded_genesis_sets_hyperlane_admin_to_founder_zero_and_testnet_is_unchanged() {
+fn devnet_seeded_genesis_sets_hyperlane_deployer_to_founder_zero_and_testnet_is_unchanged() {
     let temp = tempfile::tempdir().unwrap();
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -570,10 +570,10 @@ fn devnet_seeded_genesis_sets_hyperlane_admin_to_founder_zero_and_testnet_is_unc
 
     let (keys, _) = feeder_keys(temp.path(), 4);
     let founder0_addr = validator_address(&keys.join("validator-0/evm-key.hex")).unwrap();
-    let profile_admin: Address = "0x2Af7d3C5C3f82Fee4eA037A674f55fa2eD011c05"
+    let profile_deployer: Address = "0x2Af7d3C5C3f82Fee4eA037A674f55fa2eD011c05"
         .parse()
         .unwrap();
-    assert_ne!(founder0_addr, profile_admin);
+    assert_ne!(founder0_addr, profile_deployer);
 
     let validators_fixture: Vec<Value> = (0..4)
         .map(|i| {
@@ -616,7 +616,7 @@ fn devnet_seeded_genesis_sets_hyperlane_admin_to_founder_zero_and_testnet_is_unc
     .unwrap();
     devnet_genesis["alloc"] = Value::Object(devnet_alloc);
     assert_eq!(
-        read_hyperlane_admin_slot(&devnet_genesis).unwrap(),
+        read_hyperlane_deployer_slot(&devnet_genesis).unwrap(),
         founder0_addr
     );
     let devnet_genesis_path = temp.path().join("devnet.genesis.json");
@@ -625,14 +625,15 @@ fn devnet_seeded_genesis_sets_hyperlane_admin_to_founder_zero_and_testnet_is_unc
         serde_json::to_vec(&devnet_genesis).unwrap(),
     )
     .unwrap();
-    verify_devnet_hyperlane_admin(&devnet_genesis_path, founder0_addr).unwrap();
-    assert!(verify_devnet_hyperlane_admin(&devnet_genesis_path, profile_admin).is_err());
+    verify_devnet_hyperlane_deployer(&devnet_genesis_path, founder0_addr).unwrap();
+    assert!(verify_devnet_hyperlane_deployer(&devnet_genesis_path, profile_deployer).is_err());
 
     // 2. Devnet with conflicting explicit override must fail.
     let mut conflict_cfg = devnet_cfg.clone();
     conflict_cfg.genesis.overrides.insert(
         "hyperlane_controller".into(),
-        serde_yaml_ng::from_str("admin: \"0x2Af7d3C5C3f82Fee4eA037A674f55fa2eD011c05\"").unwrap(),
+        serde_yaml_ng::from_str("deployer: \"0x2Af7d3C5C3f82Fee4eA037A674f55fa2eD011c05\"")
+            .unwrap(),
     );
     let err = genesis_cli_config(&conflict_cfg, &software, &keys, None).unwrap_err();
     assert!(
@@ -640,7 +641,7 @@ fn devnet_seeded_genesis_sets_hyperlane_admin_to_founder_zero_and_testnet_is_unc
         "expected founder 0 policy error, got: {err}"
     );
 
-    // 3. Testnet: unchanged — inherits testnet.yaml admin.
+    // 3. Testnet: unchanged — inherits testnet.yaml deployer.
     let testnet_cfg: NetworkConfig =
         serde_yaml_ng::from_str(super::super::config::EXAMPLE).unwrap();
     let testnet_cli = genesis_cli_config(&testnet_cfg, &software, &keys, None).unwrap();
@@ -660,8 +661,8 @@ fn devnet_seeded_genesis_sets_hyperlane_admin_to_founder_zero_and_testnet_is_unc
     .unwrap();
     testnet_genesis["alloc"] = Value::Object(testnet_alloc);
     assert_eq!(
-        read_hyperlane_admin_slot(&testnet_genesis).unwrap(),
-        profile_admin
+        read_hyperlane_deployer_slot(&testnet_genesis).unwrap(),
+        profile_deployer
     );
 }
 

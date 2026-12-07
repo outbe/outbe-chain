@@ -86,11 +86,10 @@ impl Rail for Gem {
         }
     }
 
-    fn settle_call(self, id: U256, snapshot_id: U256, cost: U256) -> Bytes {
+    fn settle_call(self, id: U256, cost: U256) -> Bytes {
         IGemFactory::settleGemCall {
             gemId: id,
             asset: ASSET,
-            snapshotId: snapshot_id,
             amountCapMinor: cost,
         }
         .abi_encode()
@@ -125,7 +124,7 @@ fn gem_state(world: &mut World<Gem>) -> u8 {
 }
 
 #[test]
-fn an_issuance_currency_payment_moves_the_converted_cost_at_the_quoted_snapshot() {
+fn an_issuance_currency_payment_moves_the_converted_cost() {
     settlement::issuance_currency_payment_moves_the_converted_cost(GEM);
 }
 

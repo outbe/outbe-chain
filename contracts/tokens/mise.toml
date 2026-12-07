@@ -27,7 +27,7 @@ for sol_file in ./src/interfaces/I*.sol; do
 done
 
 # The bridge and the native wrapper are consumed by web/ through typechain, so their ABIs ship too.
-for target in "src/ERC7786TokenBridge.sol:ERC7786TokenBridge" "src/canonical/WCOEN.sol:WCOEN"; do
+for target in "src/ERC20Router.sol:ERC20Router" "src/canonical/WCOEN.sol:WCOEN"; do
   contract="${target##*:}"
   if forge inspect "$target" abi --json > ./abi-export/${contract}.json 2>/dev/null; then
     echo "  exported ${contract}"
@@ -62,17 +62,15 @@ forge soldeer clean
 rm -rf ./out ./build ./cache
 '''
 
-[tasks.deploy-routes]
-description = "Deploy both token routes on one chain via CREATE3"
+[tasks.predict-addresses]
+description = "Print the CREATE3 address of every token and bridge for the current salt"
 run = '''
 set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
-: "${NETWORK:?set NETWORK to an rpc_endpoints alias, e.g. sepolia}"
-forge script script/1_DeployRoutes.s.sol:DeployRoutes --rpc-url "$NETWORK" --broadcast --slow -vvv
+forge script script/PredictAddresses.s.sol:PredictAddresses --rpc-url "$NETWORK" -vvv
 '''
 
-
 [tasks.deploy-all]
-description = "Deploy both routes + remote wiring on one chain"
+description = "Deploy every token route on one chain via CREATE3"
 run = '''
 set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
 : "${NETWORK:?set NETWORK to an rpc_endpoints alias, e.g. sepolia}"

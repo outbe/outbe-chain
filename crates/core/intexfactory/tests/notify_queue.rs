@@ -1,21 +1,23 @@
-//! Queue mechanics of the call notices each block puts into the outbox after the call slice:
+//! Queue mechanics of the call notices each block sends after the call slice:
 //!
 //! - the chunk bound
 //! - the resume point
 //! - that a drained entry is gone
 //! - what each target chain gets
 
-use alloy_primitives::{FixedBytes, U256};
-use alloy_sol_types::SolValue;
+use alloy_primitives::{Bytes, FixedBytes, U256};
+use alloy_sol_types::{SolCall, SolValue};
 use outbe_intex::SeriesId;
 use outbe_intexfactory::call_notice::{pack_call_notice, send_call_notices};
 use outbe_intexfactory::targets::{pack_target, TargetMode};
-use outbe_intexfactory::transport::outbox::Message;
+use outbe_intexfactory::transport::send::receiveFromOutbeCall;
 use outbe_intexfactory::transport::wire::MSG_INTEX_SERIES_CALL_NOTICE;
 use outbe_intexfactory::IntexFactoryContract;
 use outbe_primitives::block::{BlockContext, BlockRuntimeContext};
 use outbe_primitives::storage::hashmap::HashMapStorageProvider;
 use outbe_primitives::storage::StorageHandle;
+use outbe_system_common::addresses::CROSSCHAIN_BRIDGE_ADDRESS;
+use outbe_system_common::crosschain_bridge::callRemoteCall;
 use outbe_system_common::pass_budget::SWEEP_WRITES_PER_BLOCK;
 use outbe_system_common::time::EmissionDate;
 
@@ -89,21 +91,31 @@ fn provider() -> HashMapStorageProvider {
                 .unwrap();
         }
     });
+    storage.stub_sub_call_at(CROSSCHAIN_BRIDGE_ADDRESS, Bytes::from(vec![0u8; 32]));
     storage
 }
 
-fn outbox(handle: &StorageHandle<'_>, chain: u32) -> Vec<Message> {
-    IntexFactoryContract::new(handle.clone())
-        .outbox()
-        .messages(chain)
-        .unwrap()
+/// The messages sent to `chain` through CrosschainBridge, in order.
+fn sent(storage: &HashMapStorageProvider, chain: u32) -> Vec<Bytes> {
+    storage
+        .sub_call_inputs()
+        .iter()
+        .filter(|input| input.target == CROSSCHAIN_BRIDGE_ADDRESS)
+        .filter_map(|input| callRemoteCall::abi_decode(&input.calldata).ok())
+        .filter(|call| call.domain == chain)
+        .map(|call| {
+            receiveFromOutbeCall::abi_decode(&call.calls[0].data)
+                .unwrap()
+                .message
+        })
+        .collect()
 }
 
 /// The call time and the series of a call notice message.
-fn notice_of(message: &Message) -> (u64, Vec<SeriesId>) {
-    assert_eq!(message.label.msg_type, MSG_INTEX_SERIES_CALL_NOTICE);
+fn notice_of(message: &Bytes) -> (u64, Vec<SeriesId>) {
+    assert_eq!(message[1], MSG_INTEX_SERIES_CALL_NOTICE);
     let (_, called_at, ids) =
-        <(u32, u64, Vec<FixedBytes<14>>)>::abi_decode_params(&message.payload[2..]).unwrap();
+        <(u32, u64, Vec<FixedBytes<14>>)>::abi_decode_params(&message[2..]).unwrap();
     (called_at, ids.into_iter().map(SeriesId::from).collect())
 }
 
@@ -203,12 +215,12 @@ fn a_notice_goes_to_every_chain_that_is_not_off() {
     StorageHandle::enter(&mut storage, |handle| {
         seed(&handle, 1);
         drain(&handle);
-        for chain in CHAINS {
-            let messages = outbox(&handle, chain);
-            assert_eq!(messages.len(), 1);
-            assert_eq!(notice_of(&messages[0]), (CALLED_AT, vec![series(0)]));
-        }
     });
+    for chain in CHAINS {
+        let messages = sent(&storage, chain);
+        assert_eq!(messages.len(), 1);
+        assert_eq!(notice_of(&messages[0]), (CALLED_AT, vec![series(0)]));
+    }
 }
 
 #[test]
@@ -216,7 +228,7 @@ fn a_run_of_one_day_and_call_time_rides_one_message_up_to_the_wire_cap() {
     use outbe_intexfactory::constants::MAX_SERIES_PER_CALL_NOTICE;
 
     let mut storage = provider();
-    StorageHandle::enter(&mut storage, |handle| {
+    let run = StorageHandle::enter(&mut storage, |handle| {
         let day = EmissionDate::new(20_260_101);
         let factory = IntexFactoryContract::new(handle.clone());
         let width = MAX_SERIES_PER_CALL_NOTICE as u32 + 1;
@@ -233,17 +245,18 @@ fn a_run_of_one_day_and_call_time_rides_one_message_up_to_the_wire_cap() {
         factory.notify_tail.write(width).unwrap();
 
         drain(&handle);
-        let messages = outbox(&handle, CHAINS[0]);
-        assert_eq!(messages.len(), 2);
-        assert_eq!(
-            notice_of(&messages[0]).1,
-            run[..MAX_SERIES_PER_CALL_NOTICE].to_vec()
-        );
-        assert_eq!(
-            notice_of(&messages[1]).1,
-            run[MAX_SERIES_PER_CALL_NOTICE..].to_vec()
-        );
+        run
     });
+    let messages = sent(&storage, CHAINS[0]);
+    assert_eq!(messages.len(), 2);
+    assert_eq!(
+        notice_of(&messages[0]).1,
+        run[..MAX_SERIES_PER_CALL_NOTICE].to_vec()
+    );
+    assert_eq!(
+        notice_of(&messages[1]).1,
+        run[MAX_SERIES_PER_CALL_NOTICE..].to_vec()
+    );
 }
 
 #[test]
@@ -259,6 +272,6 @@ fn a_notice_of_a_deleted_series_is_dropped() {
 
         drain(&handle);
         assert_eq!(queue_bounds(&handle), (0, 0));
-        assert!(outbox(&handle, CHAINS[0]).is_empty());
     });
+    assert!(sent(&storage, CHAINS[0]).is_empty());
 }

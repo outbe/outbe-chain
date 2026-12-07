@@ -59,7 +59,6 @@ pub fn dispatch(
                     SettlementPayment {
                         payer: sender,
                         asset: c.asset,
-                        snapshot_id: c.snapshotId,
                     },
                     c.amountCapMinor,
                 )
