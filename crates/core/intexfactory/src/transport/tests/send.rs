@@ -8,7 +8,7 @@ use outbe_primitives::error::{PassFailure, Result};
 use outbe_primitives::storage::hashmap::HashMapStorageProvider;
 use outbe_primitives::storage::StorageHandle;
 use outbe_system_common::addresses::CROSSCHAIN_BRIDGE_ADDRESS;
-use outbe_system_common::crosschain_bridge::{callRemoteCall, TICKET_SLOT};
+use outbe_system_common::crosschain_bridge::callRemoteCall;
 
 use crate::schema::IntexFactoryContract;
 use crate::targets::{pack_target, TargetMode};
@@ -80,12 +80,6 @@ fn a_message_goes_to_the_target_router_through_the_bridge() {
             .message,
         payload()
     );
-    StorageHandle::enter(&mut storage, |s| {
-        assert_eq!(
-            s.tload(CROSSCHAIN_BRIDGE_ADDRESS, TICKET_SLOT).unwrap(),
-            U256::ZERO
-        );
-    });
 }
 
 #[test]
@@ -108,7 +102,7 @@ fn a_reverted_send_is_reported_and_the_other_chains_still_get_the_message() {
 }
 
 #[test]
-fn a_send_the_bridge_reverts_is_reported_and_leaves_no_ticket() {
+fn a_send_the_bridge_reverts_is_reported_with_its_revert_data() {
     let mut storage = provider(&[(97, TargetMode::Series)]);
     storage.stub_sub_call_revert_at(CROSSCHAIN_BRIDGE_ADDRESS, Bytes::from(vec![0xde, 0xad]));
     let outcomes = send(&mut storage, &[97]).unwrap();
@@ -119,12 +113,6 @@ fn a_send_the_bridge_reverts_is_reported_and_leaves_no_ticket() {
             error_data: Bytes::from(vec![0xde, 0xad]),
         }]
     );
-    StorageHandle::enter(&mut storage, |s| {
-        assert_eq!(
-            s.tload(CROSSCHAIN_BRIDGE_ADDRESS, TICKET_SLOT).unwrap(),
-            U256::ZERO
-        );
-    });
 }
 
 #[test]

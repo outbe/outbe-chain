@@ -14,14 +14,16 @@ use outbe_hyperlanecontroller::sol_ext::{
 };
 use outbe_hyperlanecontroller::HyperlaneControllerContract;
 
+use outbe_primitives::addresses::OUTBE_SYSTEM_TX_ADDRESS;
 use outbe_primitives::error::PrecompileError;
 use outbe_primitives::storage::hashmap::HashMapStorageProvider;
 use outbe_primitives::storage::StorageHandle;
 use outbe_system_common::addresses::CROSSCHAIN_BRIDGE_ADDRESS;
 use outbe_system_common::crosschain_bridge::{
-    callLocalCall, callRemoteCall, ticket, Call, DEFAULT_REMOTE_GAS_LIMIT, TICKET_SLOT,
+    callLocalCall, callRemoteCall, Call, DEFAULT_REMOTE_GAS_LIMIT,
 };
 
+use crate::constants::ALLOWED_CALLERS;
 use crate::precompile::{dispatch, ICrosschainBridge};
 use crate::schema::CrosschainBridgeContract;
 
@@ -182,23 +184,17 @@ fn topics(p: &HashMapStorageProvider) -> Vec<B256> {
         .collect()
 }
 
-/// An owner call with its ticket that also carries value.
+/// An owner call from an allowed frame that also carries value.
 fn owner_call_with_value(
     storage: StorageHandle<'_>,
     data: &Bytes,
 ) -> Result<Bytes, PrecompileError> {
-    storage
-        .tstore(CROSSCHAIN_BRIDGE_ADDRESS, TICKET_SLOT, ticket(data))
-        .unwrap();
-    dispatch(storage, data, stranger(), U256::from(1))
+    dispatch(storage, data, OUTBE_SYSTEM_TX_ADDRESS, U256::from(1))
 }
 
-/// Dispatches `data` as node code does: with the ticket of `data` put first.
+/// Dispatches `data` from the system transaction, as a Cycle task does.
 fn owner_call(storage: StorageHandle<'_>, data: &Bytes) -> Result<Bytes, PrecompileError> {
-    storage
-        .tstore(CROSSCHAIN_BRIDGE_ADDRESS, TICKET_SLOT, ticket(data))
-        .unwrap();
-    dispatch(storage, data, stranger(), U256::ZERO)
+    dispatch(storage, data, OUTBE_SYSTEM_TX_ADDRESS, U256::ZERO)
 }
 
 fn revert_selector(err: PrecompileError) -> [u8; 4] {
@@ -368,7 +364,7 @@ fn a_remote_call_pays_for_its_gas_limit() {
 }
 
 #[test]
-fn an_owner_call_runs_only_once_with_the_ticket_of_its_calldata() {
+fn only_an_allowed_caller_may_make_an_owner_call() {
     let mut p = initialized_provider();
     let start = p.sub_call_inputs().len();
     let call: Bytes = callLocalCall {
@@ -380,53 +376,23 @@ fn an_owner_call_runs_only_once_with_the_ticket_of_its_calldata() {
     }
     .abi_encode()
     .into();
-    let other: Bytes = callLocalCall {
-        call: Call {
-            to: local_ism(),
-            value: U256::ZERO,
-            data: Bytes::from_static(&[5]),
-        },
-    }
-    .abi_encode()
-    .into();
     StorageHandle::enter(&mut p, |storage| {
-        let not_owner_call = |result: Result<Bytes, PrecompileError>| {
-            revert_selector(result.unwrap_err()) == ICrosschainBridge::NotOwnerCall::SELECTOR
-        };
-        assert!(not_owner_call(dispatch(
-            storage.clone(),
-            &call,
-            stranger(),
-            U256::ZERO
-        )));
-        storage
-            .tstore(CROSSCHAIN_BRIDGE_ADDRESS, TICKET_SLOT, ticket(&other))
-            .unwrap();
-        assert!(not_owner_call(dispatch(
-            storage.clone(),
-            &call,
-            stranger(),
-            U256::ZERO
-        )));
-
-        owner_call(storage.clone(), &call).unwrap();
+        let err = dispatch(storage.clone(), &call, stranger(), U256::ZERO).unwrap_err();
         assert_eq!(
-            storage
-                .tload(CROSSCHAIN_BRIDGE_ADDRESS, TICKET_SLOT)
-                .unwrap(),
-            U256::ZERO
+            revert_selector(err),
+            ICrosschainBridge::CallerNotAllowed::SELECTOR
         );
-        assert!(not_owner_call(dispatch(
-            storage,
-            &call,
-            stranger(),
-            U256::ZERO
-        )));
+        for caller in ALLOWED_CALLERS {
+            dispatch(storage.clone(), &call, *caller, U256::ZERO).unwrap();
+        }
     });
     let sent: Vec<_> = p.sub_call_inputs()[start..]
         .iter()
         .filter(|input| !input.is_static)
         .map(|input| (input.target, input.calldata.clone()))
         .collect();
-    assert_eq!(sent, [(local_ism(), Bytes::from_static(&[1, 2, 3, 4]))]);
+    assert_eq!(
+        sent,
+        vec![(local_ism(), Bytes::from_static(&[1, 2, 3, 4])); ALLOWED_CALLERS.len()]
+    );
 }
