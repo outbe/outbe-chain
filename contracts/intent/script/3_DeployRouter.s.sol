@@ -6,6 +6,7 @@ import {Scope} from "the-compact/src/types/Scope.sol";
 import {ResetPeriod} from "the-compact/src/types/ResetPeriod.sol";
 
 import {Create3Factory} from "@shared/Create3Factory.sol";
+import {Create3Label} from "@shared/Create3Label.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 import {IntentRouter} from "../src/router/IntentRouter.sol";
@@ -24,7 +25,7 @@ contract DeployRouter is Script {
     }
 
     function getRouterSalt(string memory salt) public pure returns (bytes32) {
-        return IntentCreate3.salt(IntentCreate3.ROUTER, salt);
+        return Create3Label.salt(IntentCreate3.ROUTER, salt);
     }
 
     /// @dev `deployer` sends the factory calls; `owner` owns both proxies. The router is the
@@ -37,14 +38,14 @@ contract DeployRouter is Script {
         address owner,
         uint256[] memory remoteChainIds
     ) public returns (address router, address allocatorAddr) {
-        router = IntentCreate3.predict(factory, deployer, IntentCreate3.ROUTER, salt);
-        allocatorAddr = IntentCreate3.predict(factory, deployer, IntentCreate3.ROUTER_ALLOCATOR, salt);
+        router = Create3Label.predict(factory, deployer, IntentCreate3.ROUTER, salt);
+        allocatorAddr = Create3Label.predict(factory, deployer, IntentCreate3.ROUTER_ALLOCATOR, salt);
         if (allocatorAddr.code.length == 0) {
             address[] memory operators = new address[](1);
             operators[0] = router;
             Create3Proxy.deploy(
                 Create3Factory(factory),
-                IntentCreate3.salt(IntentCreate3.ROUTER_ALLOCATOR, salt),
+                Create3Label.salt(IntentCreate3.ROUTER_ALLOCATOR, salt),
                 address(new RouterAllocator(links.compact)),
                 abi.encodeCall(RouterAllocator.initialize, (owner, operators))
             );

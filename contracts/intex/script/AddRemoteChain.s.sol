@@ -18,7 +18,7 @@ contract AddRemoteChain is IntexScript, AddRemoteChainProposal {
         override
         returns (address[] memory proxies, bytes[] memory calls)
     {
-        address router = stack(deployer).intexNFT1155Router;
+        address router = addresses(create3Factory(), saltVersion(), deployer).intexNFT1155Router;
         proxies = new address[](1);
         calls = new bytes[](1);
         proxies[0] = router;

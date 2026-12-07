@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {console} from "forge-std/console.sol";
+import {console2} from "forge-std/console2.sol";
 import {VoteProposal} from "@shared/VoteProposal.sol";
 
 /// @dev Prints the vote that adds a new remote chain to the chains a project is already deployed on:
@@ -31,7 +31,7 @@ abstract contract AddRemoteChainProposal is VoteProposal {
             vm.createSelectFork(rpcs[i]);
             addRemoteChain(deployer, newChainId);
         }
-        console.log(string.concat("upgradeContracts payload: ", proposal()));
+        console2.log(string.concat("upgradeContracts payload: ", proposal()));
     }
 
     /// @dev Records the calls of the current chain.

@@ -1,19 +1,36 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.30;
 
-import {Routes} from "./routes/Routes.sol";
-import {SALT_VERSION} from "@shared/SaltVersion.sol";
+import {USDT} from "../src/canonical/USDT.sol";
+import {Route, Routes} from "./routes/Routes.sol";
 
-/// @dev Deploys every route in `script/routes/Routes.sol` on the connected chain. The script
-///      derives the canonical side of each route from `OUTBE_CHAIN_ID`, so the same command runs
-///      on every chain.
+/// @dev Deploys every route of `script/routes/Routes.sol` on the connected chain: its token and its
+///      bridge at their CREATE3 addresses, the bridge paired with the same bridge on every remote chain.
+///      A contract that already exists is kept. DeployAll runs it.
 contract DeployRoutes is Routes {
-    function run() public virtual {
-        string memory salt = vm.envOr("CONTRACT_SALT", SALT_VERSION);
-        address factory = vm.envAddress("CREATE3_FACTORY_ADDRESS");
+    /// @dev Requires an active broadcast from `deployer`. `c.tokens` holds the token each route adopts.
+    function deployRoutes(address factory, string memory salt, address deployer, Config memory c) public {
+        Route[] memory list = routes();
+        for (uint256 i = 0; i < list.length; i++) {
+            deployRoute(factory, salt, deployer, list[i], c.tokens[i], c);
+        }
+    }
 
-        vm.startBroadcast(_pk());
-        deployRoutes(factory, salt);
-        vm.stopBroadcast();
+    /// @dev `configured` is a token to adopt instead of deploying one, or 0.
+    function deployRoute(
+        address factory,
+        string memory salt,
+        address deployer,
+        Route memory route,
+        address configured,
+        Config memory c
+    ) public returns (address token, address tokenBridge) {
+        (token, tokenBridge) = _deployRoute(factory, salt, deployer, route.spec, configured, c);
+
+        // Bootstrap the mock on first deploy. Keyed on `totalSupply` rather than on "was just deployed", so a re-run
+        // does not mint twice. USDT, USDC and EURC share the mock surface, so one cast covers all three.
+        if (route.mintsCanonicalMock && _isCanonicalHere(route.spec) && USDT(token).totalSupply() == 0) {
+            USDT(token).mint(c.mintRecipient, c.mintAmount);
+        }
     }
 }

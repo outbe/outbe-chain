@@ -8,7 +8,7 @@ import {IntexScript} from "./IntexScript.sol";
 /// @dev Deploys IntexAuctionTargetRouter, owned by `owner`. It takes the messages of Outbe only
 ///      from the Interchain Account of Outbe on this chain, so Hyperlane must know this chain before
 ///      this runs. A proxy that already exists is kept. DeployAll runs it; `transport` reads
-///      `BRIDGE_ADDRESS` (the ERC7786Bridge hub) and `WCOEN_BRIDGE` (the ERC20Router of WCOEN, which
+///      `BRIDGE_ADDRESS` (the ERC7786Bridge hub) and `WCOEN_BRIDGE_ADDRESS` (the ERC20Router of WCOEN, which
 ///      carries the proceeds).
 contract DeployIntexAuctionTargetRouter is IntexScript {
     /// @dev What the router gets besides the other Intex contracts.
@@ -24,13 +24,13 @@ contract DeployIntexAuctionTargetRouter is IntexScript {
         return Transport({
             bridge: vm.envAddress("BRIDGE_ADDRESS"),
             outbeChainId: outbeChainId(),
-            wcoenBridge: vm.envAddress("WCOEN_BRIDGE"),
+            wcoenBridge: vm.envAddress("WCOEN_BRIDGE_ADDRESS"),
             outbeIca: outbeAccount()
         });
     }
 
     /// @dev Requires an active broadcast from the deployer of `s`; `owner` owns the proxy.
-    function deployIntexAuctionTargetRouter(address owner, IntexCreate3.Stack memory s, Transport memory t) public {
+    function deployIntexAuctionTargetRouter(address owner, Stack memory s, Transport memory t) public {
         if (s.intexAuctionTargetRouter.code.length != 0) return;
         _deployProxy(
             IntexCreate3.INTEX_AUCTION_TARGET_ROUTER,

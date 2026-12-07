@@ -12,7 +12,7 @@ import {IntexScript} from "./IntexScript.sol";
 ///      its units. A proxy that already exists is kept. DeployAll runs it.
 contract DeployIntexNFT1155 is IntexScript {
     /// @dev Requires an active broadcast from the deployer of `s`; `owner` owns the proxy.
-    function deployIntexNFT1155(address owner, IntexCreate3.Stack memory s, bool outbe) public {
+    function deployIntexNFT1155(address owner, Stack memory s, bool outbe) public {
         if (s.intexNFT1155.code.length != 0) return;
         _deployProxy(
             IntexCreate3.INTEX_NFT1155,
