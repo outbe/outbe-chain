@@ -1,6 +1,6 @@
 # Deploy tasks load NETWORK and other vars from an env file.
 # Override ENV_FILE to use a different environment, e.g.:
-#   ENV_FILE=.bsc-testnet.env mise run deploy-escrow
+#   ENV_FILE=.bsc-testnet.env mise run deploy-all
 
 [tasks.install]
 description = "Install dependencies using soldeer"
@@ -31,9 +31,9 @@ set -eu
 mkdir -p ./abi-export
 rm -f ./abi-export/*.json
 for target in \
-  src/router/Router.sol:Router \
+  src/router/IntentRouter.sol:IntentRouter \
   src/SolverEscrow.sol:SolverEscrow \
-  src/Auction.sol:Auction \
+  src/IntentAuction.sol:IntentAuction \
   ERC20; do
   forge inspect "$target" abi --json > "./abi-export/${target##*:}.json"
 done
@@ -53,32 +53,11 @@ rm -rf ./out ./build ./cache
 
 # Deploy tasks (require NETWORK + keys in $ENV_FILE, default .env)
 
-[tasks.deploy-escrow]
-description = "Deploy SolverEscrow"
+[tasks.predict-addresses]
+description = "Print the CREATE3 address of every intent proxy for the current salt"
 run = '''
 set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
-forge script script/1_DeploySolverEscrow.s.sol:DeploySolverEscrow --rpc-url "$NETWORK" --broadcast --verify --slow --legacy -vvv --skip-simulation
-'''
-
-[tasks.deploy-auction]
-description = "Deploy Auction"
-run = '''
-set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
-forge script script/2_DeployAuction.s.sol:DeployAuction --rpc-url "$NETWORK" --broadcast --verify --slow --legacy -vvv
-'''
-
-[tasks.configure-all]
-description = "Run ConfigureAll"
-run = '''
-set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
-forge script script/4_ConfigureAll.s.sol:ConfigureAll --rpc-url "$NETWORK" --broadcast --slow --legacy -vvv --skip-simulation
-'''
-
-[tasks.hand-over]
-description = "Give every intent contract to governance (run last, after deploy-all and ConfigureRouter)"
-run = '''
-set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
-forge script script/5_HandOver.s.sol:HandOver --rpc-url "$NETWORK" --broadcast --slow --legacy -vvv --skip-simulation
+forge script script/PredictAddresses.s.sol:PredictAddresses --rpc-url "$NETWORK" -vvv
 '''
 
 [tasks.deploy-all]
@@ -88,16 +67,3 @@ set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
 forge script script/DeployAll.s.sol:DeployAll --rpc-url "$NETWORK" --broadcast --slow --legacy -vvv --skip-simulation
 '''
 
-[tasks.deploy-router]
-description = "Deploy composition Router (talks to the ERC7786Bridge hub)"
-run = '''
-set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
-forge script script/3_DeployRouter.s.sol:DeployRouter --rpc-url "$NETWORK" --broadcast --verify --slow --legacy -vvv
-'''
-
-[tasks.configure-router]
-description = "Register remote Routers (per REMOTE_CHAIN_IDS)"
-run = '''
-set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
-forge script script/ConfigureRouter.s.sol:ConfigureRouter --rpc-url "$NETWORK" --broadcast --slow --legacy -vvv --skip-simulation
-'''

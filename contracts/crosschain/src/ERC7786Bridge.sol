@@ -29,15 +29,17 @@ contract ERC7786Bridge is
 {
     using InteroperableAddress for bytes;
 
-    event MessageExecuted(bytes32 indexed receiveId, address indexed recipient);
-    event GatewayUpdated(address indexed gateway);
-    event ChainGatewayUpdated(uint256 indexed chainId, address indexed gateway);
-    event RemoteRegistered(bytes remote);
+    event MessageDelivered(bytes32 indexed receiveId, address indexed recipient);
+    event DefaultGatewaySet(address indexed gateway);
+    event ChainGatewaySet(uint32 indexed chainId, address indexed gateway);
+    /// @dev `interop` is the ERC-7930 address of the hub on `chainId`.
+    event RemoteBridgeSet(uint32 indexed chainId, bytes interop);
 
     error ERC7786BridgeUnauthorizedGateway(address caller);
     error ERC7786BridgeInvalidCrosschainSender();
     error ERC7786BridgeAlreadyExecuted();
-    error ERC7786BridgeRemoteNotRegistered(bytes2 chainType, bytes chainReference);
+    error ERC7786BridgeRemoteBridgeNotSet(bytes2 chainType, bytes chainReference);
+    error ERC7786BridgeChainIdTooLarge(uint256 chainId);
     error ERC7786BridgeGatewayNotSet();
     error ERC7786BridgeInvalidExecutionReturnValue();
     error ERC7786BridgeWrongDestinationChain(uint256 chainId);
@@ -74,10 +76,14 @@ contract ERC7786Bridge is
         _disableInitializers();
     }
 
-    function initialize(address owner_, address gateway_) external initializer {
+    /// @param remoteBridges_ The ERC-7930 address of the hub on each remote chain, this one included.
+    function initialize(address owner_, address gateway_, bytes[] calldata remoteBridges_) external initializer {
         __Ownable_init(owner_);
         __Pausable_init();
         if (gateway_ != address(0)) _setGateway(gateway_);
+        for (uint256 i = 0; i < remoteBridges_.length; i++) {
+            _setRemoteBridge(remoteBridges_[i]);
+        }
     }
 
     function _authorizeUpgrade(address) internal override onlyOwner {}
@@ -94,7 +100,7 @@ contract ERC7786Bridge is
     /// @inheritdoc IERC7786GatewaySource
     /// @dev Deviates from ERC-7786 on purpose: `sendId` is never zero and does not mean "further
     /// action required". It is the message id. The destination hub gives the same value to the
-    /// recipient as `receiveId` and emits it in {MessageExecuted}. The id does not depend on the gateway.
+    /// recipient as `receiveId` and emits it in {MessageDelivered}. The id does not depend on the gateway.
     function sendMessage(bytes calldata recipient, bytes calldata payload, bytes[] calldata attributes)
         public
         payable
@@ -106,8 +112,8 @@ contract ERC7786Bridge is
         address gateway = getGateway(dstChainId);
         require(gateway != address(0), ERC7786BridgeGatewayNotSet());
 
-        // address of the remote bridge, revert if not registered
-        bytes memory bridge = getRemoteBridge(recipient);
+        // address of the remote bridge, revert if not set
+        bytes memory bridge = remoteBridge(recipient);
         bytes memory sender = InteroperableAddress.formatEvmV1(block.chainid, msg.sender);
 
         // wrapping the payload
@@ -133,7 +139,7 @@ contract ERC7786Bridge is
         (uint256 dstChainId,) = recipient.parseEvmV1Calldata();
         address gateway = getGateway(dstChainId);
         require(gateway != address(0), ERC7786BridgeGatewayNotSet());
-        bytes memory bridge = getRemoteBridge(recipient);
+        bytes memory bridge = remoteBridge(recipient);
         bytes memory sender = InteroperableAddress.formatEvmV1(block.chainid, msg.sender);
         bytes memory wrappedPayload = abi.encode(_s().nonce + 1, sender, recipient, payload);
         return IGatewayQuote(gateway).quote(bridge, wrappedPayload);
@@ -149,7 +155,7 @@ contract ERC7786Bridge is
         (uint256 dstChainId,) = recipient.parseEvmV1Calldata();
         address gateway = getGateway(dstChainId);
         require(gateway != address(0), ERC7786BridgeGatewayNotSet());
-        bytes memory bridge = getRemoteBridge(recipient);
+        bytes memory bridge = remoteBridge(recipient);
         bytes memory sender = InteroperableAddress.formatEvmV1(block.chainid, msg.sender);
         bytes memory wrappedPayload = abi.encode(_s().nonce + 1, sender, recipient, payload);
         return IGatewayQuote(gateway).quote(bridge, wrappedPayload, attributes);
@@ -161,11 +167,11 @@ contract ERC7786Bridge is
      * @inheritdoc IERC7786Recipient
      *
      * @dev Delivers a message to its final recipient. Only the source chain's gateway may call
-     * this. The cross-chain `sender` must be the registered bridge on the source chain.
+     * this. The cross-chain `sender` must be the remote bridge set for the source chain.
      *
      * Reverts if:
      * - the caller is not the source chain's gateway,
-     * - the message does not originate from the registered bridge,
+     * - the message does not originate from the remote bridge of the source chain,
      * - the call carries native value (no gateway delivers value, and the bridge has no way to
      *   return it),
      * - the message was already executed,
@@ -189,11 +195,11 @@ contract ERC7786Bridge is
     {
         require(msg.value == 0, ERC7786BridgeNonZeroValue());
 
-        // Only the source chain's gateway may deliver, and only from the registered bridge on the
+        // Only the source chain's gateway may deliver, and only from the remote bridge of the
         // source chain.
         (uint256 srcChainId,) = sender.parseEvmV1Calldata();
         require(msg.sender == getGateway(srcChainId), ERC7786BridgeUnauthorizedGateway(msg.sender));
-        require(keccak256(getRemoteBridge(sender)) == keccak256(sender), ERC7786BridgeInvalidCrosschainSender());
+        require(keccak256(remoteBridge(sender)) == keccak256(sender), ERC7786BridgeInvalidCrosschainSender());
 
         // Deduplicate. The id binds the source bridge (sender) and the wrapped payload (which
         // carries the nonce).
@@ -212,7 +218,7 @@ contract ERC7786Bridge is
         bytes4 magic = IERC7786Recipient(target).receiveMessage(id, originalSender, unwrappedPayload);
         require(magic == IERC7786Recipient.receiveMessage.selector, ERC7786BridgeInvalidExecutionReturnValue());
 
-        emit MessageExecuted(id, target);
+        emit MessageDelivered(id, target);
         return IERC7786Recipient.receiveMessage.selector;
     }
 
@@ -229,14 +235,14 @@ contract ERC7786Bridge is
         return gateway == address(0) ? $.activeGateway : gateway;
     }
 
-    function getRemoteBridge(bytes memory chain) public view virtual returns (bytes memory) {
+    function remoteBridge(bytes memory chain) public view virtual returns (bytes memory) {
         (bytes2 chainType, bytes memory chainReference,) = chain.parseV1();
-        return getRemoteBridge(chainType, chainReference);
+        return remoteBridge(chainType, chainReference);
     }
 
-    function getRemoteBridge(bytes2 chainType, bytes memory chainReference) public view virtual returns (bytes memory) {
+    function remoteBridge(bytes2 chainType, bytes memory chainReference) public view virtual returns (bytes memory) {
         bytes memory addr = _s().remotes[chainType][chainReference];
-        require(bytes(addr).length != 0, ERC7786BridgeRemoteNotRegistered(chainType, chainReference));
+        require(bytes(addr).length != 0, ERC7786BridgeRemoteBridgeNotSet(chainType, chainReference));
         return InteroperableAddress.formatV1(chainType, chainReference, addr);
     }
 
@@ -248,12 +254,16 @@ contract ERC7786Bridge is
 
     /// @dev Sets the gateway override for `chainId`. The zero address clears it back to the default gateway.
     function setGateway(uint256 chainId, address gateway) public virtual onlyOwner {
+        require(chainId <= type(uint32).max, ERC7786BridgeChainIdTooLarge(chainId));
         _s().gateways[chainId] = gateway;
-        emit ChainGatewayUpdated(chainId, gateway);
+        // forge-lint: disable-next-line(unsafe-typecast) -- checked above to fit uint32
+        emit ChainGatewaySet(uint32(chainId), gateway);
     }
 
-    function registerRemoteBridge(bytes calldata bridge) public virtual onlyOwner {
-        _registerRemoteBridge(bridge);
+    /// @dev Sets the hub of another chain. `interop` is its ERC-7930 EVM address, and its chain id
+    /// must fit in uint32. A new call for the same chain replaces the hub.
+    function setRemoteBridge(bytes calldata interop) public virtual onlyOwner {
+        _setRemoteBridge(interop);
     }
 
     function pause() public virtual onlyOwner {
@@ -274,12 +284,15 @@ contract ERC7786Bridge is
 
     function _setGateway(address gateway) internal virtual {
         _s().activeGateway = gateway;
-        emit GatewayUpdated(gateway);
+        emit DefaultGatewaySet(gateway);
     }
 
-    function _registerRemoteBridge(bytes calldata bridge) internal virtual {
-        (bytes2 chainType, bytes calldata chainReference, bytes calldata addr) = bridge.parseV1Calldata();
+    function _setRemoteBridge(bytes calldata interop) internal virtual {
+        (uint256 chainId,) = interop.parseEvmV1Calldata();
+        require(chainId <= type(uint32).max, ERC7786BridgeChainIdTooLarge(chainId));
+        (bytes2 chainType, bytes calldata chainReference, bytes calldata addr) = interop.parseV1Calldata();
         _s().remotes[chainType][chainReference] = addr;
-        emit RemoteRegistered(bridge);
+        // forge-lint: disable-next-line(unsafe-typecast) -- checked above to fit uint32
+        emit RemoteBridgeSet(uint32(chainId), interop);
     }
 }

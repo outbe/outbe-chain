@@ -12,7 +12,7 @@ use outbe_vaultrouter::settlement::SettlementPayment;
 fn a_direct_settlement_in_a_currency_the_window_never_priced_is_refused_without_writes() {
     let mut storage = dual_currency_series(EUR_ISO as u64);
     stub_unanswered_router(&mut storage);
-    let required = StorageHandle::enter(&mut storage, |s| {
+    StorageHandle::enter(&mut storage, |s| {
         let oracle = OracleContract::new(s.clone());
         write_day_rate(
             &oracle,
@@ -21,9 +21,6 @@ fn a_direct_settlement_in_a_currency_the_window_never_priced_is_refused_without_
             U256::from(2u64) * COEN_ISO_RATE_SCALE,
         );
         write_rate(&oracle, EUR_ISO, EUR_PAIR_ID, COEN_ISO_RATE_SCALE);
-        outbe_oracle::api::current_vwap_24h_snapshot(s.clone())
-            .unwrap()
-            .to_u256()
     });
     let slots = storage.storage.clone();
     let events = storage.get_ordered_events().to_vec();
@@ -40,7 +37,6 @@ fn a_direct_settlement_in_a_currency_the_window_never_priced_is_refused_without_
             SettlementPayment {
                 payer: owner(),
                 asset: settlement_asset(),
-                snapshot_id: required,
             },
             amount_cap(),
         )

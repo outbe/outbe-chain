@@ -23,7 +23,6 @@ fn a_dust_cost_nod_requires_erc20_payment_and_quotes_one_minor_unit() {
                 SettlementPayment {
                     payer: input.owner,
                     asset: SETTLEMENT_ASSET,
-                    snapshot_id: U256::ZERO,
                 },
                 AMOUNT_CAP,
             )
@@ -114,7 +113,6 @@ fn settle_with_cap(world: &mut World, nod_id: U256, payer: Address, cap: U256) -
                 SettlementPayment {
                     payer,
                     asset: SETTLEMENT_ASSET,
-                    snapshot_id: U256::ZERO,
                 },
                 cap,
             )

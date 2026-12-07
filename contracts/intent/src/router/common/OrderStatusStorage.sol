@@ -23,7 +23,7 @@ abstract contract OrderStatusStorage {
     // ============ Internal Helpers ============
 
     /// @notice Returns true if the order has not been processed yet (UNKNOWN or OPENED)
-    function _isNotProcessed(bytes32 _status) internal pure returns (bool) {
+    function _isUnknownOrOpened(bytes32 _status) internal pure returns (bool) {
         return _status == UNKNOWN || _status == OPENED;
     }
 

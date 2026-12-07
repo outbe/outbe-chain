@@ -1,7 +1,7 @@
 import { JsonRpcProvider, Wallet, parseUnits } from 'ethers';
 import { chains, privateKey, ROUTER, INPUT_TOKEN, OUTPUT_TOKEN, FILL_DEADLINE_SECONDS } from '../config';
-import { Router__factory, ERC20__factory } from '../typechain';
-import type { OnchainCrossChainOrderStruct } from '../typechain/Router';
+import { IntentRouter__factory, ERC20__factory } from '../typechain';
+import type { OnchainCrossChainOrderStruct } from '../typechain/IntentRouter';
 import * as OrderEncoder from '../lib/OrderEncoder';
 import { estimateGasWithBuffer } from '../lib/gasEstimation';
 import { getTokenDecimals, getTokenSymbol, isNativeToken } from '../lib/common';
@@ -35,7 +35,7 @@ async function main() {
   const wallet = new Wallet(privateKey!, provider);
   const userAddress = await wallet.getAddress();
 
-  const router = Router__factory.connect(ROUTER, wallet);
+  const router = IntentRouter__factory.connect(ROUTER, wallet);
 
   const [inputDecimals, outputDecimals, symbol] = await Promise.all([
     getTokenDecimals(INPUT_TOKEN, provider),

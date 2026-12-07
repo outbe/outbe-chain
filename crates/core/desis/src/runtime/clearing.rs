@@ -1,10 +1,9 @@
 use super::algorithm::{compute_clearing, sort_bids};
 use super::*;
 
-/// Tick entry for the fan-in gate: clear once every snapshot chain has finalized,
-/// or once the deadline passes (missing chains are excluded and reported via
-/// `BidsExpired`). Returns `None` while the gate is not ready, and past the day's
-/// last clearing time, which leaves the day to fail.
+/// Clears the day once every snapshot chain has finalized, or once its fan-in ended (missing
+/// chains are excluded and reported via `BidsExpired`). Returns `None` while it waits for a
+/// chain, and past the day's last clearing time, which leaves the day to fail.
 pub fn force_clear(
     storage: StorageHandle<'_>,
     emission_day: EmissionDate,
@@ -23,49 +22,6 @@ pub fn force_clear(
         parts
     };
     clear_inner(storage, emission_day, &snapshot, &included, &skipped).map(Some)
-}
-
-/// Poll one fan-in gate per invocation, rotating through the active set. A day
-/// runs in its own checkpoint; ordinary reverts do not block other days.
-pub fn complete_intex_auctions(ctx: &BlockRuntimeContext) -> Result<()> {
-    ctx.storage.with_checkpoint(|| poll_gate(ctx))
-}
-
-fn poll_gate(ctx: &BlockRuntimeContext) -> Result<()> {
-    let storage = ctx.storage.clone();
-    let count = {
-        let contract = storage.contract::<DesisContract>();
-        contract.gate_active_count.read()?
-    };
-    if count == 0 {
-        return Ok(());
-    }
-    let contract = storage.contract::<DesisContract>();
-    let index = contract.gate_poll_cursor.read()? % count;
-    let day = contract.gate_active_at.read(&index)?.into();
-    let res = storage.with_checkpoint(|| force_clear(storage.clone(), day, ctx.block.timestamp));
-    match res {
-        Ok(_) => {}
-        Err(
-            error @ (outbe_primitives::error::PrecompileError::Revert(_)
-            | outbe_primitives::error::PrecompileError::RevertBytes(_)),
-        ) => {
-            tracing::warn!(target: "outbe::desis", %day, error = ?error, "clearing gate: skipping day");
-        }
-        Err(error) => return Err(error),
-    }
-    let remaining = contract.gate_active_count.read()?;
-    // Removal swap-pops a new day into this slot. Otherwise move past the day
-    // just polled, including one whose fan-in is not ready yet.
-    let next = if remaining == 0 {
-        0
-    } else if contract.gate_active_slot.read(&day)? == 0 {
-        index % remaining
-    } else {
-        (index + 1) % remaining
-    };
-    contract.gate_poll_cursor.write(next)?;
-    Ok(())
 }
 
 /// Gas one COLLECTING_BIDS round asks of `chain_id`, from the busiest of its last
@@ -112,7 +68,7 @@ pub(super) fn fetch_targets(
 }
 
 /// Split the snapshot into chains whose intake finalized and chains still missing.
-fn partition_chains(
+pub(super) fn partition_chains(
     contract: &DesisContract<'_>,
     emission_day: EmissionDate,
     snapshot: &[u32],
@@ -181,7 +137,7 @@ fn clear_inner(
         .write(&emission_day, U256::ZERO)?;
     contract.clearing_initiated.write(&emission_day, 0u8)?;
     contract.clearing_deadline.clear(&emission_day)?;
-    contract.remove_gate_active(emission_day)?;
+    contract.remove_sched_active(emission_day)?;
     contract.queue_intake_cleanup(emission_day)?;
 
     for &chain_id in skipped {
@@ -250,7 +206,7 @@ fn clear_inner(
             clearing_rate: u64::from(result.clearing_rate),
             total_demand,
         };
-        crate::outbox::push_to(
+        crate::send::send_to(
             &storage,
             &[chain_id],
             Label::new(
@@ -282,7 +238,7 @@ fn clear_inner(
                 partial_index: page.partial_index,
                 partial_won: page.partial_won,
             };
-            crate::outbox::push_to(
+            crate::send::send_to(
                 &storage,
                 &[chain_id],
                 Label::new(

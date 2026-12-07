@@ -3,20 +3,20 @@ pragma solidity 0.8.30;
 
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 
-import {SALT_VERSION} from "@shared/SaltVersion.sol";
+import {Create3Label} from "@shared/Create3Label.sol";
 import {UpgradeProposal} from "@shared/UpgradeProposal.sol";
-import {Auction} from "../src/Auction.sol";
+import {IntentAuction} from "../src/IntentAuction.sol";
 import {SolverEscrow} from "../src/SolverEscrow.sol";
 import {RouterAllocator} from "../src/allocators/RouterAllocator.sol";
 import {SolverAllocator} from "../src/allocators/SolverAllocator.sol";
-import {Router} from "../src/router/Router.sol";
+import {IntentRouter} from "../src/router/IntentRouter.sol";
 import {IntentCreate3} from "./IntentCreate3.sol";
 
 /// @dev Prepares an upgrade of the five intent proxies on the chains of the stack (see
 ///      UpgradeProposal). Each implementation gets the immutables of the live proxy: The Compact,
-///      the lock tag, the hub, the escrow and the auction.
+///      the lock tag, the hub, the escrow, the auction and the IntentRouter.
 ///
-/// Env: the UpgradeProposal ones, `CREATE3_FACTORY_ADDRESS` and `CONTRACT_SALT` (default `SALT_VERSION`).
+/// Env: the UpgradeProposal and DeployScript ones.
 contract PrepareUpgrade is UpgradeProposal {
     function _proxies(address deployer) internal view override returns (address[] memory proxies) {
         string[5] memory labels = [
@@ -26,35 +26,35 @@ contract PrepareUpgrade is UpgradeProposal {
             IntentCreate3.ROUTER_ALLOCATOR,
             IntentCreate3.ROUTER
         ];
-        address factory = vm.envAddress("CREATE3_FACTORY_ADDRESS");
-        string memory salt = vm.envOr("CONTRACT_SALT", SALT_VERSION);
+        address factory = create3Factory();
+        string memory salt = saltVersion();
         proxies = new address[](labels.length);
         for (uint256 i = 0; i < labels.length; i++) {
-            proxies[i] = IntentCreate3.predict(factory, deployer, labels[i], salt);
+            proxies[i] = Create3Label.predict(factory, deployer, labels[i], salt);
         }
     }
 
     function _newImplementation(uint256 index, address proxy) internal override returns (address) {
-        if (index == 0) return address(new Auction());
+        if (index == 0) return address(new IntentAuction(IntentAuction(proxy).intentRouter()));
         if (index == 1) {
-            SolverEscrow escrow = SolverEscrow(proxy);
-            // An implementation older than the WCOEN immutable has no getter: take it from the env.
-            address wcoen = vm.envOr("WCOEN_ADDRESS", address(0));
-            try escrow.WCOEN() returns (address current) {
-                wcoen = current;
-            } catch {}
-            return address(new SolverEscrow(address(escrow.COMPACT()), escrow.LOCK_TAG(), wcoen));
+            SolverEscrow escrow = SolverEscrow(payable(proxy));
+            return address(
+                new SolverEscrow(address(escrow.COMPACT()), escrow.LOCK_TAG(), escrow.WCOEN(), escrow.intentRouter())
+            );
         }
-        if (index == 2) return address(new SolverAllocator(address(SolverAllocator(proxy).COMPACT())));
+        if (index == 2) {
+            SolverAllocator allocator = SolverAllocator(proxy);
+            return address(new SolverAllocator(address(allocator.COMPACT()), allocator.arbiter()));
+        }
         if (index == 3) return address(new RouterAllocator(address(RouterAllocator(proxy).COMPACT())));
-        Router router = Router(proxy);
+        IntentRouter intentRouter = IntentRouter(proxy);
         return address(
-            new Router(
-                address(router.bridge()),
-                address(router.COMPACT()),
-                router.LOCK_TAG(),
-                address(router.SOLVER_ESCROW()),
-                address(router.AUCTION())
+            new IntentRouter(
+                address(intentRouter.bridge()),
+                address(intentRouter.COMPACT()),
+                intentRouter.LOCK_TAG(),
+                address(intentRouter.SOLVER_ESCROW()),
+                address(intentRouter.intentAuction())
             )
         );
     }

@@ -96,7 +96,7 @@ contract ERC7786BridgeTest is Test {
     function setUp() public {
         bridge = Proxies.bridge(owner, gw);
         vm.prank(owner);
-        bridge.registerRemoteBridge(_interop(sourceBridge));
+        bridge.setRemoteBridge(_interop(sourceBridge));
     }
 
     // --------------------------------------------------- helpers ---------------------------------------------------
@@ -151,8 +151,8 @@ contract ERC7786BridgeTest is Test {
         ERC7786RecipientMock recipient = new ERC7786RecipientMock(address(bridgeB));
 
         vm.startPrank(owner);
-        bridgeA.registerRemoteBridge(_interop(address(bridgeB)));
-        bridgeB.registerRemoteBridge(_interop(address(bridgeA)));
+        bridgeA.setRemoteBridge(_interop(address(bridgeB)));
+        bridgeB.setRemoteBridge(_interop(address(bridgeA)));
         vm.stopPrank();
 
         vm.recordLogs();
@@ -205,7 +205,7 @@ contract ERC7786BridgeTest is Test {
         AttrAwareGatewayMock gateway = new AttrAwareGatewayMock();
         ERC7786Bridge b = Proxies.bridge(owner, address(gateway));
         vm.prank(owner);
-        b.registerRemoteBridge(_interop(sourceBridge));
+        b.setRemoteBridge(_interop(sourceBridge));
 
         bytes[] memory attrs = new bytes[](1);
         attrs[0] = hex"12345678";
@@ -219,7 +219,7 @@ contract ERC7786BridgeTest is Test {
         AttrAwareGatewayMock gateway = new AttrAwareGatewayMock();
         ERC7786Bridge b = Proxies.bridge(owner, address(gateway));
         vm.prank(owner);
-        b.registerRemoteBridge(_interop(sourceBridge));
+        b.setRemoteBridge(_interop(sourceBridge));
 
         bytes[] memory attrs = new bytes[](1);
         attrs[0] = GasLimitAttribute.encode(500_000);
@@ -234,7 +234,7 @@ contract ERC7786BridgeTest is Test {
         GatewayMock gateway = new GatewayMock();
         ERC7786Bridge b = Proxies.bridge(owner, address(gateway));
         vm.prank(owner);
-        b.registerRemoteBridge(_interop(sourceBridge));
+        b.setRemoteBridge(_interop(sourceBridge));
 
         assertEq(b.quote(_interop(sourceBridge), "payload"), 4242, "bridge delegates quote to the active gateway");
     }
@@ -243,7 +243,7 @@ contract ERC7786BridgeTest is Test {
         AttrAwareGatewayMock gateway = new AttrAwareGatewayMock();
         ERC7786Bridge b = Proxies.bridge(owner, address(gateway));
         vm.prank(owner);
-        b.registerRemoteBridge(_interop(sourceBridge));
+        b.setRemoteBridge(_interop(sourceBridge));
 
         bytes[] memory attrs = new bytes[](1);
         attrs[0] = GasLimitAttribute.encode(500_000);
@@ -262,6 +262,24 @@ contract ERC7786BridgeTest is Test {
         ERC7786Bridge noGateway = Proxies.bridge(owner, address(0));
         vm.expectRevert(ERC7786Bridge.ERC7786BridgeGatewayNotSet.selector);
         noGateway.quote(_interop(sourceBridge), "payload");
+    }
+
+    // ============================================== uint32 chain ids ==============================================
+
+    function test_RevertWhen_ChainGatewayChainIdTooLarge() public {
+        uint256 chainId = uint256(type(uint32).max) + 1;
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(ERC7786Bridge.ERC7786BridgeChainIdTooLarge.selector, chainId));
+        bridge.setGateway(chainId, gw);
+    }
+
+    function test_SetRemoteBridge_EmitsChainIdAndInterop() public {
+        bytes memory interop = InteroperableAddress.formatEvmV1(1111, sourceBridge);
+        vm.expectEmit(true, false, false, true, address(bridge));
+        emit ERC7786Bridge.RemoteBridgeSet(1111, interop);
+        vm.prank(owner);
+        bridge.setRemoteBridge(interop);
+        assertEq(bridge.remoteBridge(interop), interop);
     }
 
     // =========================================== receiveMessage (inbound) ===========================================
@@ -394,8 +412,8 @@ contract ERC7786BridgeTest is Test {
         ERC7786Bridge b = Proxies.bridge(owner, address(gwDefault));
 
         vm.startPrank(owner);
-        b.registerRemoteBridge(InteroperableAddress.formatEvmV1(1111, address(b)));
-        b.registerRemoteBridge(InteroperableAddress.formatEvmV1(2222, address(b)));
+        b.setRemoteBridge(InteroperableAddress.formatEvmV1(1111, address(b)));
+        b.setRemoteBridge(InteroperableAddress.formatEvmV1(2222, address(b)));
         b.setGateway(uint256(1111), address(gwA));
         vm.stopPrank();
 
@@ -414,8 +432,8 @@ contract ERC7786BridgeTest is Test {
         ERC7786Bridge b = Proxies.bridge(owner, address(gwDefault));
 
         vm.startPrank(owner);
-        b.registerRemoteBridge(InteroperableAddress.formatEvmV1(1111, address(b)));
-        b.registerRemoteBridge(InteroperableAddress.formatEvmV1(2222, address(b)));
+        b.setRemoteBridge(InteroperableAddress.formatEvmV1(1111, address(b)));
+        b.setRemoteBridge(InteroperableAddress.formatEvmV1(2222, address(b)));
         b.setGateway(uint256(1111), address(gwA));
         vm.stopPrank();
 
@@ -428,7 +446,7 @@ contract ERC7786BridgeTest is Test {
         ERC7786RecipientMock recipient = new ERC7786RecipientMock(address(bridge));
 
         vm.startPrank(owner);
-        bridge.registerRemoteBridge(InteroperableAddress.formatEvmV1(1111, sourceBridge));
+        bridge.setRemoteBridge(InteroperableAddress.formatEvmV1(1111, sourceBridge));
         bridge.setGateway(uint256(1111), gwA);
         vm.stopPrank();
 
@@ -450,7 +468,7 @@ contract ERC7786BridgeTest is Test {
         ERC7786RecipientMock recipient = new ERC7786RecipientMock(address(bridge));
 
         vm.startPrank(owner);
-        bridge.registerRemoteBridge(InteroperableAddress.formatEvmV1(1111, sourceBridge));
+        bridge.setRemoteBridge(InteroperableAddress.formatEvmV1(1111, sourceBridge));
         bridge.setGateway(uint256(1111), gwA);
         vm.stopPrank();
 

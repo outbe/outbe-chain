@@ -3,6 +3,13 @@ pragma solidity 0.8.30;
 
 import {OnchainCrossChainOrder, ResolvedCrossChainOrder} from "./OrderTypes.sol";
 
+/// @dev `reason` of OrderSettlementIgnored and OrderRefundIgnored: the order is not open. It is
+///      already settled or refunded, or it is unknown.
+uint8 constant IGNORED_NOT_OPEN = 1;
+/// @dev `reason` of OrderSettlementIgnored and OrderRefundIgnored: the message did not come from
+///      the destination IntentRouter of the order.
+uint8 constant IGNORED_WRONG_SENDER = 2;
+
 /// @title IOriginSettler
 /// @notice Interface for settlement contracts on the origin chain
 interface IOriginSettler {
@@ -21,12 +28,13 @@ interface IOriginSettler {
     /// @param receiver The address of the order's input token receiver
     event Refunded(bytes32 orderId, address receiver);
 
-    /// @notice Emitted when a settle message does not apply: the order is not OPENED, or the message
-    ///         did not come from the order's destination settler. orderStatus tells which case.
-    event SettleSkipped(bytes32 indexed orderId);
+    /// @notice The IntentRouter did nothing with a settlement of `orderId`. `receiveId` is the hub
+    ///         message, zero for a same-chain settlement. `reason`: IGNORED_NOT_OPEN or IGNORED_WRONG_SENDER.
+    event OrderSettlementIgnored(bytes32 indexed orderId, bytes32 indexed receiveId, uint8 reason);
 
-    /// @notice Emitted when a refund message does not apply, for the same reasons as SettleSkipped
-    event RefundSkipped(bytes32 indexed orderId);
+    /// @notice The IntentRouter did nothing with a refund of `orderId`, for the reasons of
+    ///         OrderSettlementIgnored
+    event OrderRefundIgnored(bytes32 indexed orderId, bytes32 indexed receiveId, uint8 reason);
 
     // ============ Errors ============
 

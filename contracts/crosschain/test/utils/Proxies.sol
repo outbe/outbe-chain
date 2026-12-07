@@ -10,17 +10,19 @@ import {LayerZeroGatewayAdapter} from "src/adapters/LayerZeroGatewayAdapter.sol"
 /// @dev Deploys each contract behind an ERC1967 proxy, as the deploy scripts do.
 library Proxies {
     function bridge(address owner, address gateway) internal returns (ERC7786Bridge) {
-        bytes memory init = abi.encodeCall(ERC7786Bridge.initialize, (owner, gateway));
+        bytes memory init = abi.encodeCall(ERC7786Bridge.initialize, (owner, gateway, new bytes[](0)));
         return ERC7786Bridge(address(new ERC1967Proxy(address(new ERC7786Bridge()), init)));
     }
 
     function hyperlane(address mailbox, address owner) internal returns (HyperlaneGatewayAdapter) {
-        bytes memory init = abi.encodeCall(HyperlaneGatewayAdapter.initialize, (owner));
+        bytes memory init =
+            abi.encodeCall(HyperlaneGatewayAdapter.initialize, (owner, new HyperlaneGatewayAdapter.RemoteRouter[](0)));
         return HyperlaneGatewayAdapter(address(new ERC1967Proxy(address(new HyperlaneGatewayAdapter(mailbox)), init)));
     }
 
     function layerZero(address endpoint, address owner) internal returns (LayerZeroGatewayAdapter) {
-        bytes memory init = abi.encodeCall(LayerZeroGatewayAdapter.initialize, (owner));
+        bytes memory init =
+            abi.encodeCall(LayerZeroGatewayAdapter.initialize, (owner, new LayerZeroGatewayAdapter.RemotePeer[](0)));
         return LayerZeroGatewayAdapter(address(new ERC1967Proxy(address(new LayerZeroGatewayAdapter(endpoint)), init)));
     }
 }

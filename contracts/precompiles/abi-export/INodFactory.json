@@ -212,11 +212,6 @@
         "internalType": "address"
       },
       {
-        "name": "snapshotId",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
         "name": "amountCapMinor",
         "type": "uint256",
         "internalType": "uint256"
@@ -610,6 +605,11 @@
         "internalType": "string"
       }
     ]
+  },
+  {
+    "type": "error",
+    "name": "MetadosisLimitReached",
+    "inputs": []
   },
   {
     "type": "error",

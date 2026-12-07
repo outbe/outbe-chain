@@ -71,6 +71,9 @@ fn finish_day(
         contract.cleanup_tail.write(0)?;
     }
     contract.cleanup_next.clear(&day)?;
+    contract
+        .cleanup_count
+        .write(contract.cleanup_count.read()?.saturating_sub(1))?;
     for chain in outbe_intexfactory::targets::day_targets(storage, day)? {
         contract
             .clearing_gas

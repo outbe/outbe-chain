@@ -25,7 +25,7 @@ impl HyperlaneControllerContract<'_> {
                 Some(index) => {
                     self.target_index.write(domain, index)?;
                     self.emit(IHyperlaneController::TargetIndexSet {
-                        domain: *domain,
+                        chainId: *domain,
                         index,
                     })?;
                     let seed = self.delivery_seed(*domain, index)?;
@@ -37,7 +37,7 @@ impl HyperlaneControllerContract<'_> {
             if self.delivery_index.read(domain)? != delivery {
                 self.delivery_index.write(domain, delivery)?;
                 self.emit(IHyperlaneController::DeliveryIndexSet {
-                    domain: *domain,
+                    chainId: *domain,
                     index: delivery,
                 })?;
             }

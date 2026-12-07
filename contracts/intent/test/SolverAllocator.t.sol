@@ -17,15 +17,13 @@ contract SolverAllocatorTest is Test {
     address internal arbiterAddr;
     address internal solver;
 
-    event ArbiterSet(address indexed arbiter);
-
     function setUp() public {
         owner = address(this); // deployer = test contract
         arbiterAddr = makeAddr("arbiter");
         solver = makeAddr("solver");
 
         compact = new MockTheCompact();
-        allocator = Proxies.solverAllocator(address(compact), owner);
+        allocator = Proxies.solverAllocator(address(compact), owner, arbiterAddr);
     }
 
     // ============ constructor ============
@@ -34,31 +32,12 @@ contract SolverAllocatorTest is Test {
         assertEq(address(allocator.COMPACT()), address(compact));
         assertGt(uint256(allocator.ALLOCATOR_ID()), 0, "allocatorId > 0");
         assertEq(allocator.owner(), owner);
-        assertEq(allocator.arbiter(), address(0), "arbiter starts unset");
+        assertEq(allocator.arbiter(), arbiterAddr, "arbiter fixed at deploy");
     }
 
-    // ============ setArbiter ============
-
-    function test_setArbiter_works() public {
-        vm.expectEmit(true, false, false, false);
-        emit ArbiterSet(arbiterAddr);
-
-        allocator.setArbiter(arbiterAddr);
-
-        assertEq(allocator.arbiter(), arbiterAddr);
-    }
-
-    function test_setArbiter_onlyOwner_reverts() public {
-        vm.prank(solver);
-        vm.expectRevert(SolverAllocator.UnauthorizedOwner.selector);
-        allocator.setArbiter(arbiterAddr);
-    }
-
-    function test_setArbiter_alreadySet_reverts() public {
-        allocator.setArbiter(arbiterAddr);
-
-        vm.expectRevert(SolverAllocator.ArbiterAlreadySet.selector);
-        allocator.setArbiter(makeAddr("other"));
+    function test_constructor_zeroArbiter_reverts() public {
+        vm.expectRevert(SolverAllocator.ZeroArbiter.selector);
+        new SolverAllocator(address(compact), address(0));
     }
 
     // ============ attest ============
@@ -77,8 +56,6 @@ contract SolverAllocatorTest is Test {
     // ============ authorizeClaim ============
 
     function test_authorizeClaim_arbiter_works() public {
-        allocator.setArbiter(arbiterAddr);
-
         uint256[2][] memory idsAndAmounts = new uint256[2][](0);
 
         bytes4 result =
@@ -87,8 +64,6 @@ contract SolverAllocatorTest is Test {
     }
 
     function test_authorizeClaim_selfWithdraw_blocked() public {
-        allocator.setArbiter(arbiterAddr);
-
         uint256[2][] memory idsAndAmounts = new uint256[2][](0);
 
         // claimArbiter == sponsor (self-withdrawal) - now blocked
@@ -97,8 +72,6 @@ contract SolverAllocatorTest is Test {
     }
 
     function test_authorizeClaim_unauthorized_reverts() public {
-        allocator.setArbiter(arbiterAddr);
-
         address randomArbiter = makeAddr("random");
         uint256[2][] memory idsAndAmounts = new uint256[2][](0);
 

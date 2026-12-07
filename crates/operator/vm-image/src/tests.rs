@@ -20,13 +20,20 @@ fn pinned_dstack_rev_patches_and_app_compose_match_repository() {
     let root = repository_root().unwrap();
     assert_eq!(DSTACK_COMMIT.len(), 40);
     let patches = verify_pinned_patches(&root).unwrap();
-    assert_eq!(patches.len(), 4);
+    assert_eq!(patches.len(), 5);
     let patch_0004 = fs::read_to_string(
         root.join("deploy/outbe-vm/patches/0004-repro-build-load-and-env.patch"),
     )
     .unwrap();
     assert!(patch_0004.contains("--entrypoint /usr/bin/nice"));
     assert!(patch_0004.contains("-n 19 /usr/bin/ionice -c3 /usr/local/bin/dstack-mkosi-entrypoint"));
+    let patch_0005 = fs::read_to_string(
+        root.join("deploy/outbe-vm/patches/0005-repro-build-ownership-and-cleanup.patch"),
+    )
+    .unwrap();
+    assert!(patch_0005.contains("TARGET_UID=$(stat -c %u \"$OUT\")"));
+    assert!(patch_0005.contains("TARGET_GID=$(stat -c %g \"$OUT\")"));
+    assert!(patch_0005.contains("rm -rf \"$SRC/os/mkosi/mkosi.tools\""));
 
     let compose: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join("deploy/outbe-vm/app-compose.json")).unwrap())

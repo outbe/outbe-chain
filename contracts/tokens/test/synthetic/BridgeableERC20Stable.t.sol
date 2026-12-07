@@ -5,7 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {IERC7802} from "@openzeppelin/contracts/interfaces/draft-IERC7802.sol";
 
 import {BridgeableERC20} from "../../src/synthetic/BridgeableERC20.sol";
-import {ERC7786TokenBridge} from "../../src/ERC7786TokenBridge.sol";
+import {ERC20Router} from "../../src/ERC20Router.sol";
 import {IReferenceCurrency} from "../../src/interfaces/IReferenceCurrency.sol";
 import {BridgeableERC20Stable} from "../../src/synthetic/BridgeableERC20Stable.sol";
 import {BridgeableERC20} from "../../src/synthetic/BridgeableERC20.sol";
@@ -16,7 +16,7 @@ contract BridgeableERC20StableTest is Test {
     uint16 internal constant USD = 840;
 
     MockERC7786Bridge internal gateway;
-    ERC7786TokenBridge internal tokenBridge;
+    ERC20Router internal tokenBridge;
     BridgeableERC20Stable internal token;
 
     function setUp() public {
@@ -26,9 +26,9 @@ contract BridgeableERC20StableTest is Test {
         tokenBridge = TokenBridgeProxy.deploy(
             address(token),
             address(gateway),
-            ERC7786TokenBridge.TokenBridgeMode.BurnMint,
+            ERC20Router.TokenBridgeMode.BurnMint,
             address(this),
-            new ERC7786TokenBridge.Peer[](0)
+            new ERC20Router.RemoteRouter[](0)
         );
     }
 

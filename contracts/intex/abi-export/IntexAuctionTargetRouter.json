@@ -109,7 +109,7 @@
       {
         "name": "",
         "type": "address",
-        "internalType": "contract IERC7786TokenBridge"
+        "internalType": "contract IERC20Router"
       }
     ],
     "stateMutability": "view"
@@ -958,6 +958,27 @@
         "name": "packedBids",
         "type": "uint256",
         "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "IntexAuctionBidsSendOutOfGas",
+    "inputs": [
+      {
+        "name": "emissionDay",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "nextPage",
+        "type": "uint16",
+        "internalType": "uint16"
+      },
+      {
+        "name": "totalPages",
+        "type": "uint16",
+        "internalType": "uint16"
       }
     ]
   },

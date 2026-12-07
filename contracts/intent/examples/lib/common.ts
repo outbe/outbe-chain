@@ -1,6 +1,6 @@
 import { ethers, Provider, JsonRpcProvider } from 'ethers';
-import { ERC20__factory, Router__factory } from '../typechain';
-import type { Router } from '../typechain';
+import { ERC20__factory, IntentRouter__factory } from '../typechain';
+import type { IntentRouter as Router } from '../typechain';
 import { chains, nativeDecimalsByChainId, ROUTER } from '../config';
 import * as OrderEncoder from './OrderEncoder';
 

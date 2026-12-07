@@ -1,7 +1,7 @@
 import { ethers, JsonRpcProvider } from 'ethers';
 import { chains, privateKey, ROUTER, QUERY_BLOCKS_BACK } from '../config';
-import { Router__factory } from '../typechain';
-import type { OnchainCrossChainOrderStruct } from '../typechain/Router';
+import { IntentRouter__factory } from '../typechain';
+import type { OnchainCrossChainOrderStruct } from '../typechain/IntentRouter';
 import * as OrderEncoder from '../lib/OrderEncoder';
 import { estimateGasWithBuffer, calculateRefundFee } from '../lib/gasEstimation';
 import { queryEventsWithChunking } from '../lib/eventQuery';
@@ -30,8 +30,8 @@ async function main() {
   const wallet = new ethers.Wallet(privateKey!, provider);
   const destWallet = new ethers.Wallet(privateKey!, destProvider);
 
-  const router = Router__factory.connect(ROUTER, wallet);
-  const destRouter = Router__factory.connect(ROUTER, destWallet);
+  const router = IntentRouter__factory.connect(ROUTER, wallet);
+  const destRouter = IntentRouter__factory.connect(ROUTER, destWallet);
 
   const blockInfo = await provider.getBlock('latest');
   const currentBlock = await provider.getBlockNumber();

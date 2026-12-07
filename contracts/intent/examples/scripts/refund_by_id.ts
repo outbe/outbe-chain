@@ -1,7 +1,7 @@
 import { ethers, JsonRpcProvider } from 'ethers';
 import { chains, privateKey, ROUTER } from '../config';
-import { Router__factory } from '../typechain';
-import type { OnchainCrossChainOrderStruct } from '../typechain/Router';
+import { IntentRouter__factory } from '../typechain';
+import type { OnchainCrossChainOrderStruct } from '../typechain/IntentRouter';
 import * as OrderEncoder from '../lib/OrderEncoder';
 import { estimateGasWithBuffer, calculateRefundFee } from '../lib/gasEstimation';
 import { getProviderByDomain, getOrderData } from '../lib/common';
@@ -27,7 +27,7 @@ async function main() {
   const origin = chains[originChain];
   const provider = new JsonRpcProvider(origin.rpc);
   const wallet = new ethers.Wallet(privateKey!, provider);
-  const router = Router__factory.connect(ROUTER, wallet);
+  const router = IntentRouter__factory.connect(ROUTER, wallet);
 
   // Read order data from on-chain storage
   const blockInfo = await provider.getBlock('latest');
@@ -36,7 +36,7 @@ async function main() {
   // Destination chain
   const destProvider = getProviderByDomain(orderData.destinationDomain);
   const destWallet = new ethers.Wallet(privateKey!, destProvider);
-  const destRouter = Router__factory.connect(ROUTER, destWallet);
+  const destRouter = IntentRouter__factory.connect(ROUTER, destWallet);
 
   console.log(`  User:     ${orderData.sender}`);
   console.log(`  Amount In:  ${ethers.formatEther(orderData.amountIn)}`);

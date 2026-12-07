@@ -164,8 +164,6 @@ pub enum SettlementError {
     Rounding(#[source] outbe_core_common::settlement::RoundingError),
     #[error("oracle nominal unavailable")]
     OracleUnavailable,
-    #[error("VWAP snapshot {authorized:#x} does not match the required {required:#x}")]
-    SnapshotMismatch { authorized: U256, required: U256 },
     #[error("settlement token moved an unexpected amount")]
     AmountMismatch,
     #[error("payer allowance or balance is below the amount cap")]
@@ -195,13 +193,6 @@ impl From<SettlementError> for PrecompileError {
                 reason: reason.to_string(),
             }),
             SettlementError::OracleUnavailable => revert_with(I::OracleUnavailable {}),
-            SettlementError::SnapshotMismatch {
-                authorized,
-                required,
-            } => revert_with(I::SnapshotMismatch {
-                authorized,
-                required,
-            }),
             SettlementError::AmountMismatch => revert_with(I::AmountMismatch {}),
             SettlementError::InsufficientFunds => revert_with(I::InsufficientFunds {}),
             SettlementError::CostAboveCap => revert_with(I::CostAboveCap {}),

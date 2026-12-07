@@ -2,24 +2,30 @@
 //!
 //! Ported from hyperlane-monorepo `agents-v3.0.0`,
 //! `rust/main/agents/validator/src/submit.rs` (Apache-2.0, see
-//! `LICENSE-APACHE`): the latest-first order of
-//! `consensus_checkpoint_submitter` and `checkpoint_history_submitter`, the
-//! reorg halt of `verify_checkpoint` and `persist_reorg_guard`, the shared halt
-//! of `unless_reorg`, and the "never sign a second value" check of
-//! `sign_and_submit_checkpoint`. Changes: the store replaces the checkpoint
-//! syncer, a halt stops one domain and the process continues, the reorg
-//! reporter is a log line in `sync/mod.rs`.
+//! `LICENSE-APACHE`): the reorg halt of `verify_checkpoint` and
+//! `persist_reorg_guard`, the shared halt of `unless_reorg`, and the "never
+//! sign a second value" check of `sign_and_submit_checkpoint`. Changes: the
+//! store replaces the checkpoint syncer, a halt stops one domain and the
+//! process continues, the reorg reporter is a log line in `sync/mod.rs`.
 //!
-//! Order: the live loop commits all leaves of a verified batch, the cursor
-//! and the signed checkpoint of the last leaf in one transaction. The backfill
-//! worker then signs every earlier index that has a leaf but no checkpoint.
+//! Order: one task for each domain. It commits all leaves of a verified
+//! batch, the cursor and the signed checkpoint of the last leaf in one
+//! transaction. Then it signs every earlier index that has a leaf but no
+//! checkpoint, and only then reads the next batch. It also signs the stored
+//! leaves before the first read, so a stop between the two steps leaves no
+//! index without a checkpoint.
+//!
+//! Upstream signs the history in a second task (`checkpoint_history_submitter`)
+//! because each checkpoint is a slow write to remote storage. Here a
+//! signature is a local write of about 50 µs. The read of the leaves from
+//! the RPC takes most of the time, and a second task does not make it shorter.
 //!
 //! Key rotation follows `sign_and_submit_checkpoint`: a stored checkpoint of
 //! another key is signed again. Here only the signature may differ, the value
 //! must be the same.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use alloy_eips::BlockId;
@@ -29,7 +35,6 @@ use alloy_signer_local::PrivateKeySigner;
 use alloy_sol_types::SolCall;
 use eyre::Result;
 use tokio::sync::Notify;
-use tokio::task::JoinSet;
 use tracing::{error, info, warn};
 
 use crate::abi::IHyperlaneController;
@@ -42,13 +47,12 @@ use crate::store::{Leaf, Meta, SignedRoot, Store};
 use crate::sync::{wait_next, DomainSync, Origin, Tick, VerifiedBatch};
 use crate::validator::liveness::HYPERLANE_CONTROLLER_ADDRESS;
 
-/// Leaves per backfill transaction.
-const BACKFILL_PAGE: usize = 1000;
+/// Leaves per signing transaction.
+const SIGN_PAGE: usize = 1000;
 /// Pause before the next try after a store error.
 const RETRY_INTERVAL: Duration = Duration::from_secs(5);
 
-/// Signing state of one origin domain. The live loop and the backfill worker
-/// share it, and with it the halt.
+/// Signing state of one origin domain.
 pub struct DomainSigner {
     origin: Origin,
     store: Arc<Store>,
@@ -63,8 +67,9 @@ pub struct DomainSigner {
     /// The store has the newest leaf of the origin chain. See
     /// [`DomainSync::caught_up`].
     synced: AtomicBool,
-    /// Wakes the backfill worker after a commit or a halt.
-    wake: Notify,
+    /// The tree of every stored leaf before the next page of
+    /// [`Self::sign_page`]. `None` until the first page.
+    tree: Mutex<Option<IncrementalMerkle>>,
 }
 
 impl DomainSigner {
@@ -80,7 +85,7 @@ impl DomainSigner {
             head: AtomicU64::new(0),
             scanned: AtomicU64::new(0),
             synced: AtomicBool::new(false),
-            wake: Notify::new(),
+            tree: Mutex::new(None),
         })
     }
 
@@ -120,9 +125,8 @@ impl DomainSigner {
         self.synced.load(Ordering::Relaxed)
     }
 
-    /// Syncs, signs and backfills the domain until a reorg halts it. A domain
-    /// with a stored reorg flag does not start. Dropping this future also
-    /// stops the backfill.
+    /// Syncs and signs the domain until a reorg halts it. A domain with a
+    /// stored reorg flag does not start.
     pub async fn run(self: Arc<Self>, config: OriginConfig, ws_wake: Option<Arc<Notify>>) {
         let domain = self.domain();
         if self.halted() {
@@ -132,11 +136,14 @@ impl DomainSigner {
             );
             return;
         }
-        let mut backfill = JoinSet::new();
-        backfill.spawn(self.clone().backfill());
         let interval = Duration::from_secs(config.interval_secs);
         let mut sync = None;
         while !self.halted() {
+            // Before each read: every stored leaf has a checkpoint. This
+            // covers a start, a key rotation and an earlier failed write.
+            if !self.stored_leaves_signed().await {
+                continue;
+            }
             if sync.is_none() {
                 sync = DomainSync::new(self.origin.clone(), &config, self.store.clone())
                     .inspect_err(|error| warn!(domain, %error, "sync start failed"))
@@ -148,26 +155,8 @@ impl DomainSigner {
                 let (head, scanned) = s.progress();
                 self.head.store(head, Ordering::Relaxed);
                 self.scanned.store(scanned, Ordering::Relaxed);
-                match tick {
-                    Ok(Tick::Batch(batch)) => {
-                        if let Err(error) = self.commit(&batch).await {
-                            // The sync state may be ahead of the store.
-                            warn!(domain, %error, "commit failed; the sync starts again from the store");
-                            sync = None;
-                        }
-                    }
-                    Ok(Tick::Idle) => {}
-                    Ok(Tick::Reorg {
-                        index,
-                        local,
-                        observed,
-                    }) => {
-                        self.halt(format!(
-                            "index {index}: the origin chain has {observed}, the local history has {local}"
-                        ))
-                        .await
-                    }
-                    Err(error) => warn!(domain, %error, "sync tick failed"),
+                if !self.apply(tick).await {
+                    sync = None;
                 }
             }
             // After the commit: the leaves of the batch are in the store.
@@ -177,8 +166,7 @@ impl DomainSigner {
                 wait_next(interval, ws_wake.as_deref()).await;
             }
         }
-        let _ = backfill.join_next().await;
-        error!(domain, "domain halted: signing and backfill stopped");
+        error!(domain, "domain halted: signing stopped");
     }
 
     fn value(&self, index: u32, root: B256, message_id: B256) -> CheckpointWithMessageId {
@@ -205,8 +193,9 @@ impl DomainSigner {
     }
 
     /// Commits the leaves and the cursor of `batch`, and the signed
-    /// checkpoint of its last leaf, in one transaction. Then wakes the
-    /// backfill for the other leaves.
+    /// checkpoint of its last leaf, in one transaction. Then signs the other
+    /// leaves. The root of the last leaf comes from the endpoint vote, so
+    /// [`Self::sign_page`] compares its own root with it.
     pub async fn commit(&self, batch: &VerifiedBatch) -> Result<()> {
         if self.halted() {
             return Err(SignerError::Halted(self.domain()).into());
@@ -236,51 +225,80 @@ impl DomainSigner {
             self.halt_on_conflict(&error).await;
             return Err(error);
         }
-        self.wake.notify_one();
-        Ok(())
+        self.sign_stored().await
     }
 
-    /// Signs every stored leaf without a checkpoint, in index order, until
-    /// the domain halts. Wakes after each commit.
-    async fn backfill(self: Arc<Self>) {
-        let mut tree = None;
-        while !self.halted() {
-            let me = self.clone();
-            let (next, result) = tokio::task::spawn_blocking(move || {
-                let result = me.backfill_page(&mut tree);
-                (tree, result)
-            })
-            .await
-            .expect("backfill page panicked");
-            tree = next;
-            match result {
-                Ok(true) => {}
-                Ok(false) => self.wake.notified().await,
+    /// Uses the result of one sync tick: commits a batch, halts on a reorg.
+    /// False: the commit failed. The sync state may be ahead of the store, so
+    /// the sync must start again from the store.
+    async fn apply(&self, tick: Result<Tick>) -> bool {
+        let domain = self.domain();
+        match tick {
+            Ok(Tick::Batch(batch)) => {
+                if let Err(error) = self.commit(&batch).await {
+                    warn!(domain, %error, "commit failed; the sync starts again from the store");
+                    return false;
+                }
+            }
+            Ok(Tick::Idle) => {}
+            Ok(Tick::Reorg {
+                index,
+                local,
+                observed,
+            }) => {
+                self.halt(format!(
+                    "index {index}: the origin chain has {observed}, the local history has {local}"
+                ))
+                .await
+            }
+            Err(error) => warn!(domain, %error, "sync tick failed"),
+        }
+        true
+    }
+
+    /// Signs the stored leaves. False after an error: it waits, and the
+    /// caller tries again.
+    async fn stored_leaves_signed(&self) -> bool {
+        let Err(error) = self.sign_stored().await else {
+            return true;
+        };
+        warn!(domain = self.domain(), %error, "signing of the stored leaves failed");
+        tokio::time::sleep(RETRY_INTERVAL).await;
+        false
+    }
+
+    /// Signs every stored leaf without a checkpoint, in index order. A
+    /// conflict halts the domain.
+    async fn sign_stored(&self) -> Result<()> {
+        loop {
+            match self.sign_page() {
+                // ponytail: a full page holds the runtime thread for about
+                // 50 ms; move it to spawn_blocking if other tasks wait.
+                Ok(true) => tokio::task::yield_now().await,
+                Ok(false) => return Ok(()),
                 Err(error) => {
-                    warn!(domain = self.domain(), %error, "backfill failed");
                     self.halt_on_conflict(&error).await;
-                    if !self.halted() {
-                        tokio::time::sleep(RETRY_INTERVAL).await;
-                    }
+                    return Err(error);
                 }
             }
         }
     }
 
-    /// Signs and stores one page of unsigned leaves after `tree`. Returns true
-    /// when more leaves may follow. `tree` holds every leaf before the page.
-    /// It is built once, from the stored leaves before the first unsigned
-    /// index, and moves only after a successful write.
+    /// Signs and stores one page of unsigned leaves after the tree. Returns
+    /// true when more leaves may follow. The tree holds every leaf before the
+    /// page. It is built once, from the stored leaves before the first
+    /// unsigned index, and moves only after a successful write.
     ///
     /// Until a key completes one pass, the pass starts at index 0 and signs
     /// again each stored checkpoint of another key (`Meta::Signer`).
-    fn backfill_page(&self, tree: &mut Option<IncrementalMerkle>) -> Result<bool> {
+    fn sign_page(&self) -> Result<bool> {
+        let mut tree = self.tree.lock().expect("signing tree lock");
         let domain = self.domain();
         let me = self.key.address();
         // ponytail: a pass after a key change recovers every stored signature
         // (about 50 µs each, minutes for millions); a rotation is rare.
         let resign = self.store.meta(domain, Meta::Signer)?.as_deref() != Some(me.as_slice());
-        let mut next = match tree {
+        let mut next = match &*tree {
             Some(tree) => tree.clone(),
             None => {
                 let first = if resign {
@@ -294,14 +312,14 @@ impl DomainSigner {
                 let mut rebuilt = IncrementalMerkle::default();
                 self.store
                     .for_each_leaf(domain, first, |_, leaf| rebuilt.ingest(leaf.message_id))?;
-                info!(domain, first_unsigned = first, "backfill starts");
+                info!(domain, first_unsigned = first, "signing starts");
                 *tree = Some(rebuilt.clone());
                 rebuilt
             }
         };
         let page = self
             .store
-            .leaves_from(domain, next.count() as u32, BACKFILL_PAGE)?;
+            .leaves_from(domain, next.count() as u32, SIGN_PAGE)?;
         let mut signed = Vec::new();
         let mut resigned = Vec::new();
         for (index, leaf, stored) in &page {
@@ -316,8 +334,8 @@ impl DomainSigner {
                 {
                     resigned.push((*index, self.sign(*index, root, leaf.message_id)?))
                 }
-                // Already signed with this value (the live loop signs the
-                // last leaf of each batch): keep it.
+                // Already signed with this value (`commit` signs the last
+                // leaf of each batch): keep it.
                 Some(stored) if stored.root == root => {}
                 // Never sign a second value for a signed index.
                 Some(stored) => {
@@ -332,10 +350,6 @@ impl DomainSigner {
                 None => signed.push((*index, self.sign(*index, root, leaf.message_id)?)),
             }
         }
-        // A halt drops the pending writes.
-        if self.halted() {
-            return Ok(false);
-        }
         self.store.put_checkpoints(domain, &signed)?;
         if !resigned.is_empty() {
             warn!(
@@ -346,7 +360,7 @@ impl DomainSigner {
             self.store.resign_checkpoints(domain, &resigned)?;
         }
         *tree = Some(next);
-        let more = page.len() == BACKFILL_PAGE;
+        let more = page.len() == SIGN_PAGE;
         if !more && resign {
             self.store.set_meta(domain, Meta::Signer, me.as_slice())?;
         }
@@ -354,7 +368,7 @@ impl DomainSigner {
     }
 
     /// Halts on a conflict of the store (`CheckpointConflict`) or of the
-    /// backfill (`RootConflict`). Other errors do not halt.
+    /// signing pass (`RootConflict`). Other errors do not halt.
     async fn halt_on_conflict(&self, error: &eyre::Report) {
         let conflict = match (
             error.downcast_ref::<StoreError>(),
@@ -367,11 +381,10 @@ impl DomainSigner {
         self.halt(conflict).await;
     }
 
-    /// Stops signing and backfill of this domain, then writes the reorg flag.
+    /// Stops signing of this domain, then writes the reorg flag.
     /// It retries until the flag is durable, so a restart cannot sign again.
     async fn halt(&self, reason: String) {
         self.halted.store(true, Ordering::Release);
-        self.wake.notify_one();
         let domain = self.domain();
         error!(
             domain,
@@ -513,9 +526,8 @@ mod tests {
         }
     }
 
-    fn backfill_all(signer: &DomainSigner) {
-        let mut tree = None;
-        while signer.backfill_page(&mut tree).unwrap() {}
+    fn sign_all(signer: &DomainSigner) {
+        while signer.sign_page().unwrap() {}
     }
 
     /// Every stored checkpoint recovers to the key and has the root of an
@@ -544,7 +556,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn batch_then_backfill_signs_every_index() {
+    async fn a_batch_signs_every_index() {
         let (domain, hook, ids, v) = testnet();
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(dir.path()).unwrap());
@@ -557,14 +569,14 @@ mod tests {
         assert_eq!(store.leaf_count(domain).unwrap(), 30);
         assert_eq!(store.cursor(domain).unwrap(), Some(100));
         assert_eq!(store.latest_checkpoint_index(domain).unwrap(), Some(29));
-        assert_eq!(store.first_unsigned_index(domain).unwrap(), Some(0));
+        assert_all_signed(&store, domain, hook, &ids[..30]);
 
-        backfill_all(&signer);
+        // A batch after a pass that found nothing to sign: `commit` alone
+        // signs every index of the batch, not only the last one.
         signer
             .commit(&batch(domain, &ids[..30], &ids[30..], 200))
             .await
             .unwrap();
-        backfill_all(&signer);
         assert_all_signed(&store, domain, hook, &ids);
 
         // The roots at the checkpoints of the testnet validators are equal.
@@ -576,7 +588,7 @@ mod tests {
     }
 
     #[test]
-    fn backfill_resumes_and_skips_same_values() {
+    fn signing_resumes_and_skips_same_values() {
         let (domain, hook, ids, _) = testnet();
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(dir.path()).unwrap());
@@ -608,14 +620,17 @@ mod tests {
 
         // A new signer resumes at index 20 and keeps index 25.
         let signer = DomainSigner::new(origin(domain, hook), store.clone(), key()).unwrap();
-        backfill_all(&signer);
+        sign_all(&signer);
         assert_all_signed(&store, domain, hook, &ids);
         assert_eq!(store.checkpoint(domain, 25).unwrap(), kept);
 
         // A replay over signed indexes with the same values writes nothing.
-        let mut tree = Some(IncrementalMerkle::default());
-        assert!(!signer.backfill_page(&mut tree).unwrap());
-        assert_eq!(tree.unwrap().count(), ids.len());
+        *signer.tree.lock().unwrap() = Some(IncrementalMerkle::default());
+        assert!(!signer.sign_page().unwrap());
+        assert_eq!(
+            signer.tree.lock().unwrap().as_ref().unwrap().count(),
+            ids.len()
+        );
         assert!(!signer.halted());
     }
 
@@ -627,12 +642,11 @@ mod tests {
         let old_key = PrivateKeySigner::from_bytes(&B256::repeat_byte(3)).unwrap();
         let old = DomainSigner::new(origin(domain, hook), store.clone(), old_key).unwrap();
         old.commit(&batch(domain, &[], &ids, 100)).await.unwrap();
-        backfill_all(&old);
         assert_eq!(store.first_unsigned_index(domain).unwrap(), None);
 
         // Same values, new key: every index is signed again with the new key.
         let new = DomainSigner::new(origin(domain, hook), store.clone(), key()).unwrap();
-        backfill_all(&new);
+        sign_all(&new);
         assert_all_signed(&store, domain, hook, &ids);
         assert_eq!(
             store.meta(domain, Meta::Signer).unwrap().as_deref(),
@@ -664,13 +678,10 @@ mod tests {
         store
             .commit_batch(domain, &leaves, &[(2, wrong)], 1)
             .unwrap();
-        let signer =
-            Arc::new(DomainSigner::new(origin(domain, hook), store.clone(), key()).unwrap());
+        let signer = DomainSigner::new(origin(domain, hook), store.clone(), key()).unwrap();
 
-        // The backfill stops by itself and writes nothing of the page.
-        tokio::time::timeout(Duration::from_secs(10), signer.clone().backfill())
-            .await
-            .expect("backfill stops");
+        // The signing pass halts the domain and writes nothing of the page.
+        assert!(signer.sign_stored().await.is_err());
         assert!(signer.halted());
         let flag = store.meta(domain, Meta::ReorgFlag).unwrap().unwrap();
         assert!(String::from_utf8(flag)
@@ -730,7 +741,7 @@ mod tests {
             Arc::new(DomainSigner::new(origin(5, Address::ZERO), store.clone(), key()).unwrap());
         let run = tokio::spawn(signer.clone().run(config, None));
 
-        // The first tick commits 3 leaves. The backfill signs 0 and 1.
+        // The first tick commits 3 leaves and signs them.
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         while store.first_unsigned_index(5).unwrap().is_some() || store.leaf_count(5).unwrap() < 3 {
             assert!(tokio::time::Instant::now() < deadline, "not signed in time");
@@ -751,7 +762,6 @@ mod tests {
         // Another domain on the same store keeps signing.
         let other = DomainSigner::new(origin(6, Address::ZERO), store.clone(), key()).unwrap();
         other.commit(&batch(6, &[], &ids, 7)).await.unwrap();
-        backfill_all(&other);
         assert_all_signed(&store, 6, Address::ZERO, &ids);
         assert_eq!(store.meta(6, Meta::ReorgFlag).unwrap(), None);
     }

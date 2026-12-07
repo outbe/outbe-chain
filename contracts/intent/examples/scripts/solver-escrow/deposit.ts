@@ -1,6 +1,6 @@
 import { ethers, Contract, JsonRpcProvider, Wallet, parseUnits, formatUnits } from 'ethers';
 import { chains, privateKey, ROUTER } from '../../config';
-import { Router__factory, SolverEscrow__factory, ERC20__factory } from '../../typechain';
+import { IntentRouter__factory, SolverEscrow__factory, ERC20__factory } from '../../typechain';
 import { getTokenDecimals, getTokenSymbol, isNativeToken } from '../../lib/common';
 
 const COMPACT_ABI = [
@@ -38,7 +38,7 @@ async function main() {
   const userAddress = await wallet.getAddress();
 
   // Get escrow address from router
-  const router = Router__factory.connect(ROUTER, provider);
+  const router = IntentRouter__factory.connect(ROUTER, provider);
   const escrowAddress = await router.SOLVER_ESCROW();
   if (escrowAddress === ethers.ZeroAddress) {
     console.error('SolverEscrow not configured on router', ROUTER);
@@ -85,15 +85,15 @@ async function main() {
 
   console.log('Depositing...');
   const tx = native
-    ? await escrow.deposit(ethers.ZeroAddress, 0, { value: amount })
-    : await escrow.deposit(token, amount);
+    ? await escrow.depositCollateral(ethers.ZeroAddress, 0, { value: amount })
+    : await escrow.depositCollateral(token, amount);
 
   const receipt = await tx.wait();
 
-  // Parse Deposited event
+  // Parse CollateralDeposited event
   const log = receipt!.logs
     .map((l) => { try { return escrow.interface.parseLog(l); } catch { return null; } })
-    .find((e) => e?.name === 'Deposited');
+    .find((e) => e?.name === 'CollateralDeposited');
 
   console.log('\nDeposit successful!');
   console.log(`  Tx:     ${receipt!.hash}`);
@@ -102,7 +102,7 @@ async function main() {
   }
 
   // Show updated balance
-  const balance = await escrow.getBalance(userAddress, token);
+  const balance = await escrow.balance(userAddress, token);
   console.log(`\n  Balance after:`);
   console.log(`    Total:     ${formatUnits(balance.total, decimals)} ${symbol}`);
   console.log(`    Locked:    ${formatUnits(balance.locked, decimals)} ${symbol}`);

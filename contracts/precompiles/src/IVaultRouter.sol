@@ -51,7 +51,6 @@ interface IVaultRouter {
     error AssetIsoCode();
     error Rounding(string reason);
     error OracleUnavailable();
-    error SnapshotMismatch(uint256 authorized, uint256 required);
     error AmountMismatch();
     error InsufficientFunds();
     error CostAboveCap();

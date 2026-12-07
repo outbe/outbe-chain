@@ -544,6 +544,11 @@ fn the_auction_starts_live_at_00_00_and_takes_its_brief_at_12_00() {
     use outbe_system_common::addresses::DESIS_ADDRESS;
     let day = outbe_system_common::time::EmissionDate::new(20_240_101);
     let mut storage = started_cycle();
+    // The start sends through the bridge, which answers with a message id.
+    storage.stub_sub_call_at(
+        outbe_system_common::addresses::CROSSCHAIN_BRIDGE_ADDRESS,
+        alloy_primitives::Bytes::from(vec![0u8; 32]),
+    );
     storage.enter(|handle| {
         let (_, index) = outbe_oracle::api::require_coen_pair(handle.clone(), 840).unwrap();
         let oracle = OracleContract::new(handle);

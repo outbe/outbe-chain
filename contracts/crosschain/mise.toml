@@ -32,53 +32,32 @@ rm -rf ./out ./build ./cache
 
 # Deploy tasks load NETWORK and other vars from an env file (default .env; override with ENV_FILE=...).
 
-[tasks.deploy-adapters]
-description = "Deploy gateway adapters (LZ and/or Hyperlane, per env) via CREATE3"
+[tasks.predict-addresses]
+description = "Print the CREATE3 address of every hub proxy for the current salt"
 run = '''
 set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
-forge script script/1_DeployAdapters.s.sol:DeployAdapters --rpc-url "$NETWORK" --broadcast --verify --slow --legacy -vvv
-'''
-
-[tasks.deploy-bridge]
-description = "Deploy ERC7786Bridge with the active gateway (CREATE3)"
-run = '''
-set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
-forge script script/2_DeployBridge.s.sol:DeployBridge --rpc-url "$NETWORK" --broadcast --verify --slow --legacy -vvv
-'''
-
-[tasks.configure-bridge]
-description = "Wire remote bridges + adapter peers (per REMOTE_CHAIN_IDS / REMOTE_EIDS)"
-run = '''
-set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
-forge script script/3_ConfigureBridge.s.sol:ConfigureBridge --rpc-url "$NETWORK" --broadcast --slow --legacy -vvv --skip-simulation
-'''
-
-[tasks.hand-over]
-description = "Give the bridge and the adapters to governance (run last; deploy-all runs it unless KEEP_DEPLOYER_AS_OWNER=true)"
-run = '''
-set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
-forge script script/4_HandOver.s.sol:HandOver --rpc-url "$NETWORK" --broadcast --slow --legacy -vvv --skip-simulation
+forge script script/PredictAddresses.s.sol:PredictAddresses --rpc-url "$NETWORK" -vvv
 '''
 
 [tasks.deploy-all]
-description = "Deploy the whole hub (adapters + bridge) on one chain"
+description = "Deploy the whole hub (adapters + bridge) on one chain, owned by governance"
 run = '''
 set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
 forge script script/DeployAll.s.sol:DeployAll --rpc-url "$NETWORK" --broadcast --slow --legacy -vvv --skip-simulation
 '''
 
 [tasks.switch-gateway]
-description = "Switch the bridge active gateway / protocol (ACTIVE_GATEWAY=lz|hyperlane)"
+description = "Print the vote that switches the bridge active gateway (ACTIVE_GATEWAY=lz|hyperlane)"
 run = '''
 set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
-forge script script/SwitchGateway.s.sol:SwitchGateway --rpc-url "$NETWORK" --broadcast --slow --legacy -vvv --skip-simulation
+forge script script/SwitchGateway.s.sol:SwitchGateway --rpc-url "$NETWORK" -vvv
 '''
 
 # LayerZero-only maintenance: skip a stuck inbound nonce on the adapter so it stops blocking later messages.
 # ADAPTER and its endpoint are read from the bridge (getGateway -> adapter -> endpoint); only SRC_EID is required.
 # Sender defaults to the same-address peer adapter; NONCE defaults to inboundNonce+1.
 # DESTRUCTIVE: skip drops the targeted nonce - if the pathway is not actually stuck it skips the next real message.
-# Run by the adapter's LZ delegate. After hand-over the delegate is governance, so this needs a proposal.
+# Run by the adapter's LZ delegate. The delegate is governance, so this needs a proposal.
 [tasks.clear-lz-nonce]
 description = "Skip a stuck inbound LZ nonce (BRIDGE_ADDRESS + SRC_EID; opt SRC_SENDER, NONCE). DESTRUCTIVE."
 run = '''

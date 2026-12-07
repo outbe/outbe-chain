@@ -531,8 +531,6 @@ fn system_txs_block2(
         SystemTx::BeginBlock { step_index: 6 },
         SystemTx::BeginBlock { step_index: 7 },
         SystemTx::BeginBlock { step_index: 8 },
-        SystemTx::BeginBlock { step_index: 9 },
-        SystemTx::BeginBlock { step_index: 10 },
     ];
     let mut transactions = begin_inputs
         .into_iter()

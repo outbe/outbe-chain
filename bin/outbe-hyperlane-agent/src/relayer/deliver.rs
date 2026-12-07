@@ -1,5 +1,5 @@
 //! Delivery of one message: the reads on the destination chain, the metadata
-//! for the multisig ISM and the `process` transaction.
+//! for the multisig ISM and the `deliver` transaction to the HyperlaneRelay.
 //!
 //! The flow follows hyperlane-monorepo `agents-v3.0.0`,
 //! `rust/main/agents/relayer/src/msg/pending_message.rs` and
@@ -8,29 +8,52 @@
 //! `rust/main/chains/hyperlane-ethereum/src/tx.rs`. Changes:
 //! - Only the message-id multisig ISM, also behind routing ISMs.
 //! - No cache of the contract reads.
-//! - One transaction at a time for each chain, no batch.
-//! - No gas price escalation and no gas payment check.
+//! - The relayer does not call `Mailbox.process`. It sends every message to
+//!   the HyperlaneRelay of the destination chain, and that contract calls
+//!   the Mailbox. The contract emits an event for each message, and the
+//!   delivery check of the liveness reads the events.
+//! - The relayer sends and does not wait for the receipt, so more than one
+//!   transaction of the key can be in the pool. The next look reads `delivered`. The nonce
+//!   comes from the node: there is no local nonce state. The relayer reads
+//!   for more than one message at the same time, so the order of the sends
+//!   is not always the order of the messages.
+//! - No gas price escalation of a delivery. A delivery that is not in a
+//!   block after one turn is cancelled: the next relayer has the turn, and
+//!   the nonce of the key must be free. See [`cancel_stuck`].
+//! - The gas payment check is the upstream `OnChainFeeQuoting` policy with
+//!   its default of one half (`msg/gas_payment/policies`). Changes: no
+//!   payment index in the store, the relayer reads the `GasPayment` logs of
+//!   the dispatch block for each message, so a later payment does not
+//!   count. A message with too small a payment is dropped at once. The gas
+//!   that earlier attempts used is not subtracted. The IGP address comes
+//!   from the hooks of the Mailbox, not from the configuration.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use alloy_eips::{BlockId, BlockNumberOrTag};
 use alloy_network::EthereumWallet;
-use alloy_primitives::{keccak256, Address, Bytes, B256};
+use alloy_primitives::{keccak256, Address, Bytes, B256, U256};
 use alloy_provider::{DynProvider, Provider, ProviderBuilder};
-use alloy_rpc_types::TransactionRequest;
-use alloy_sol_types::SolCall;
+use alloy_rpc_types::{Filter, TransactionRequest};
+use alloy_sol_types::{SolCall, SolEvent};
 use eyre::Result;
 use tracing::{debug, warn};
 
-use crate::abi::{IIsm, IMailbox, IValidatorAnnounce};
-use crate::client::{eth_call, send_lock, wait_receipt};
+use crate::abi::{
+    IAggregationHook, IHyperlaneRelay, IInterchainGasPaymaster, IIsm, IMailbox, IPostDispatchHook,
+    IValidatorAnnounce,
+};
+use crate::client::{eth_call, send_lock};
 use crate::config::ReorgPeriod;
 use crate::errors::RelayError;
 use crate::sync::Origin;
 
+/// `IPostDispatchHook.HookTypes`.
+const HOOK_AGGREGATION: u8 = 2;
+const HOOK_IGP: u8 = 4;
 /// `IInterchainSecurityModule.Types`.
 const ISM_ROUTING: u8 = 1;
 const ISM_MESSAGE_ID_MULTISIG: u8 = 5;
@@ -40,7 +63,21 @@ const ISM_MAX_DEPTH: usize = 13;
 const MAX_VALIDATOR_SET_SIZE: usize = 50;
 /// Gas on top of the estimate, as upstream `GAS_LIMIT_BUFFER`.
 const GAS_LIMIT_BUFFER: u64 = 75_000;
-const RECEIPT_TIMEOUT: Duration = Duration::from_secs(90);
+/// The time for which a transaction may be the first one of the key in the
+/// pool before the relayer cancels it: one turn. After it the next relayer
+/// delivers the message.
+const CANCEL_AFTER: Duration = Duration::from_secs(RELAY_TURN_SECS);
+/// The most transactions of the key in the pool of one chain. A node keeps
+/// 16 transactions of one account that a block can take, by default. It is
+/// also the number of messages that the relayer looks at at the same time.
+pub const MAX_IN_POOL: u64 = 16;
+/// The most messages in one `deliver` transaction.
+// ponytail: a fixed number; a delivery uses about 160,000 gas, so 10 use
+// 5% of an Outbe block. Set it from the block gas limit if that matters.
+pub const MAX_BATCH: usize = 10;
+/// The fee limit of a cancel, in estimates of the node. As upstream Lander,
+/// `GAS_PRICE_CAP_MULTIPLIER`.
+const CANCEL_FEE_CAP: u128 = 3;
 /// The largest gas estimate of one delivery. The relayer has no gas payment
 /// check yet, so `H` pays each delivery. Without a limit, a recipient that
 /// uses all the gas of a block makes `H` pay for it, and `H` also pays the
@@ -68,12 +105,127 @@ fn fee_cap(estimate: u128, base_fee: u128, priority_fee: u128, outbe: bool) -> u
     }
 }
 
+/// The fee of try number `bumps`: 12.5% more for each try, as the upstream
+/// gas escalator, and at most [`CANCEL_FEE_CAP`] times `fee`. A node accepts
+/// a transaction with a nonce of the pool only with 10% more than the fee in
+/// the pool.
+fn bumped(fee: u128, bumps: u32) -> u128 {
+    let cap = fee.saturating_mul(CANCEL_FEE_CAP);
+    (0..bumps).fold(fee, |fee, _| fee.saturating_add(fee.div_ceil(8)).min(cap))
+}
+
+/// The fee fields of a transaction. `tip` is `None` for a legacy
+/// transaction: `cap` is then its gas price.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Fees {
+    cap: u128,
+    tip: Option<u128>,
+}
+
+impl Fees {
+    /// As upstream: a chain with no base fee or a zero base fee gets a legacy
+    /// transaction with the gas price of the node.
+    async fn estimate(dest: &Chain) -> Result<Self> {
+        let provider = dest.provider();
+        let base_fee = provider
+            .get_fee_history(1, BlockNumberOrTag::Latest, &[])
+            .await?
+            .latest_block_base_fee();
+        Ok(match base_fee {
+            None | Some(0) => Self {
+                cap: provider.get_gas_price().await?,
+                tip: None,
+            },
+            Some(base_fee) => {
+                let fees = provider.estimate_eip1559_fees().await?;
+                let tip = fees.max_priority_fee_per_gas;
+                Self {
+                    cap: fee_cap(fees.max_fee_per_gas, base_fee, tip, dest.outbe),
+                    tip: Some(tip),
+                }
+            }
+        })
+    }
+
+    fn apply(self, tx: TransactionRequest) -> TransactionRequest {
+        match self.tip {
+            None => tx.gas_price(self.cap),
+            Some(tip) => tx.max_fee_per_gas(self.cap).max_priority_fee_per_gas(tip),
+        }
+    }
+
+    /// The fees of cancel number `bumps`: this estimate with its bumps, and
+    /// not less than one bump above `in_pool`, the known fees of the
+    /// transaction in the pool.
+    fn for_cancel(self, bumps: u32, in_pool: Option<Fees>) -> Self {
+        let floor = in_pool.filter(|f| f.tip.is_some() == self.tip.is_some());
+        Self {
+            cap: bumped(self.cap, bumps).max(floor.map_or(0, |f| bumped(f.cap, 1))),
+            tip: self.tip.map(|tip| {
+                bumped(tip, bumps).max(floor.and_then(|f| f.tip).map_or(0, |t| bumped(t, 1)))
+            }),
+        }
+    }
+}
+
+/// The first transaction of the key that is not in a block.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Stuck {
+    nonce: u64,
+    /// The last send with this nonce, or the first time the relayer saw it.
+    since: Instant,
+    /// Cancels that the relayer tried for this nonce.
+    bumps: u32,
+    /// The fees of the last send. `None`: this process did not send it.
+    fees: Option<Fees>,
+}
+
+/// The transactions of the key that the relayer knows in the pool of one
+/// chain.
+#[derive(Default)]
+struct Pool {
+    /// The first one, with its time.
+    head: Option<Stuck>,
+    /// The fees of each transaction that this process sent, by nonce.
+    fees: BTreeMap<u64, Fees>,
+}
+
+/// Decides what to do while `nonce` is the first transaction of the key in
+/// the pool. `None`: wait. `Some(bumps)`: it is the first one for
+/// [`CANCEL_AFTER`] or longer, send cancel number `bumps` now. `fees` are
+/// the fees of the transaction when this process sent it.
+fn cancel_now(
+    stuck: &mut Option<Stuck>,
+    nonce: u64,
+    now: Instant,
+    fees: Option<Fees>,
+) -> Option<u32> {
+    match stuck {
+        Some(s) if s.nonce == nonce => (now.duration_since(s.since) >= CANCEL_AFTER).then(|| {
+            s.bumps += 1;
+            s.bumps
+        }),
+        // The transaction is the first one from now: a block took the
+        // earlier ones, or this process did not send it (a `submitReport`, a
+        // delivery before a restart). The time starts now.
+        _ => {
+            *stuck = Some(Stuck {
+                nonce,
+                since: now,
+                bumps: 0,
+                fees,
+            });
+            None
+        }
+    }
+}
+
 /// Length of one turn of the delivery order, in seconds: each next relayer
 /// of a message waits one more turn before it sends. It is the same value for
 /// every validator and every chain: a validator also uses it to decide if
 /// another validator did not deliver a message in its turn, and all
 /// validators must decide the same.
-pub const RELAY_TURN_SECS: u64 = 40;
+pub const RELAY_TURN_SECS: u64 = 20;
 
 /// One running domain: the origin of its messages and the destination of the
 /// messages of the other domains.
@@ -84,14 +236,19 @@ pub struct Chain {
     /// `HyperlaneController.ismByDomain` of this domain: the only ISM whose
     /// messages the relayer delivers to this chain.
     pub ism: Address,
+    /// `HyperlaneController.relayByDomain` of this domain: the HyperlaneRelay
+    /// that takes the deliveries to this chain. `None`: no delivery to this
+    /// chain.
+    pub relay: Option<Address>,
     /// This chain is Outbe: the liveness sends `submitReport` here with
     /// the same key and the same nonce sequence.
     pub outbe: bool,
     /// The provider in use. It moves after an RPC error.
     current: AtomicUsize,
-    /// One `process` transaction at a time: the relayers of all origins send
-    /// with the same key.
-    send: tokio::sync::Mutex<()>,
+    /// The transactions of the key that are not in a block yet.
+    pool: Mutex<Pool>,
+    /// The IGP of the Mailbox of this chain. See [`Chain::igp`].
+    igp: tokio::sync::OnceCell<Address>,
 }
 
 impl Chain {
@@ -107,14 +264,29 @@ impl Chain {
             providers,
             period,
             ism,
+            relay: None,
             outbe,
             current: AtomicUsize::new(0),
-            send: tokio::sync::Mutex::new(()),
+            pool: Mutex::default(),
+            igp: tokio::sync::OnceCell::new(),
         }
     }
 
     pub fn provider(&self) -> &DynProvider {
         &self.providers[self.current.load(Ordering::Relaxed) % self.providers.len()]
+    }
+
+    /// The IGP that takes the payments of the messages from this chain: the
+    /// IGP in the required hook or in the default hook of the Mailbox, also
+    /// one level inside an aggregation hook. Only its `GasPayment` events
+    /// count. The first successful read stays for the life of this entry.
+    pub async fn igp(&self) -> Result<Address> {
+        let find = || async {
+            find_igp(self.provider(), self.origin.mailbox)
+                .await?
+                .ok_or_else(|| RelayError::NoIgp(self.origin.domain).into())
+        };
+        self.igp.get_or_try_init(find).await.copied()
     }
 
     /// The index of the provider in use.
@@ -133,6 +305,15 @@ impl Chain {
 pub struct Chains(Arc<RwLock<HashMap<u32, Arc<Chain>>>>);
 
 impl Chains {
+    pub fn all(&self) -> Vec<Arc<Chain>> {
+        self.0
+            .read()
+            .expect("chains lock")
+            .values()
+            .cloned()
+            .collect()
+    }
+
     pub fn get(&self, domain: u32) -> Option<Arc<Chain>> {
         self.0.read().expect("chains lock").get(&domain).cloned()
     }
@@ -303,31 +484,77 @@ pub fn metadata(hook: Address, root: B256, index: u32, signatures: &[[u8; 65]]) 
     v
 }
 
-/// Sends `process(metadata, message)` to the destination Mailbox and waits
-/// for the receipt. Returns `None` when an earlier transaction of the key is
-/// still in the pool or the receipt does not come in time: the caller looks
-/// again on its next tick. An error means that the destination rejects the
-/// message now.
-pub async fn process(
-    dest: &Chain,
-    wallet: &EthereumWallet,
-    metadata: Vec<u8>,
-    message: &[u8],
-) -> Result<Option<B256>> {
-    let _one_per_chain = dest.send.lock().await;
-    let provider = dest.provider();
-    let from = wallet.default_signer().address();
-    let call = IMailbox::processCall {
-        metadata: metadata.into(),
-        message: Bytes::copy_from_slice(message),
-    };
-    let tx = TransactionRequest::default()
-        .from(from)
-        .to(dest.origin.mailbox)
-        .input(Bytes::from(call.abi_encode()).into());
-    // The dry run immediately before the send: a message that another
-    // relayer delivered, or that the ISM rejects, reverts here and costs no gas.
-    let gas = provider.estimate_gas(tx.clone()).await?;
+async fn hook_type(provider: &DynProvider, hook: Address) -> Result<u8> {
+    let call = IPostDispatchHook::hookTypeCall {}.abi_encode();
+    let out = eth_call(provider, hook, call, BlockId::latest()).await?;
+    Ok(IPostDispatchHook::hookTypeCall::abi_decode_returns(&out)?)
+}
+
+/// The IGP in the required hook or in the default hook of `mailbox`, also
+/// one level inside an aggregation hook. `None`: these hooks have no IGP.
+async fn find_igp(provider: &DynProvider, mailbox: Address) -> Result<Option<Address>> {
+    let call = IMailbox::requiredHookCall {}.abi_encode();
+    let out = eth_call(provider, mailbox, call, BlockId::latest()).await?;
+    let required = IMailbox::requiredHookCall::abi_decode_returns(&out)?;
+    let call = IMailbox::defaultHookCall {}.abi_encode();
+    let out = eth_call(provider, mailbox, call, BlockId::latest()).await?;
+    let default = IMailbox::defaultHookCall::abi_decode_returns(&out)?;
+    for hook in [required, default] {
+        let hooks = match hook_type(provider, hook).await? {
+            HOOK_AGGREGATION => {
+                let call = IAggregationHook::hooksCall {
+                    message: Bytes::new(),
+                };
+                let out = eth_call(provider, hook, call.abi_encode(), BlockId::latest()).await?;
+                IAggregationHook::hooksCall::abi_decode_returns(&out)?
+            }
+            _ => vec![hook],
+        };
+        for hook in hooks {
+            if hook_type(provider, hook).await? == HOOK_IGP {
+                return Ok(Some(hook));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// The destination gas that the sender paid to the IGP of `origin` for the
+/// message `id` to `destination`, in the block `block` of its dispatch.
+pub async fn paid_gas(origin: &Chain, id: B256, destination: u32, block: u64) -> Result<U256> {
+    let filter = Filter::new()
+        .address(origin.igp().await?)
+        .event_signature(IInterchainGasPaymaster::GasPayment::SIGNATURE_HASH)
+        .topic1(id)
+        .topic2(B256::left_padding_from(&destination.to_be_bytes()))
+        .from_block(block)
+        .to_block(block);
+    let mut paid = U256::ZERO;
+    for log in origin.provider().get_logs(&filter).await? {
+        let event = IInterchainGasPaymaster::GasPayment::decode_log_data(log.data())?;
+        paid = paid.saturating_add(event.gasAmount);
+    }
+    Ok(paid)
+}
+
+/// As the upstream `OnChainFeeQuoting` policy with its default: the sender
+/// paid for one half of the gas of the delivery or more. The estimate of the
+/// node is higher than the real use, and the sender set its gas limit before
+/// the state of the recipient changed, so the two values are never equal.
+fn paid_enough(paid: U256, gas: u64) -> bool {
+    paid.saturating_mul(U256::from(2)) >= U256::from(gas)
+}
+
+/// One message for the HyperlaneRelay.
+pub struct Delivery<'a> {
+    pub metadata: &'a [u8],
+    pub message: &'a [u8],
+}
+
+/// The checks of the gas of one message. `paid` is the gas that the sender
+/// paid to the IGP. `None`: the message needs no payment.
+/// [`RelayError::Underpaid`] when the payment is less than one half of `gas`.
+fn check_gas(gas: u64, paid: Option<U256>) -> Result<()> {
     if gas > MAX_DELIVERY_GAS {
         return Err(RelayError::GasAboveLimit {
             gas,
@@ -335,53 +562,191 @@ pub async fn process(
         }
         .into());
     }
-    let mut tx = tx.gas_limit(gas.saturating_add(GAS_LIMIT_BUFFER));
-    // As upstream: a chain with no base fee or a zero base fee gets a legacy
-    // transaction with the gas price of the node.
+    if let Some(paid) = paid.filter(|paid| !paid_enough(*paid, gas)) {
+        return Err(RelayError::Underpaid { paid, gas }.into());
+    }
+    Ok(())
+}
+
+/// The dry run of one message: `Mailbox.process` as `relay` calls it.
+/// Returns true when the Mailbox accepts the message. The gas of the call is
+/// the gas of the message: see [`check_gas`].
+///
+/// A message that another relayer delivered, or that the ISM or the recipient
+/// rejects, is an error and costs no gas. With `prove` it is not an error:
+/// the result is false, and the relayer sends the message all the same. The
+/// HyperlaneRelay then emits `Failed`, and the delivery check sees that this
+/// relayer did its turn. A recipient can refuse one relayer.
+pub async fn dry_run(
+    dest: &Chain,
+    relay: Address,
+    delivery: &Delivery<'_>,
+    (paid, prove): (Option<U256>, bool),
+) -> Result<bool> {
+    let call = IMailbox::processCall {
+        metadata: Bytes::copy_from_slice(delivery.metadata),
+        message: Bytes::copy_from_slice(delivery.message),
+    };
+    let tx = TransactionRequest::default()
+        .from(relay)
+        .to(dest.origin.mailbox)
+        .input(Bytes::from(call.abi_encode()).into());
+    match dest.provider().estimate_gas(tx).await {
+        Ok(gas) => check_gas(gas, paid).map(|()| true),
+        Err(_) if prove => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Sends `deliver(metadata, messages)` to `relay`, the HyperlaneRelay of the
+/// destination chain, and returns the transaction hash. It does not wait for
+/// the receipt: the caller reads `delivered` on a later look. Returns `None`
+/// when the pool of the chain has [`MAX_IN_POOL`] transactions of the key.
+///
+/// The contract does not revert when the Mailbox rejects a message: it emits
+/// a `Failed` event. The caller does the dry run of each message before:
+/// see [`dry_run`]. A transaction has [`MAX_BATCH`] messages at most.
+pub async fn deliver(
+    dest: &Chain,
+    wallet: &EthereumWallet,
+    relay: Address,
+    deliveries: &[Delivery<'_>],
+) -> Result<Option<B256>> {
+    let provider = dest.provider();
+    let from = wallet.default_signer().address();
+    let bytes = |d: &Delivery<'_>| {
+        (
+            Bytes::copy_from_slice(d.metadata),
+            Bytes::copy_from_slice(d.message),
+        )
+    };
+    let (metadata, messages) = deliveries.iter().map(bytes).unzip();
+    let call = IHyperlaneRelay::deliverCall { metadata, messages };
+    let tx = TransactionRequest::default()
+        .from(from)
+        .to(relay)
+        .input(Bytes::from(call.abi_encode()).into());
+    // The contract reverts when a Mailbox call has too little gas, so this
+    // estimate is the gas at which each message has sufficient gas.
+    let gas_limit = provider.estimate_gas(tx.clone()).await?;
+    let gas_limit = gas_limit.saturating_add(GAS_LIMIT_BUFFER);
     // An RPC error here is an error of the attempt: a legacy transaction
     // has no fee cap.
-    let base_fee = provider
-        .get_fee_history(1, BlockNumberOrTag::Latest, &[])
+    let fees = Fees::estimate(dest).await?;
+    let mut tx = fees.apply(tx.gas_limit(gas_limit));
+    let lock = send_lock(provider.get_chain_id().await?);
+    let _one_at_a_time = lock.lock().await;
+    let first = provider.get_transaction_count(from).await?;
+    let in_pool = provider
+        .get_transaction_count(from)
+        .pending()
         .await?
-        .latest_block_base_fee();
-    match base_fee {
-        None | Some(0) => tx = tx.gas_price(provider.get_gas_price().await?),
-        Some(base_fee) => {
-            let fees = provider.estimate_eip1559_fees().await?;
-            let priority = fees.max_priority_fee_per_gas;
-            tx = tx
-                .max_priority_fee_per_gas(priority)
-                .max_fee_per_gas(fee_cap(
-                    fees.max_fee_per_gas,
-                    base_fee,
-                    priority,
-                    dest.outbe,
-                ));
+        .saturating_sub(first);
+    if in_pool > 0 {
+        cancel(dest, wallet, first).await?;
+    }
+    if in_pool >= MAX_IN_POOL {
+        debug!(domain = dest.origin.domain, %from, in_pool, "the pool is full; the delivery waits");
+        return Ok(None);
+    }
+    let nonce = first + in_pool;
+    tx.nonce = Some(nonce);
+    let sent = ProviderBuilder::new()
+        .wallet(wallet.clone())
+        .connect_provider(provider.clone())
+        .send_transaction(tx)
+        .await?;
+    let mut pool = dest.pool.lock().expect("pool lock");
+    pool.fees.insert(nonce, fees);
+    if in_pool == 0 {
+        pool.head = Some(Stuck {
+            nonce,
+            since: Instant::now(),
+            bumps: 0,
+            fees: Some(fees),
+        });
+    }
+    Ok(Some(*sent.tx_hash()))
+}
+
+/// Looks at the pool of `dest` when this process has a transaction there,
+/// and cancels the first transaction of the key when it is the first one for
+/// [`CANCEL_AFTER`] or longer. A delivery that is not in a block after its
+/// turn stops every later transaction of the key: the deliveries and, on
+/// Outbe, the liveness reports. The next relayer delivers its message.
+pub async fn cancel_stuck(dest: &Chain, wallet: &EthereumWallet) -> Result<()> {
+    {
+        let pool = dest.pool.lock().expect("pool lock");
+        if pool.head.is_none() && pool.fees.is_empty() {
+            return Ok(());
         }
     }
+    let provider = dest.provider();
+    let from = wallet.default_signer().address();
     let lock = send_lock(provider.get_chain_id().await?);
-    let sent = {
-        let _one_at_a_time = lock.lock().await;
-        // ponytail: no gas price escalation; a transaction that stays in the pool stops the deliveries to this chain until a block includes it
-        let pending = provider.get_transaction_count(from).pending().await?;
-        if pending > provider.get_transaction_count(from).await? {
-            debug!(domain = dest.origin.domain, %from, "an earlier transaction is still in the pool; the delivery waits");
-            return Ok(None);
+    let _one_at_a_time = lock.lock().await;
+    let first = provider.get_transaction_count(from).await?;
+    let pending = provider.get_transaction_count(from).pending().await?;
+    {
+        let mut pool = dest.pool.lock().expect("pool lock");
+        pool.fees = pool.fees.split_off(&first);
+        if pending <= first {
+            pool.head = None;
+            return Ok(());
         }
-        ProviderBuilder::new()
-            .wallet(wallet.clone())
-            .connect_provider(provider.clone())
-            .send_transaction(tx)
-            .await?
+    }
+    cancel(dest, wallet, first).await
+}
+
+/// Cancels the transaction of the key at `nonce`, the first one in the pool,
+/// when [`cancel_now`] says so: sends an empty transaction of the key to
+/// itself with the same nonce and higher fees. The caller holds the send
+/// lock of the chain. When the pool refuses the cancel, the next call sends
+/// one with higher fees.
+async fn cancel(dest: &Chain, wallet: &EthereumWallet, nonce: u64) -> Result<()> {
+    let (bumps, in_pool) = {
+        let mut pool = dest.pool.lock().expect("pool lock");
+        let sent = pool.fees.get(&nonce).copied();
+        let Some(bumps) = cancel_now(&mut pool.head, nonce, Instant::now(), sent) else {
+            return Ok(());
+        };
+        (bumps, pool.head.and_then(|s| s.fees))
     };
-    let hash = *sent.tx_hash();
-    match wait_receipt(provider, hash, RECEIPT_TIMEOUT).await {
-        Ok(receipt) if receipt.status() => Ok(Some(hash)),
-        Ok(_) => Err(RelayError::Reverted(hash).into()),
-        Err(error) => {
-            warn!(domain = dest.origin.domain, %hash, %error, "no receipt yet");
-            Ok(None)
+    let provider = dest.provider();
+    let from = wallet.default_signer().address();
+    let fees = Fees::estimate(dest).await?.for_cancel(bumps, in_pool);
+    let tx = TransactionRequest::default()
+        .from(from)
+        .to(from)
+        .value(U256::ZERO);
+    let gas = provider.estimate_gas(tx.clone()).await?;
+    let mut tx = fees.apply(tx.gas_limit(gas));
+    tx.nonce = Some(nonce);
+    let sent = ProviderBuilder::new()
+        .wallet(wallet.clone())
+        .connect_provider(provider.clone())
+        .send_transaction(tx)
+        .await;
+    match sent {
+        Ok(sent) => {
+            warn!(domain = dest.origin.domain, %from, nonce, cancel = bumps, hash = %sent.tx_hash(), "a transaction stays in the pool; cancel sent");
+            let mut pool = dest.pool.lock().expect("pool lock");
+            pool.fees.insert(nonce, fees);
+            pool.head = Some(Stuck {
+                nonce,
+                since: Instant::now(),
+                bumps,
+                fees: Some(fees),
+            });
+            Ok(())
         }
+        // The fees are not 10% above the fees in the pool. The time of the
+        // nonce does not start again: the next call sends the next cancel.
+        Err(error) if error.to_string().contains("underpriced") => {
+            debug!(domain = dest.origin.domain, nonce, %error, "the pool refused the cancel");
+            Ok(())
+        }
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -428,6 +793,102 @@ mod tests {
         assert_eq!(fee_cap(21, 10, 1, true), 101);
         // A higher estimate stays.
         assert_eq!(fee_cap(500, 10, 1, true), 500);
+    }
+
+    #[test]
+    fn a_cancel_fee_grows_to_three_estimates() {
+        assert_eq!(bumped(800, 0), 800);
+        // 12.5% for each try: above the 10% that a node needs.
+        assert_eq!(bumped(800, 1), 900);
+        assert_eq!(bumped(800, 2), 1013);
+        assert_eq!(bumped(800, 50), 2400);
+        // A small fee also grows. A zero tip stays zero.
+        assert_eq!(bumped(1, 1), 2);
+        assert_eq!(bumped(0, 5), 0);
+        assert_eq!(bumped(u128::MAX, 3), u128::MAX);
+    }
+
+    #[test]
+    fn a_cancel_is_above_the_estimate_and_above_the_fees_in_the_pool() {
+        let estimate = Fees {
+            cap: 800,
+            tip: Some(80),
+        };
+        // The transaction in the pool is not known: only the estimate.
+        let fees = estimate.for_cancel(1, None);
+        assert_eq!((fees.cap, fees.tip), (900, Some(90)));
+        // The market fell: the cancel is still one bump above the pool.
+        let in_pool = Fees {
+            cap: 4000,
+            tip: Some(8),
+        };
+        let fees = estimate.for_cancel(1, Some(in_pool));
+        assert_eq!((fees.cap, fees.tip), (4500, Some(90)));
+        // Fees of another transaction type are not a floor.
+        let legacy = Fees {
+            cap: 4000,
+            tip: None,
+        };
+        assert_eq!(estimate.for_cancel(1, Some(legacy)).cap, 900);
+        assert_eq!(
+            legacy.for_cancel(1, Some(estimate)),
+            Fees {
+                cap: 4500,
+                tip: None
+            }
+        );
+    }
+
+    #[test]
+    fn a_transaction_in_the_pool_waits_one_turn_then_gets_cancels() {
+        let start = Instant::now();
+        let late = start + CANCEL_AFTER;
+        let mut stuck = None;
+        // A transaction that this process did not send: the time starts now.
+        assert_eq!(cancel_now(&mut stuck, 5, start, None), None);
+        assert_eq!(
+            cancel_now(&mut stuck, 5, late - Duration::from_secs(1), None),
+            None
+        );
+        // After the turn: cancel 1. A refused cancel does not start the time
+        // again, so the next call sends cancel 2.
+        assert_eq!(cancel_now(&mut stuck, 5, late, None), Some(1));
+        assert_eq!(cancel_now(&mut stuck, 5, late, None), Some(2));
+        // A block took the transaction: the next nonce starts from zero.
+        assert_eq!(cancel_now(&mut stuck, 6, late, None), None);
+        assert_eq!(stuck.unwrap().bumps, 0);
+        // A transaction that this process sent comes to the first place:
+        // its time starts then, and its fees are known.
+        let sent = Fees {
+            cap: 800,
+            tip: Some(80),
+        };
+        assert_eq!(cancel_now(&mut stuck, 7, late, Some(sent)), None);
+        assert_eq!(stuck.unwrap().fees, Some(sent));
+        assert_eq!(
+            cancel_now(&mut stuck, 7, late + CANCEL_AFTER, None),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn one_half_of_the_gas_is_enough() {
+        let gas = 180_000;
+        assert!(paid_enough(U256::from(180_000), gas));
+        assert!(paid_enough(U256::from(90_000), gas));
+        assert!(!paid_enough(U256::from(89_999), gas));
+        assert!(!paid_enough(U256::ZERO, gas));
+        assert!(paid_enough(U256::MAX, gas));
+    }
+
+    #[test]
+    fn the_gas_of_a_message_has_a_limit_and_needs_one_half_paid() {
+        let paid = Some(U256::from(90_000));
+        assert!(check_gas(180_000, paid).is_ok());
+        assert!(check_gas(180_001, paid).is_err());
+        // A message that needs no payment.
+        assert!(check_gas(MAX_DELIVERY_GAS, None).is_ok());
+        assert!(check_gas(MAX_DELIVERY_GAS + 1, None).is_err());
     }
 
     #[test]

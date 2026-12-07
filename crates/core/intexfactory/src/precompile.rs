@@ -56,7 +56,6 @@ pub fn dispatch(
                         SettlementPayment {
                             payer: sender,
                             asset: c.asset,
-                            snapshot_id: c.snapshotId,
                         },
                         c.amountCapMinor,
                     )
@@ -157,10 +156,6 @@ pub fn dispatch(
                         c.pageIndex,
                         c.amount,
                     )
-                }),
-                flush(c) => mutate_void(&storage, c, caller, |_, _| crate::outbox::flush(&storage)),
-                outboxHead(c) => metadata::<IIntexFactory::outboxHeadCall>(|| {
-                    crate::outbox::outbox_head(&storage, c.chainId)
                 }),
             }
         },

@@ -261,6 +261,7 @@ fn seed_offer_world(storage: &StorageHandle<'_>, wwd: WorldwideDay) {
             outbe_worldwideday::open_worldwide_day_for_date(&context, wwd)
         })
         .unwrap();
+    create_day_record(&context, wwd);
     let mut oracle = outbe_oracle::schema::OracleContract::new(storage.clone());
     outbe_oracle::genesis::init_from_genesis(
         &mut oracle,
@@ -274,6 +275,18 @@ fn seed_offer_world(storage: &StorageHandle<'_>, wwd: WorldwideDay) {
         U256::ONE,
     )
     .unwrap();
+}
+
+/// The record of the emission day of the open `wwd`, with its limits.
+fn create_day_record(
+    context: &outbe_primitives::block::BlockRuntimeContext<'_>,
+    wwd: WorldwideDay,
+) {
+    let emission_day = outbe_worldwideday::get_worldwide_day(context.storage.clone(), wwd)
+        .unwrap()
+        .unwrap()
+        .emission_day;
+    outbe_emission::api::create_emission_day(context, emission_day, wwd).unwrap();
 }
 
 fn offer_world(network_key: &[u8]) -> HashMapStorageProvider {
@@ -518,8 +531,14 @@ fn issue_past_proof(
     }
     let now = storage.now_secs()?;
     let (sub_series_id, entry) = crate::offer::offer_terms(storage, &wwd, input, now, &pricing)?;
-    let request =
-        crate::offer::offer_request(input, (wwd.emission_day, entry), &pricing, zk_context());
+    let cap = crate::offer::day_load_cap(storage, &wwd, input.worldwide_day)?;
+    let request = crate::offer::offer_request(
+        input,
+        (wwd.emission_day, entry),
+        cap,
+        &pricing,
+        zk_context(),
+    );
     let (nod, result) = crate::offer::issued_nod(nod_api::issue_at_offer(storage, request)?)?;
     let claims = crate::offer::offer_claims(&result)?;
     crate::offer::record_offer(
@@ -605,6 +624,7 @@ fn priced_world() -> HashMapStorageProvider {
                 outbe_worldwideday::open_worldwide_day_for_date(&context, TARGET_WWD)
             })
             .unwrap();
+        create_day_record(&context, TARGET_WWD);
         outbe_oracle::genesis::init_from_genesis(
             &mut outbe_oracle::schema::OracleContract::new(storage.clone()),
             &outbe_oracle::genesis::OracleGenesisConfig::default_config(),
@@ -687,6 +707,107 @@ fn nod_load_is_32_percent_of_the_nominal() {
                 "{amount:?}"
             );
         }
+    });
+}
+
+/// The Metadosis limit of the emission day of [`TARGET_WWD`] is `limit`.
+fn set_metadosis_limit(storage: &StorageHandle<'_>, limit: U256) {
+    let day = outbe_worldwideday::get_worldwide_day(storage.clone(), TARGET_WWD)
+        .unwrap()
+        .unwrap()
+        .emission_day;
+    let mut record = outbe_emission::api::get_emission_day(storage.clone(), day)
+        .unwrap()
+        .unwrap();
+    record.metadosis_limit = u128::try_from(limit).unwrap();
+    outbe_emission::api::put_emission_day(storage.clone(), &record).unwrap();
+}
+
+fn day_load_sum(storage: &StorageHandle<'_>) -> U256 {
+    let totals = outbe_worldwideday::worldwide_day_totals(storage.clone(), TARGET_WWD).unwrap();
+    outbe_nod::offers::read_worldwide_day_sum(
+        storage,
+        outbe_nod::offers::worldwide_day_load_scope(TARGET_WWD),
+        &totals.encrypted_load,
+    )
+    .unwrap()
+}
+
+/// The loads of a day never pass its Metadosis limit: the Nod at the limit gets only the rest
+/// of it, and the next offer reverts with no Nod.
+#[test]
+fn nod_loads_never_exceed_the_metadosis_limit() {
+    let _enclave = outbe_nod::test_support::scope();
+    let mut provider = priced_world();
+    StorageHandle::enter(&mut provider, |storage| {
+        at_offer_hour(&storage, (1, 0), Some(100));
+        let offer = |byte: u8| offer_of(Address::repeat_byte(byte), 840, ("100", "0"));
+        let first = issue_past_proof(&storage, &offer(0x41), None).unwrap();
+        let (nominal, load) = nominal_and_load(first, &storage);
+        let limit = load + load / U256::from(2);
+        set_metadosis_limit(&storage, limit);
+
+        let second = issue_past_proof(&storage, &offer(0x42), None).unwrap();
+        assert_eq!(nominal_and_load(second, &storage), (nominal, limit - load));
+        assert_eq!(day_load_sum(&storage), limit);
+
+        let refused = storage
+            .with_checkpoint(|| issue_past_proof(&storage, &offer(0x43), None))
+            .unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            PrecompileError::from(OfferError::MetadosisLimitReached).to_string()
+        );
+        assert_eq!(day_load_sum(&storage), limit);
+        assert_eq!(
+            outbe_worldwideday::worldwide_day_totals(storage.clone(), TARGET_WWD)
+                .unwrap()
+                .nod_count,
+            2
+        );
+    });
+}
+
+/// The enclave reads only the load sum of the offer's own Worldwide Day.
+#[test]
+fn the_enclave_refuses_the_load_sum_of_another_day() {
+    let _enclave = outbe_nod::test_support::scope();
+    let mut provider = priced_world();
+    StorageHandle::enter(&mut provider, |storage| {
+        at_offer_hour(&storage, (1, 0), Some(100));
+        issue_past_proof(
+            &storage,
+            &offer_of(Address::repeat_byte(0x51), 840, ("100", "0")),
+            None,
+        )
+        .unwrap();
+        let input = offer_of(Address::repeat_byte(0x52), 840, ("100", "0"));
+        let (wwd, pricing) = crate::offer::pricing(&storage, &input).unwrap();
+        let now = storage.now_secs().unwrap();
+        let (_, entry) = crate::offer::offer_terms(&storage, &wwd, &input, now, &pricing).unwrap();
+        let (limit, day_load) =
+            crate::offer::day_load_cap(&storage, &wwd, input.worldwide_day).unwrap();
+        let mut foreign = day_load.unwrap();
+        foreign.scope = outbe_nod::offers::worldwide_day_load_scope(WorldwideDay::new(20_260_801));
+        let request = crate::offer::offer_request(
+            &input,
+            (wwd.emission_day, entry),
+            (limit, Some(foreign)),
+            &pricing,
+            zk_context(),
+        );
+        let Err(error) =
+            crate::offer::issued_nod(nod_api::issue_at_offer(&storage, request).unwrap())
+        else {
+            panic!("a load sum of another day issued a Nod");
+        };
+        assert_eq!(
+            error.to_string(),
+            PrecompileError::from(OfferError::EnclaveRejected(
+                "day load sum belongs to another day".to_string()
+            ))
+            .to_string()
+        );
     });
 }
 

@@ -1,6 +1,7 @@
 //! Compile-time registry of vote target-module handlers.
 
 use outbe_coderegistry::vote_target::CodePatchVoteTarget;
+use outbe_desis::DesisVoteTarget;
 use outbe_hyperlanecontroller::HyperlaneVoteTarget;
 use outbe_l2registry::L2RegistryVoteTarget;
 use outbe_primitives::error::Result;
@@ -21,6 +22,7 @@ static CODE_PATCH_VOTE_TARGET: CodePatchVoteTarget = CodePatchVoteTarget;
 static VAULT_ROUTER_VOTE_TARGET: VaultRouterVoteTarget = VaultRouterVoteTarget;
 static HYPERLANE_VOTE_TARGET: HyperlaneVoteTarget = HyperlaneVoteTarget;
 static STABLECOIN_FACTORY_VOTE_TARGET: StablecoinFactoryVoteTarget = StablecoinFactoryVoteTarget;
+static DESIS_VOTE_TARGET: DesisVoteTarget = DesisVoteTarget;
 
 /// Active vote target handlers for the node runtime.
 pub static ACTIVE_VOTE_TARGETS: VoteTargetHandlers = &[
@@ -30,6 +32,7 @@ pub static ACTIVE_VOTE_TARGETS: VoteTargetHandlers = &[
     &VAULT_ROUTER_VOTE_TARGET,
     &STABLECOIN_FACTORY_VOTE_TARGET,
     &HYPERLANE_VOTE_TARGET,
+    &DESIS_VOTE_TARGET,
 ];
 
 static REGISTRY: VoteTargetRegistry = VoteTargetRegistry::new(ACTIVE_VOTE_TARGETS);

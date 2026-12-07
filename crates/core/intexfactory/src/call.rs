@@ -4,7 +4,7 @@
 //! Oracle's finalized per-UTC-day VWAPs. The Cycle daily trigger schedules the closed
 //! day, and every CycleTick walks a slice of it.
 
-use crate::transport::outbox::Label;
+use crate::transport::send::Label;
 use crate::transport::wire::MSG_INTEX_SERIES_CALL_NOTICE;
 use alloy_primitives::{FixedBytes, U256};
 use outbe_intex::SeriesId;
@@ -172,7 +172,7 @@ fn call_currency(
     Ok((called, finished))
 }
 
-/// Puts the call notices of one run into the outbox for every chain that is not Off, one
+/// Sends the call notices of one run to every chain that is not Off, one
 /// message per group, split only where the wire's cap forces it. `called_at` travels so every
 /// target derives the same deadline the origin did.
 pub(crate) fn notify_called(
@@ -184,7 +184,7 @@ pub(crate) fn notify_called(
     let chains = crate::targets::series_target_chains(storage)?;
     for chunk in members.chunks(MAX_SERIES_PER_CALL_NOTICE) {
         let series: Vec<FixedBytes<14>> = chunk.iter().map(|id| (*id).into()).collect();
-        crate::outbox::push_to(
+        crate::send::send_to(
             storage,
             &chains,
             Label::new(

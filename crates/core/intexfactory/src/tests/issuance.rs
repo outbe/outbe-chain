@@ -527,7 +527,7 @@ fn the_reference_currency_settles_without_reading_any_rate() {
     });
 }
 
-fn settle_series_7(storage: &mut HashMapStorageProvider, snapshot: U256) -> String {
+fn settle_series_7(storage: &mut HashMapStorageProvider) -> String {
     StorageHandle::enter(storage, |s| {
         runtime::settle_intex(
             &s,
@@ -539,7 +539,6 @@ fn settle_series_7(storage: &mut HashMapStorageProvider, snapshot: U256) -> Stri
             SettlementPayment {
                 payer: owner(),
                 asset: settlement_asset(),
-                snapshot_id: snapshot,
             },
             amount_cap(),
         )
@@ -548,8 +547,23 @@ fn settle_series_7(storage: &mut HashMapStorageProvider, snapshot: U256) -> Stri
     })
 }
 
+fn write_dual_currency_rates(storage: &mut HashMapStorageProvider) {
+    StorageHandle::enter(storage, |s| {
+        let oracle = OracleContract::new(s.clone());
+        write_day_rate(
+            &oracle,
+            REFERENCE_ISO,
+            PAIR_ID,
+            U256::from(2u64) * COEN_ISO_RATE_SCALE,
+        );
+        write_day_rate(&oracle, EUR_ISO, EUR_PAIR_ID, COEN_ISO_RATE_SCALE);
+    });
+}
+
+/// A quote goes stale at the hourly rollover, but the payment needs no fresh
+/// quote: it converts at the current snapshot and reaches the router.
 #[test]
-fn an_issuance_payment_must_name_the_snapshot_required_at_execution() {
+fn an_issuance_payment_quoted_in_the_previous_hour_is_admitted_at_the_current_snapshot() {
     let mut storage = dual_currency_series(EUR_ISO as u64);
     stub_unanswered_router(&mut storage);
     let quote = |storage: &mut HashMapStorageProvider| {
@@ -557,77 +571,32 @@ fn an_issuance_payment_must_name_the_snapshot_required_at_execution() {
             runtime::quote_settlement(&s, sid(7), settlement_asset(), U256::ONE).unwrap()
         })
     };
-    StorageHandle::enter(&mut storage, |s| {
-        let oracle = OracleContract::new(s.clone());
-        write_day_rate(
-            &oracle,
-            REFERENCE_ISO,
-            PAIR_ID,
-            U256::from(2u64) * COEN_ISO_RATE_SCALE,
-        );
-        write_day_rate(&oracle, EUR_ISO, EUR_PAIR_ID, COEN_ISO_RATE_SCALE);
-    });
+    write_dual_currency_rates(&mut storage);
     let (_, amount, quoted) = quote(&mut storage);
     let cutoff = outbe_oracle::api::VwapSnapshotId::from_u256(quoted)
         .unwrap()
         .cutoff();
-    let reached_payment = outbe_vaultrouter::test_support::unanswered_deposit_from().to_string();
-
-    storage.set_timestamp(U256::from(cutoff + 3_599));
-    assert_eq!(settle_series_7(&mut storage, quoted), reached_payment);
 
     storage.set_timestamp(U256::from(cutoff + 3_600));
     let (_, next_amount, required) = quote(&mut storage);
+    assert_ne!(required, quoted, "the hour rolled over");
     assert_eq!(next_amount, amount, "the next window holds the same price");
     assert_eq!(
-        settle_series_7(&mut storage, quoted),
-        outbe_primitives::error::PrecompileError::from(
-            outbe_vaultrouter::settlement::SettlementError::SnapshotMismatch {
-                authorized: quoted,
-                required,
-            }
-        )
-        .to_string()
+        settle_series_7(&mut storage),
+        outbe_vaultrouter::test_support::unanswered_deposit_from().to_string()
     );
-    // The id of an older window.
-    let other_window = U256::from(cutoff - 3_600);
-    assert_eq!(
-        settle_series_7(&mut storage, other_window),
-        outbe_primitives::error::PrecompileError::from(
-            outbe_vaultrouter::settlement::SettlementError::SnapshotMismatch {
-                authorized: other_window,
-                required,
-            }
-        )
-        .to_string()
-    );
-    StorageHandle::enter(&mut storage, |s| {
-        assert_eq!(outbe_intex::api::settled_units(&s, sid(7)).unwrap(), 0);
-    });
 }
 
 #[test]
-fn the_hourly_rollover_at_the_transit_close_grants_no_grace() {
+fn the_transit_close_grants_no_grace() {
     let mut storage = dual_currency_series(EUR_ISO as u64);
     stub_unanswered_router(&mut storage);
-    let quote = |storage: &mut HashMapStorageProvider| {
-        StorageHandle::enter(storage, |s| {
-            runtime::quote_settlement(&s, sid(7), settlement_asset(), U256::ONE)
-                .unwrap()
-                .2
-        })
-    };
-    StorageHandle::enter(&mut storage, |s| {
-        let oracle = OracleContract::new(s.clone());
-        write_day_rate(
-            &oracle,
-            REFERENCE_ISO,
-            PAIR_ID,
-            U256::from(2u64) * COEN_ISO_RATE_SCALE,
-        );
-        write_day_rate(&oracle, EUR_ISO, EUR_PAIR_ID, COEN_ISO_RATE_SCALE);
+    write_dual_currency_rates(&mut storage);
+    let quoted = StorageHandle::enter(&mut storage, |s| {
+        runtime::quote_settlement(&s, sid(7), settlement_asset(), U256::ONE)
+            .unwrap()
+            .2
     });
-    let quoted = quote(&mut storage);
     let close_at = outbe_oracle::api::VwapSnapshotId::from_u256(quoted)
         .unwrap()
         .cutoff()
@@ -640,51 +609,17 @@ fn the_hourly_rollover_at_the_transit_close_grants_no_grace() {
     });
 
     storage.set_timestamp(U256::from(close_at));
-    let required = quote(&mut storage);
     assert_eq!(
-        settle_series_7(&mut storage, quoted),
-        outbe_primitives::error::PrecompileError::from(
-            outbe_vaultrouter::settlement::SettlementError::SnapshotMismatch {
-                authorized: quoted,
-                required,
-            }
-        )
-        .to_string()
+        settle_series_7(&mut storage),
+        outbe_vaultrouter::test_support::unanswered_deposit_from().to_string()
     );
 
     storage.set_timestamp(U256::from(close_at + 1));
     assert_eq!(
-        settle_series_7(&mut storage, required),
+        settle_series_7(&mut storage),
         outbe_primitives::error::PrecompileError::from(
             crate::errors::IntexFactoryError::SettlementDeadlinePassed
         )
         .to_string()
     );
-}
-
-#[test]
-fn a_reference_payment_ignores_the_snapshot_it_names() {
-    let mut storage = dual_currency_series(REFERENCE_ISO as u64);
-    stub_unanswered_router(&mut storage);
-    StorageHandle::enter(&mut storage, |s| {
-        let err = runtime::settle_intex(
-            &s,
-            runtime::OwnerUnits {
-                series_id: sid(7),
-                owner: owner(),
-                units: U256::ONE,
-            },
-            SettlementPayment {
-                payer: owner(),
-                asset: settlement_asset(),
-                snapshot_id: U256::from(7u64),
-            },
-            amount_cap(),
-        )
-        .unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            outbe_vaultrouter::test_support::unanswered_deposit_from().to_string()
-        );
-    });
 }

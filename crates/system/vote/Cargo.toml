@@ -9,6 +9,7 @@ publish.workspace = true
 outbe-system-common.workspace = true
 outbe-chain-constants.workspace = true
 outbe-coderegistry.workspace = true
+outbe-desis.workspace = true
 outbe-hyperlanecontroller.workspace = true
 outbe-l2registry.workspace = true
 outbe-macros.workspace = true
@@ -27,6 +28,7 @@ tracing.workspace = true
 [dev-dependencies]
 commonware-cryptography.workspace = true
 hex.workspace = true
+outbe-intexfactory.workspace = true
 outbe-primitives = { workspace = true, features = ["test-utils"] }
 outbe-validatorset = { workspace = true, features = ["test-utils"] }
 rand-commonware.workspace = true

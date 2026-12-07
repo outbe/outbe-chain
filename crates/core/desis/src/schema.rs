@@ -233,22 +233,10 @@ pub struct DesisContract {
     /// emission_day -> bids accepted across all chains (intexAuctionBidsCount view).
     #[attribute(order = 25)]
     pub day_bid_count: outbe_primitives::storage::dsl::Map<EmissionDate, u32>,
-
-    // --- Clearing fan-in gate ---
-    /// emission_day -> deadline after which clearing proceeds without the missing chains.
+    /// emission_day -> end of the bids fan-in, after which the clearing goes on without the
+    /// missing chains.
     #[attribute(order = 26)]
     pub clearing_deadline: outbe_primitives::storage::dsl::Map<EmissionDate, u64>,
-    /// Days awaiting the clearing gate (dense active set for the begin-block tick).
-    #[attribute(order = 27)]
-    pub gate_active_count: outbe_primitives::storage::dsl::Value<u32>,
-    /// dense index -> emission_day. Raw `u32` on the value side: the contract
-    /// macro treats a non-scalar map value as a `StorageRecord` and would size the
-    /// slot span from it, so the day is converted at the read/write sites.
-    #[attribute(order = 28)]
-    pub gate_active_at: outbe_primitives::storage::dsl::Map<u32, u32>,
-    /// emission_day -> (active index + 1); 0 = not active.
-    #[attribute(order = 29)]
-    pub gate_active_slot: outbe_primitives::storage::dsl::Map<EmissionDate, u32>,
 
     // --- Desis Limit ---
     /// emission_day -> Desis Limit awaiting the auction, in raw PROMIS minor units.
@@ -263,7 +251,7 @@ pub struct DesisContract {
     /// emission_day -> reason of a cancel that the next schedule step carries out (0 = none).
     #[attribute(order = 53)]
     pub cancel_reason: outbe_primitives::storage::dsl::Map<EmissionDate, u8>,
-    /// Days with a scheduled auction (dense active set for the begin-block tick).
+    /// Days with a scheduled auction (dense active set for the Cycle ticks).
     #[attribute(order = 32)]
     pub sched_active_count: outbe_primitives::storage::dsl::Value<u32>,
     /// dense index -> emission_day. Raw `u32` on the value side: the contract
@@ -322,40 +310,16 @@ pub struct DesisContract {
     /// 0 = never queued, 1 = pending, 2 = cleaned (prevents duplicate enqueue).
     #[attribute(order = 49)]
     pub cleanup_pending: outbe_primitives::storage::dsl::Map<EmissionDate, u8>,
-    /// Round-robin positions in the dense schedule and gate sets.
+    /// Days in the cleanup queue.
+    #[attribute(order = 64)]
+    pub cleanup_count: outbe_primitives::storage::dsl::Value<u32>,
+    /// Round-robin position in the dense schedule set.
     #[attribute(order = 50)]
     pub sched_poll_cursor: outbe_primitives::storage::dsl::Value<u32>,
-    #[attribute(order = 51)]
-    pub gate_poll_cursor: outbe_primitives::storage::dsl::Value<u32>,
 
     /// `chain_key` -> destination gas of the day's COLLECTING_BIDS rounds to that chain.
     #[attribute(order = 58)]
     pub clearing_gas: outbe_primitives::storage::dsl::Map<B256, u64>,
-
-    /// The outbox to the target chains, see `outbe_intexfactory::transport::outbox`.
-    #[attribute(order = 59)]
-    pub outbox_head: outbe_primitives::storage::dsl::Map<u32, u32>,
-    #[attribute(order = 60)]
-    pub outbox_tail: outbe_primitives::storage::dsl::Map<u32, u32>,
-    #[attribute(order = 61)]
-    pub outbox_meta: outbe_primitives::storage::dsl::Map<u64, U256>,
-    #[attribute(order = 62)]
-    pub outbox_label: outbe_primitives::storage::dsl::Map<u64, U256>,
-    #[attribute(order = 63)]
-    pub outbox_payload:
-        outbe_primitives::storage::dsl::Map<u64, outbe_primitives::storage::dsl::Bytes>,
-}
-
-impl<'storage> DesisContract<'storage> {
-    pub fn outbox(&self) -> outbe_intexfactory::transport::outbox::Outbox<'storage> {
-        outbe_intexfactory::transport::outbox::Outbox {
-            head: self.outbox_head.clone(),
-            tail: self.outbox_tail.clone(),
-            meta: self.outbox_meta.clone(),
-            label: self.outbox_label.clone(),
-            payload: self.outbox_payload.clone(),
-        }
-    }
 }
 
 impl DesisContract<'_> {

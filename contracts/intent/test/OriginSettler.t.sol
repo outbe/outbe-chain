@@ -5,12 +5,12 @@ import {TypeCasts} from "../src/libs/TypeCasts.sol";
 
 import {BaseTest} from "./BaseTest.sol";
 import {OriginSettler} from "../src/router/origin/OriginSettler.sol";
-import {IOriginSettler} from "../src/interfaces/IOriginSettler.sol";
+import {IOriginSettler, IGNORED_NOT_OPEN, IGNORED_WRONG_SENDER} from "../src/interfaces/IOriginSettler.sol";
 import {IDestinationSettler} from "../src/interfaces/IDestinationSettler.sol";
 import {OrderData, OrderEncoder} from "../src/libs/OrderEncoder.sol";
 import {OnchainCrossChainOrder, ResolvedCrossChainOrder} from "../src/interfaces/OrderTypes.sol";
 import {ITheCompact} from "the-compact/src/interfaces/ITheCompact.sol";
-import {IAuction} from "../src/interfaces/IAuction.sol";
+import {IIntentAuction} from "../src/interfaces/IIntentAuction.sol";
 import {ISolverEscrow} from "../src/interfaces/ISolverEscrow.sol";
 import {MockTheCompact} from "./mocks/MockTheCompact.sol";
 
@@ -39,23 +39,26 @@ contract OriginSettlerForTest is OriginSettler {
         return bytes12(0);
     }
 
-    function _auction() internal pure override returns (IAuction) {
-        return IAuction(address(0));
+    function _intentAuction() internal pure override returns (IIntentAuction) {
+        return IIntentAuction(address(0));
     }
 
     function _solverEscrow() internal pure override returns (ISolverEscrow) {
         return ISolverEscrow(address(0));
     }
 
+    /// @dev The hub message id that the test handlers pass.
+    bytes32 public constant RECEIVE_ID = bytes32("receiveId");
+
     // Expose internal functions for testing
     function handleSettleOrder(uint32 _messageOrigin, bytes32 _messageSender, bytes32 _orderId, bytes32 _receiver)
         public
     {
-        _handleSettleOrder(_messageOrigin, _messageSender, _orderId, _receiver);
+        _handleSettleOrder(_messageOrigin, _messageSender, RECEIVE_ID, _orderId, _receiver);
     }
 
     function handleRefundOrder(uint32 _messageOrigin, bytes32 _messageSender, bytes32 _orderId) public {
-        _handleRefundOrder(_messageOrigin, _messageSender, _orderId);
+        _handleRefundOrder(_messageOrigin, _messageSender, RECEIVE_ID, _orderId);
     }
 
     function resolveOrder(OnchainCrossChainOrder memory _order)
@@ -188,8 +191,8 @@ contract OriginSettlerTest is BaseTest {
 
         uint256[] memory balancesBefore = _balances(inputToken);
 
-        vm.expectEmit(true, false, false, false);
-        emit IOriginSettler.SettleSkipped(orderId);
+        vm.expectEmit(true, true, false, true, address(originSettler));
+        emit IOriginSettler.OrderSettlementIgnored(orderId, originSettler.RECEIVE_ID(), IGNORED_NOT_OPEN);
         originSettler.handleSettleOrder(
             destination, counterpart.addressToBytes32(), orderId, TypeCasts.addressToBytes32(karpincho)
         );
@@ -211,6 +214,8 @@ contract OriginSettlerTest is BaseTest {
 
         uint256[] memory balancesBefore = _balances(inputToken);
 
+        vm.expectEmit(true, true, false, true, address(originSettler));
+        emit IOriginSettler.OrderSettlementIgnored(orderId, originSettler.RECEIVE_ID(), IGNORED_WRONG_SENDER);
         originSettler.handleSettleOrder(
             wrongMsgOrigin, counterpart.addressToBytes32(), orderId, TypeCasts.addressToBytes32(karpincho)
         );
@@ -332,8 +337,8 @@ contract OriginSettlerTest is BaseTest {
 
         uint256[] memory balancesBefore = _balances(inputToken);
 
-        vm.expectEmit(true, false, false, false);
-        emit IOriginSettler.RefundSkipped(orderId);
+        vm.expectEmit(true, true, false, true, address(originSettler));
+        emit IOriginSettler.OrderRefundIgnored(orderId, originSettler.RECEIVE_ID(), IGNORED_NOT_OPEN);
         originSettler.handleRefundOrder(destination, counterpart.addressToBytes32(), orderId);
 
         uint256[] memory balancesAfter = _balances(inputToken);

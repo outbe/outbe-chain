@@ -6,7 +6,7 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {Address} from "@openzeppelin/contracts/utils/Address.sol";
 
 import {OnchainCrossChainOrder} from "../../interfaces/OrderTypes.sol";
-import {IAuction} from "../../interfaces/IAuction.sol";
+import {IIntentAuction, RESTART_LOW_COLLATERAL, RESTART_LOCK_FAILED} from "../../interfaces/IIntentAuction.sol";
 import {ISolverEscrow} from "../../interfaces/ISolverEscrow.sol";
 import {OrderData, OrderEncoder} from "../../libs/OrderEncoder.sol";
 import {OrderValidator} from "../../libs/OrderValidator.sol";
@@ -15,14 +15,15 @@ import {DestinationSettlerBase} from "./DestinationSettlerBase.sol";
 
 /// @title DestinationSettler
 /// @notice Destination chain settlement contract for cross-chain swaps with auction
-/// @dev Uses external Auction contract via composition (not inheritance)
+/// @dev Uses external IntentAuction contract via composition (not inheritance)
 abstract contract DestinationSettler is DestinationSettlerBase {
     using SafeERC20 for IERC20;
 
     /// @notice Emitted when the collateral slash on refund fails (e.g. the solver revoked the ERC-6909
     ///         operator grant). The refund itself still completes. The slash is best-effort to
-    ///         preserve user-side liveness.
-    event SlashSkipped(bytes32 indexed orderId);
+    ///         preserve user-side liveness. A later refund of the same order finds no lock, so it
+    ///         does not slash again and emits nothing.
+    event CollateralSlashFailed(bytes32 indexed orderId);
 
     /// @notice Thrown when a settle/refund batch mixes orders from different origin domains.
     ///         The router dispatches the batch to a single domain (order [0]'s). Thus a mixed batch would
@@ -42,10 +43,10 @@ abstract contract DestinationSettler is DestinationSettlerBase {
     /// @param _orderId The unique identifier of the order
     /// @param _originData The order data encoded as bytes (OrderData)
     function claimOrder(bytes32 _orderId, bytes calldata _originData) external {
-        if (!_isNotProcessed(_statuses().destinationOrderStatus[_orderId])) revert InvalidOrderStatus();
-        if (!_auction().isAuctionEnded(_orderId)) revert IAuction.RevealNotEnded();
+        if (!_isUnknownOrOpened(_statuses().destinationOrderStatus[_orderId])) revert InvalidOrderStatus();
+        if (!_intentAuction().isAuctionEnded(_orderId)) revert IIntentAuction.RevealNotEnded();
 
-        (address winner, uint256 outputAmount) = _auction().getWinner(_orderId);
+        (address winner, uint256 outputAmount) = _intentAuction().winner(_orderId);
         OrderData memory orderData = OrderValidator.decodeAndCheck(_originData, _orderId, outputAmount);
         // An order for another chain can never be filled here, so a claim would only lock collateral.
         if (orderData.destinationDomain != _localDomain()) revert InvalidOrderDomain();
@@ -55,7 +56,7 @@ abstract contract DestinationSettler is DestinationSettlerBase {
         if (address(escrow) != address(0)) {
             address outputToken = TypeCasts.bytes32ToAddress(orderData.outputToken);
             if (!escrow.hasMinCollateral(winner, outputToken, outputAmount)) {
-                _auction().resetAuction(_orderId, winner);
+                _intentAuction().restartAuction(_orderId, winner, RESTART_LOW_COLLATERAL);
                 return;
             }
         }
@@ -63,7 +64,7 @@ abstract contract DestinationSettler is DestinationSettlerBase {
         // Lock the collateral before the order is marked CLAIMED. A winner whose collateral the
         // escrow cannot take into custody forfeits the auction instead of blocking the order.
         if (!_onClaimed(_orderId, winner, _originData)) {
-            _auction().resetAuction(_orderId, winner);
+            _intentAuction().restartAuction(_orderId, winner, RESTART_LOCK_FAILED);
             return;
         }
 
@@ -88,7 +89,7 @@ abstract contract DestinationSettler is DestinationSettlerBase {
         if (block.timestamp > orderData.fillDeadline) revert OrderFillExpired();
         if (orderData.destinationDomain != _localDomain()) revert InvalidOrderDomain();
 
-        (address winner, uint256 outputAmount) = _auction().getWinner(_orderId);
+        (address winner, uint256 outputAmount) = _intentAuction().winner(_orderId);
         if (msg.sender != winner) revert NotAWinner();
 
         // The origin chain settles to `abi.decode(_fillerData, (bytes32))` narrowed to an address.
@@ -159,8 +160,8 @@ abstract contract DestinationSettler is DestinationSettlerBase {
 
         OrderData memory orderData = OrderEncoder.decode(_originData);
         address outputToken = TypeCasts.bytes32ToAddress(orderData.outputToken);
-        (, uint256 outputAmount) = _auction().getWinner(_orderId);
-        uint256 collateralAmount = escrow.getCollateralAmount(outputAmount);
+        (, uint256 outputAmount) = _intentAuction().winner(_orderId);
+        uint256 collateralAmount = escrow.collateralAmount(outputAmount);
 
         try escrow.lockCollateral(_orderId, _solver, outputToken, collateralAmount) {
             return true;
@@ -178,13 +179,17 @@ abstract contract DestinationSettler is DestinationSettlerBase {
 
     /// @dev Slashes collateral when a claimed order expires without being filled.
     ///      Best-effort: this hook swallows a revert, so the user's refund still proceeds. The
-    ///      SlashSkipped event reports the missed slash.
+    ///      CollateralSlashFailed event reports the missed slash. A refund can run again for the same
+    ///      order, to send its message again. The first refund consumed the lock, so a later one
+    ///      does not slash again.
     function _onSlashed(bytes32 _orderId) internal override {
         ISolverEscrow escrow = _solverEscrow();
         if (address(escrow) == address(0)) return;
+        (,, uint256 locked) = escrow.getCollateralLock(_orderId);
+        if (locked == 0) return;
         try escrow.slashCollateral(_orderId) {}
         catch {
-            emit SlashSkipped(_orderId);
+            emit CollateralSlashFailed(_orderId);
         }
     }
 

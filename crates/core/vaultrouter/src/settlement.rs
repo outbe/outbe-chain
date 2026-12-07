@@ -51,21 +51,9 @@ pub struct Quote {
 }
 
 impl Quote {
-    /// The snapshot id a payment must name; zero on the reference rail.
+    /// The snapshot id the payment converts at; zero on the reference rail.
     pub fn snapshot_id(&self) -> U256 {
         self.snapshot.map_or(U256::ZERO, VwapSnapshotId::to_u256)
-    }
-
-    /// Rejects an issuance-rail payment authorized for any snapshot but the required one.
-    pub fn require_snapshot(&self, authorized: U256) -> Result<()> {
-        match self.snapshot.map(VwapSnapshotId::to_u256) {
-            Some(required) if required != authorized => Err(SettlementError::SnapshotMismatch {
-                authorized,
-                required,
-            }
-            .into()),
-            _ => Ok(()),
-        }
     }
 
     pub fn require_within_cap(&self, cap: U256) -> Result<()> {

@@ -8,15 +8,15 @@
 //! too. It asks CrosschainBridge
 //! (`0x…EE15`), the owner of the contracts, to call
 //! `proxy.upgradeToAndCall(implementation, callData)` for each upgrade. On
-//! Outbe that is one `callLocal` for each upgrade. Each other chain gets one
-//! `callRemote` message with all its upgrades, through the Interchain Account.
-//! This address is in the owner-caller list of CrosschainBridge.
+//! Outbe that is one local owner call for each upgrade. Each other chain gets
+//! one remote owner call with all its upgrades, through the Interchain Account.
 
 use alloy_primitives::{keccak256, Address, Bytes, B256, U256};
 use alloy_sol_types::SolCall;
 use outbe_primitives::error::Result;
 use outbe_primitives::storage::StorageHandle;
-use outbe_system_common::addresses::{CROSSCHAIN_BRIDGE_ADDRESS, UPDATE_ADDRESS};
+use outbe_system_common::addresses::UPDATE_ADDRESS;
+use outbe_system_common::crosschain_bridge::{self, Call};
 use outbe_system_common::vote_target::{decode_stored_proposal_payload, PayloadApprovals};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,7 +24,7 @@ use serde_json::Value;
 use crate::errors::UpdateError;
 use crate::precompile::IUpdate;
 use crate::schema::Update;
-use crate::sol_ext::{ICrosschainBridge, IUUPSUpgradeable};
+use crate::sol_ext::IUUPSUpgradeable;
 
 /// Vote operation that upgrades our UUPS contracts on one or more chains.
 pub const UPGRADE_CONTRACTS_OPERATION: &str = "upgradeContracts";
@@ -93,17 +93,23 @@ impl UpgradeContractsPayload {
     }
 }
 
+/// One owner call of CrosschainBridge.
+enum OwnerCall {
+    Local(Call),
+    Remote(u32, Vec<Call>),
+}
+
 impl UpgradeContractsPayload {
-    /// The calls to CrosschainBridge that run the upgrades: the `callLocal`
-    /// calls first, then one `callRemote` for each other chain, in the order
-    /// of its first upgrade. `outbe` is the chain id of this chain.
-    /// `upgradeToAndCall` keeps `msg.sender`, so `call_data` can also call an
-    /// owner function of the implementation.
-    fn bridge_calls(&self, outbe: u64) -> Vec<Bytes> {
+    /// The owner calls that run the upgrades: the local calls first, then one
+    /// remote call for each other chain, in the order of its first upgrade.
+    /// `outbe` is the chain id of this chain. `upgradeToAndCall` keeps
+    /// `msg.sender`, so `call_data` can also call an owner function of the
+    /// implementation.
+    fn owner_calls(&self, outbe: u64) -> Vec<OwnerCall> {
         let mut local = Vec::new();
-        let mut remote: Vec<(u32, Vec<ICrosschainBridge::Call>)> = Vec::new();
+        let mut remote: Vec<(u32, Vec<Call>)> = Vec::new();
         for upgrade in &self.upgrades {
-            let call = ICrosschainBridge::Call {
+            let call = Call {
                 to: upgrade.proxy,
                 value: U256::ZERO,
                 data: IUUPSUpgradeable::upgradeToAndCallCall {
@@ -114,11 +120,7 @@ impl UpgradeContractsPayload {
                 .into(),
             };
             if u64::from(upgrade.chain_id) == outbe {
-                local.push(
-                    ICrosschainBridge::callLocalCall { call }
-                        .abi_encode()
-                        .into(),
-                );
+                local.push(OwnerCall::Local(call));
             } else if let Some((_, calls)) = remote.iter_mut().find(|(d, _)| *d == upgrade.chain_id)
             {
                 calls.push(call);
@@ -126,11 +128,11 @@ impl UpgradeContractsPayload {
                 remote.push((upgrade.chain_id, vec![call]));
             }
         }
-        local.extend(remote.into_iter().map(|(domain, calls)| {
-            ICrosschainBridge::callRemoteCall { domain, calls }
-                .abi_encode()
-                .into()
-        }));
+        local.extend(
+            remote
+                .into_iter()
+                .map(|(domain, calls)| OwnerCall::Remote(domain, calls)),
+        );
         local
     }
 }
@@ -184,9 +186,15 @@ impl Update<'_> {
             let value = decode_stored_proposal_payload(payload, "Update")?;
             let batch = UpgradeContractsPayload::from_value(&value)
                 .map_err(UpdateError::stored_proposal_payload_invalid)?;
-            for call in batch.bridge_calls(self.storage.chain_id()?) {
-                self.storage
-                    .call(CROSSCHAIN_BRIDGE_ADDRESS, U256::ZERO, call)?;
+            for call in batch.owner_calls(self.storage.chain_id()?) {
+                match call {
+                    OwnerCall::Local(call) => {
+                        crosschain_bridge::call_local(&self.storage, call)?;
+                    }
+                    OwnerCall::Remote(domain, calls) => {
+                        crosschain_bridge::call_remote(&self.storage, domain, calls)?;
+                    }
+                }
             }
             self.emit(IUpdate::ContractUpgradeApplied {
                 proposalId: proposal_id,
@@ -196,8 +204,7 @@ impl Update<'_> {
 }
 
 /// Vote begin-block step: calls `applyApproved` for each queued batch whose
-/// execution delay ended. The sub-call runs in the frame of Update, so Update
-/// is the caller of CrosschainBridge.
+/// execution delay ended.
 pub fn apply_due_contract_upgrades(storage: &StorageHandle<'_>, block_number: u64) -> Result<()> {
     let update = Update::new(storage.clone());
     PayloadApprovals {

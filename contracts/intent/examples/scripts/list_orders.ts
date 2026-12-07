@@ -1,6 +1,6 @@
 import { ethers, JsonRpcProvider, formatUnits } from 'ethers';
 import { chains, ROUTER, QUERY_BLOCKS_BACK } from '../config';
-import { Router__factory } from '../typechain';
+import { IntentRouter__factory } from '../typechain';
 import * as OrderEncoder from '../lib/OrderEncoder';
 import { queryEventsWithChunking } from '../lib/eventQuery';
 import { getProviderByDomain, getTokenDecimals } from '../lib/common';
@@ -22,7 +22,7 @@ async function main() {
 
   const chain = chains[chainName];
   const provider = new JsonRpcProvider(chain.rpc);
-  const router = Router__factory.connect(ROUTER, provider);
+  const router = IntentRouter__factory.connect(ROUTER, provider);
 
   const currentBlock = await provider.getBlockNumber();
   const fromBlock = Math.max(0, currentBlock - QUERY_BLOCKS_BACK);

@@ -1,21 +1,16 @@
 use alloy_primitives::Address;
-use outbe_system_common::addresses::{
-    DESIS_ADDRESS, HYPERLANE_CONTROLLER_ADDRESS, INTEX_FACTORY_ADDRESS, UPDATE_ADDRESS,
-};
+use outbe_primitives::addresses::OUTBE_SYSTEM_TX_ADDRESS;
+use outbe_system_common::addresses::{DESIS_ADDRESS, HYPERLANE_CONTROLLER_ADDRESS, UPDATE_ADDRESS};
 
-/// Precompiles that may make the owner call a contract through `callLocal` and
-/// `callRemote`:
-/// - HyperlaneController, for its ISM rotation, its bootstrap and its
-///   Hyperlane chain votes;
+/// Frames that may make an owner call. A sub-call has its frame as `msg.sender`:
+/// - the system transaction, for the Cycle tasks and the end-block steps (the Intex messages of
+///   Desis and IntexFactory);
+/// - Desis, for the messages it sends in a delivery through the hub;
 /// - Update, for an approved `upgradeContracts` proposal;
-/// - Desis and IntexFactory, for the Intex messages that their `flush()` sends.
+/// - HyperlaneController, for its bootstrap, its ISM rotation and its chain votes.
 pub const ALLOWED_CALLERS: &[Address] = &[
-    HYPERLANE_CONTROLLER_ADDRESS,
-    UPDATE_ADDRESS,
+    OUTBE_SYSTEM_TX_ADDRESS,
     DESIS_ADDRESS,
-    INTEX_FACTORY_ADDRESS,
+    UPDATE_ADDRESS,
+    HYPERLANE_CONTROLLER_ADDRESS,
 ];
-
-/// Destination gas that `callRemote` pays for. The IGP default of 50000 is
-/// less than an Interchain Account call uses.
-pub const DEFAULT_REMOTE_GAS_LIMIT: u64 = 200_000;

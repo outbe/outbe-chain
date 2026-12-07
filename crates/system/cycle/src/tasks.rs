@@ -10,20 +10,6 @@ use outbe_primitives::{block::BlockRuntimeContext, error::Result};
 
 use crate::errors::CycleError;
 
-/// Stable identifier for Cycle tail-worker failure events.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum CycleWorkerId {
-    DesisCleanup = 1,
-}
-
-impl CycleWorkerId {
-    #[must_use]
-    pub const fn as_u8(self) -> u8 {
-        self as u8
-    }
-}
-
 /// Stable on-chain identifier for each task. The module emits it as the indexed
 /// `task` of [`crate::ICycle::CycleTaskCompleted`] and persists it in the
 /// [`crate::schema::Cycle`] mappings.
@@ -93,8 +79,19 @@ pub struct TaskSpec {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Readiness {
     Done,
-    /// The task changed nothing; the runner keeps its slot and runs it in the next block.
+    /// The task has not finished; the runner keeps its slot and runs it in the next block.
     NotReady,
+}
+
+impl Readiness {
+    /// `Done` when the task finished, `NotReady` otherwise.
+    pub(crate) fn of(finished: bool) -> Self {
+        if finished {
+            Self::Done
+        } else {
+            Self::NotReady
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -162,9 +159,11 @@ impl TaskHandler {
             Self::Test(handler) => handler(ctx),
             Self::ProcessEmissionDay => return crate::handler::process_emission_day(ctx),
             Self::ScheduleIntexCallPass => outbe_intexfactory::call::schedule_call_pass(ctx),
-            Self::AdvanceAuctions => outbe_desis::advance_intex_auctions(ctx),
+            Self::AdvanceAuctions => return outbe_desis::advance_desis(ctx).map(Readiness::of),
             Self::ScheduleGemCallPass => outbe_gemfactory::call::schedule_call_pass(ctx),
-            Self::CompleteAuctions => outbe_desis::complete_intex_auctions(ctx),
+            Self::CompleteAuctions => {
+                return outbe_desis::force_clear_desis(ctx).map(Readiness::of)
+            }
             Self::ScheduleCredisCallPass => outbe_credisfactory::call::schedule_call_pass(ctx),
             Self::ScheduleNodCallPass => outbe_nodfactory::call::schedule_call_pass(ctx),
         };
@@ -172,11 +171,12 @@ impl TaskHandler {
     }
 }
 
-/// Each tick advances every scheduled day that has a due step. So the days due at the
-/// same midnight all move on the first tick after it. A started day only becomes a live auction
-/// on this tick: a slower cadence would spend the commit window on waiting for the start.
-/// `complete_auctions` uses the same cadence.
-const ADVANCE_AUCTIONS_PERIOD_SECONDS: u64 = 3_600;
+/// `advance_auctions` runs at 00:00 and `complete_auctions` at 08:00, once a day each.
+const AUCTION_TICK_PERIOD_SECONDS: u64 = outbe_primitives::time::SECONDS_PER_DAY;
+
+/// `complete_auctions` runs when the fan-in of the day armed at 00:00 ends.
+const COMPLETE_AUCTIONS_START_OFFSET_SECONDS: u64 =
+    outbe_desis::constants::BIDS_FANIN_TIMEOUT_SECS + PROCESS_EMISSION_DAY_START_OFFSET_SECONDS;
 
 /// Every right's call sweep schedules a closed day, once a day.
 const CALL_SWEEP_PERIOD_SECONDS: u64 = outbe_primitives::time::SECONDS_PER_DAY;
@@ -195,12 +195,9 @@ macro_rules! const_spec {
 /// Hourly cadence of `process_emission_day`.
 pub const PROCESS_EMISSION_DAY_PERIOD_SECONDS: u64 = 3_600;
 /// `process_emission_day` runs from one second into each hour, so Metadosis of E runs in the
-/// slot at 12:00:01 of E+1. The auction tasks share the offset to land in the slot of the day start.
+/// slot at 12:00:01 of E+1. `advance_auctions` shares the offset to land in the slot of the day
+/// start.
 pub const PROCESS_EMISSION_DAY_START_OFFSET_SECONDS: u64 = 1;
-
-/// Desis cleanup: 2,880,000 worst-case gas for four headers and 256 bid clears,
-/// multiplied by four and rounded up to 1,000 gas.
-pub const DESIS_CLEANUP_WORKER_BUDGET_GAS: u64 = 11_520_000;
 
 /// Active task table in permanent numeric-id order.
 /// The dispatcher walks this array in order inside one block.
@@ -259,17 +256,14 @@ pub const fn active_tasks() -> core::result::Result<[TaskSpec; 7], CycleError> {
         },
         // Gated like `process_emission_day`, so the day it starts and this auction start
         // land in the same slot.
-        // A poll, not a calendar slot. The handler reads the block clock and
-        // sweeps every scheduled day. So replaying a missed slot does nothing
-        // that the next firing would not already do.
-        // The handler stops before a day whose due steps the rest cannot pay for,
-        // and the next run starts with that day.
+        // The handler reads the block clock and sweeps every scheduled day, so a missed
+        // slot collapses to one sweep. A sweep the budget stops runs on in the next block.
         {
             let mut spec = const_spec!(TaskSpec::new(
                 TaskId::AdvanceAuctions.as_u32(),
                 "advance_auctions",
                 (
-                    ADVANCE_AUCTIONS_PERIOD_SECONDS,
+                    AUCTION_TICK_PERIOD_SECONDS,
                     PROCESS_EMISSION_DAY_START_OFFSET_SECONDS
                 ),
                 outbe_desis::constants::ADVANCE_AUCTIONS_BUDGET_GAS,
@@ -298,18 +292,16 @@ pub const fn active_tasks() -> core::result::Result<[TaskSpec; 7], CycleError> {
             spec.isolates_panic = true;
             spec
         },
-        // Polls the fan-in gate that `advance_auctions` arms, on the same cadence.
-        // Each firing completes one waiting day.
-        // Clears from bids already ingested and the router's frozen target
-        // list. It has no dependency on the parent block's settlement accounting.
-        // A poll has nothing to replay: a gap collapses to one clearing sweep.
+        // Clears the days that `advance_auctions` armed at 00:00, one per block, from the bids
+        // already ingested and the router's frozen target list. It has no dependency on the
+        // parent block's settlement accounting. A gap collapses to one clearing sweep.
         {
             let mut spec = const_spec!(TaskSpec::new(
                 TaskId::CompleteAuctions.as_u32(),
                 "complete_auctions",
                 (
-                    ADVANCE_AUCTIONS_PERIOD_SECONDS,
-                    PROCESS_EMISSION_DAY_START_OFFSET_SECONDS
+                    AUCTION_TICK_PERIOD_SECONDS,
+                    COMPLETE_AUCTIONS_START_OFFSET_SECONDS
                 ),
                 10_333_000,
                 TaskHandler::CompleteAuctions,
@@ -433,7 +425,6 @@ mod protocol_parameter_tests {
         use crate::ICycle::{CycleTask, CycleTaskCompleted};
         use alloy_sol_types::SolEvent;
 
-        assert_eq!(CycleWorkerId::DesisCleanup.as_u8(), 1);
         for (id, task) in [
             (TaskId::ProcessEmissionDay, CycleTask::ProcessEmissionDay),
             (
@@ -474,11 +465,6 @@ mod protocol_parameter_tests {
             !TaskSpec::new(9, "t", (60, 0), 1_000, TaskHandler::ScheduleNodCallPass)
                 .unwrap()
                 .isolates_panic
-        );
-        assert_eq!(DESIS_CLEANUP_WORKER_BUDGET_GAS, 11_520_000);
-        assert_eq!(
-            DESIS_CLEANUP_WORKER_BUDGET_GAS,
-            (2_880_000u64 * 4).div_ceil(1_000) * 1_000
         );
     }
 

@@ -56,13 +56,10 @@ interface IGemFactory {
     /// @dev Approve the VaultRouter for `amountCapMinor` before calling.
     ///      Payment is deposited into the Reserve through VaultRouter.
     /// @param asset Settlement asset the gem accepts.
-    /// @param snapshotId The trailing VWAP snapshot `quoteSettlement` returned. An
-    ///        issuance-currency payment naming any other snapshot reverts. Ignored
-    ///        on the reference rail.
     /// @param amountCapMinor The most the payer pays, in `asset` units. A payer whose
     ///        allowance or balance is below it reverts `InsufficientFunds`; a cost above
     ///        it reverts `CostAboveCap`. The call takes only the cost.
-    function settleGem(uint256 gemId, address asset, uint256 snapshotId, uint256 amountCapMinor) external;
+    function settleGem(uint256 gemId, address asset, uint256 amountCapMinor) external;
     /// @notice `IPayNoteSettlementReceiver`: settle a gem with `amount` of `asset` that
     ///         the caller approved to this factory. The PayNote pool calls it from
     ///         `IPayNote.settle`. The gem stays with its owner.

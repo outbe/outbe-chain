@@ -11,7 +11,7 @@ use outbe_vaultrouter::settlement::SettlementPayment;
 fn a_direct_settlement_through_a_leg_the_window_never_priced_is_refused_without_writes() {
     let rate = U256::from(2u64) * six_decimal_unit();
     let mut provider = test_storage(Some(rate));
-    let (gem_id, required) = StorageHandle::enter(&mut provider, |storage| {
+    let gem_id = StorageHandle::enter(&mut provider, |storage| {
         let eur_pair = outbe_oracle::api::AddressPair::new_coen_to(978);
         outbe_oracle::api::register_pair(storage.clone(), eur_pair).unwrap();
         outbe_oracle::api::set_exchange_rate(
@@ -26,18 +26,14 @@ fn a_direct_settlement_through_a_leg_the_window_never_priced_is_refused_without_
         )
         .unwrap();
         seed_day_vwap(&storage, 840, rate);
-        let gem_id = issue_at_live_rate(
+        issue_at_live_rate(
             &storage,
             ALICE,
             U256::from(10u64) * six_decimal_unit(),
             840,
             978,
         )
-        .unwrap();
-        let required = outbe_oracle::api::current_vwap_24h_snapshot(storage.clone())
-            .unwrap()
-            .to_u256();
-        (gem_id, required)
+        .unwrap()
     });
     let slots = provider.storage.clone();
     let events = provider.get_ordered_events().to_vec();
@@ -50,7 +46,6 @@ fn a_direct_settlement_through_a_leg_the_window_never_priced_is_refused_without_
             SettlementPayment {
                 payer: ALICE,
                 asset: SETTLEMENT_ASSET,
-                snapshot_id: required,
             },
             amount_cap(),
         )

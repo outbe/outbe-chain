@@ -66,10 +66,8 @@ fn deadline_retirement_fits_budget_for_1088_and_64_accepted_bids() {
         StorageHandle::enter(&mut provider, |s| {
             let gas_before = s.gas_used().unwrap();
             let deadline = last_clearing_for(&s);
-            s.with_trigger_budget(ADVANCE_BUDGET, || {
-                runtime::advance_intex_auctions_at(&s, deadline)
-            })
-            .unwrap();
+            s.with_trigger_budget(ADVANCE_BUDGET, || runtime::advance_desis_at(&s, deadline))
+                .unwrap();
             let cost = s.gas_used().unwrap() - gas_before;
             assert!(
                 cost <= ADVANCE_DAY_BASE_GAS + ADVANCE_FAIL_GAS,
@@ -104,9 +102,7 @@ fn deadline_retirement_fits_budget_for_1088_and_64_accepted_bids() {
                 0
             );
             assert_eq!(contract.clearing_initiated.read(&EMISSION_DAY).unwrap(), 0);
-            assert_eq!(contract.clearing_deadline.read(&EMISSION_DAY).unwrap(), 0);
             assert_eq!(contract.sched_active_count.read().unwrap(), 0);
-            assert_eq!(contract.gate_active_count.read().unwrap(), 0);
             for (index, bid) in before.iter().enumerate() {
                 assert_eq!(
                     contract
@@ -116,7 +112,7 @@ fn deadline_retirement_fits_budget_for_1088_and_64_accepted_bids() {
                 );
             }
             s.with_trigger_budget(ADVANCE_BUDGET, || {
-                runtime::advance_intex_auctions_at(&s, deadline + 1)
+                runtime::advance_desis_at(&s, deadline + 1)
             })
             .unwrap();
             assert_eq!(
@@ -159,7 +155,7 @@ fn schedule_retires_every_backlogged_day_in_one_tick_and_keeps_a_not_ready_day()
                 .unwrap();
             contract.push_sched_active(day).unwrap();
         }
-        runtime::advance_intex_auctions_at(&s, LAST_CLEARING).unwrap();
+        runtime::advance_desis_at(&s, LAST_CLEARING).unwrap();
         assert_eq!(
             contract.read_stage(EMISSION_DAY).unwrap(),
             AuctionStage::Failed
@@ -192,7 +188,7 @@ fn schedule_terminal_stages_are_idempotent_even_if_still_scheduled() {
         ] {
             contract.write_stage(EMISSION_DAY, stage).unwrap();
             contract.push_sched_active(EMISSION_DAY).unwrap();
-            runtime::advance_intex_auctions_at(&s, LAST_CLEARING).unwrap();
+            runtime::advance_desis_at(&s, LAST_CLEARING).unwrap();
             assert_eq!(contract.read_stage(EMISSION_DAY).unwrap(), stage);
             assert_eq!(contract.sched_active_count.read().unwrap(), 0);
             assert_eq!(
@@ -200,5 +196,78 @@ fn schedule_terminal_stages_are_idempotent_even_if_still_scheduled() {
                 U256::ZERO
             );
         }
+    });
+}
+#[test]
+fn the_force_clear_tick_clears_at_the_fanin_end_after_a_late_reveal_tick() {
+    let (chain_a, chain_b) = (10u32, 20u32);
+    with_targets(&[chain_a, chain_b], |s| {
+        brief_at(&s, EMISSION_DAY, 2 * LOAD_MINOR, true);
+        runtime::advance_desis_at(&s, NOW).unwrap();
+        schedule_after(&s, crate::constants::COMMIT_WINDOW_SECONDS);
+        // The reveal-end tick lands two and a half hours after the reveal end.
+        schedule_after(
+            &s,
+            crate::constants::COMMIT_WINDOW_SECONDS
+                + crate::constants::REVEAL_WINDOW_SECONDS
+                + 9_000,
+        );
+        submit_one_batch(&s, chain_a, one_bid(bidder(1), 300));
+        mark_done(&s, chain_a, 1, 1);
+
+        force_clear_tick(&s, fanin_end() - 1).unwrap();
+        assert_eq!(stage_of(&s), AuctionStage::CollectingBids);
+        force_clear_tick(&s, fanin_end()).unwrap();
+        assert_eq!(stage_of(&s), AuctionStage::Completed);
+    });
+}
+
+#[test]
+fn a_clearing_that_reverts_at_the_force_clear_tick_fails_the_day() {
+    with_storage(|s| {
+        open_clearing(&s, 2);
+        relay_bids(&s, SRC_CHAIN, 1, 200);
+        // Without its clearing data the clearing reverts.
+        s.contract::<DesisContract>()
+            .clearing_initiated
+            .write(&EMISSION_DAY, 0)
+            .unwrap();
+        force_clear_tick(&s, fanin_end()).unwrap();
+        assert_eq!(stage_of(&s), AuctionStage::Failed);
+        assert_eq!(
+            PromisLimitContract::new(s.clone()).promis_limit().unwrap(),
+            U256::from(2 * LOAD_MINOR)
+        );
+    });
+}
+
+#[test]
+fn the_force_clear_tick_clears_one_day_per_run() {
+    with_storage(|s| {
+        open_clearing(&s, 2);
+        let next_day = EmissionDate::new(
+            outbe_system_common::time::next_date_key(EMISSION_DAY.value()).unwrap(),
+        );
+        brief_at(&s, next_day, 2 * LOAD_MINOR, true);
+        let mut contract = s.contract::<DesisContract>();
+        contract.push_sched_active(next_day).unwrap();
+        contract
+            .write_stage(next_day, AuctionStage::CollectingBids)
+            .unwrap();
+        // Without their clearing data both clearings revert.
+        contract.clearing_initiated.write(&EMISSION_DAY, 0).unwrap();
+        let failed = |s: &StorageHandle| {
+            [EMISSION_DAY, next_day]
+                .into_iter()
+                .filter(|&day| {
+                    s.contract::<DesisContract>().read_stage(day).unwrap() == AuctionStage::Failed
+                })
+                .count()
+        };
+
+        assert!(!force_clear_tick(&s, fanin_end()).unwrap());
+        assert_eq!(failed(&s), 1);
+        assert!(force_clear_tick(&s, fanin_end() + 2).unwrap());
+        assert_eq!(failed(&s), 2);
     });
 }

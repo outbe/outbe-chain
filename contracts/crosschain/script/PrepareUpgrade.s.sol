@@ -3,26 +3,27 @@ pragma solidity ^0.8.30;
 
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 
-import {Create3Factory} from "@shared/Create3Factory.sol";
-import {SALT_VERSION} from "@shared/SaltVersion.sol";
+import {Create3Label} from "@shared/Create3Label.sol";
 import {UpgradeProposal} from "@shared/UpgradeProposal.sol";
 import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
 import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
 import {LayerZeroGatewayAdapter} from "src/adapters/LayerZeroGatewayAdapter.sol";
+import {CrosschainCreate3} from "./CrosschainCreate3.sol";
 
 /// @dev Prepares an upgrade of the hub and of every adapter deployed on the chains of the stack
 ///      (see UpgradeProposal). Each implementation gets the immutables of the live proxy: the
 ///      mailbox or the LayerZero endpoint.
 ///
-/// Env: the UpgradeProposal ones, `CREATE3_FACTORY_ADDRESS` and `CONTRACT_SALT` (default `SALT_VERSION`).
+/// Env: the UpgradeProposal and DeployScript ones.
 contract PrepareUpgrade is UpgradeProposal {
     function _proxies(address deployer) internal view override returns (address[] memory proxies) {
-        string[3] memory labels = ["ERC7786Bridge", "HyperlaneGatewayAdapter", "LayerZeroGatewayAdapter"];
-        Create3Factory factory = Create3Factory(vm.envAddress("CREATE3_FACTORY_ADDRESS"));
-        string memory salt = vm.envOr("CONTRACT_SALT", SALT_VERSION);
+        string[3] memory labels =
+            [CrosschainCreate3.BRIDGE, CrosschainCreate3.HYPERLANE_ADAPTER, CrosschainCreate3.LAYER_ZERO_ADAPTER];
+        address factory = create3Factory();
+        string memory salt = saltVersion();
         proxies = new address[](labels.length);
         for (uint256 i = 0; i < labels.length; i++) {
-            proxies[i] = factory.predict(deployer, keccak256(abi.encodePacked(labels[i], salt)));
+            proxies[i] = Create3Label.predict(factory, deployer, labels[i], salt);
         }
     }
 

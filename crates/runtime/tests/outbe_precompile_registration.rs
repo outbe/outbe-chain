@@ -11,7 +11,7 @@ use outbe_evm::precompiles::{
 use outbe_runtime::precompiles::outbe_exact_precompile_addresses;
 use outbe_system_common::addresses::*;
 
-fn expected_exact_addresses() -> [Address; 38] {
+fn expected_exact_addresses() -> [Address; 40] {
     [
         GRATIS_ADDRESS,
         GRATIS_FACTORY_ADDRESS,
@@ -51,6 +51,8 @@ fn expected_exact_addresses() -> [Address; 38] {
         CODE_REGISTRY_ADDRESS,
         VOTE_ADDRESS,
         UPDATE_ADDRESS,
+        ATTESTERS_REGISTRY_ADDRESS,
+        ENCLAVE_REGISTRY_ADDRESS,
     ]
 }
 

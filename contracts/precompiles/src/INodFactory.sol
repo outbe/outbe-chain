@@ -24,6 +24,7 @@ interface INodFactory {
     error EnclaveRejected(string reason);
     error OfferEnclaveFailed(string reason);
     error NodLoadBelowOneMinorUnit();
+    error MetadosisLimitReached();
     error ZkProofRequired();
     error UnknownCircuitVersion(uint32 chainId, string version);
     error UnsupportedZkCircuit();
@@ -80,8 +81,9 @@ interface INodFactory {
 
     /// @notice Offer the spends of `worldwideDay` and issue their Nod in this transaction.
     /// The Nod gets its entry price, its call price and its Gratis load: 32% of the
-    /// nominal of the offer. Reverts with no Nod when a currency has no 24-hour VWAP at
-    /// the offer hour, or when the load is below one minor unit.
+    /// nominal of the offer, within the rest of the Metadosis limit of its emission day.
+    /// Reverts with no Nod when a currency has no 24-hour VWAP at the offer hour, when the
+    /// load is below one minor unit, or when the loads of the day take the whole limit.
     /// @param cipherText The offer payload, encrypted to the network offer key.
     /// @param chainId The registered L2 that signed `zkMerkleRoot`.
     /// @param version The exact L2 circuit version of `zkProof`.
@@ -107,13 +109,10 @@ interface INodFactory {
     /// issuance ISO 4217 code. Issuance-currency payment converts the
     /// reference-currency entry cost at the COEN cross rate of the trailing VWAP
     /// snapshot required at this block.
-    /// @param snapshotId The snapshot `quoteSettlement` returned. An
-    /// issuance-currency payment naming any other snapshot reverts. Ignored on
-    /// the reference rail.
     /// @param amountCapMinor The most the payer pays, in `asset` units. A payer whose
     /// allowance or balance is below it reverts `InsufficientFunds`; a cost above
     /// it reverts `CostAboveCap`. The call takes only the cost.
-    function settleNod(uint256 nodId, address asset, uint256 snapshotId, uint256 amountCapMinor) external;
+    function settleNod(uint256 nodId, address asset, uint256 amountCapMinor) external;
 
     /// @notice `IPayNoteSettlementReceiver`: pay an uncalled Nod, or a called one at or
     /// before its settlement deadline, with `amount` of `asset` that the caller

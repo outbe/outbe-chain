@@ -187,6 +187,87 @@ contract GasBudgetTest is CrossChainTest {
         assertLt(IntexGas.issuance(seriesCount), 10_000_000, "no message may outgrow a block");
     }
 
+    function _syncBatch(uint64 calledAtEach)
+        internal
+        view
+        returns (BridgeMsgCodec.IntexSeriesPayload[] memory batch, uint64[] memory calledAt)
+    {
+        uint256 seriesCount = BridgeMsgCodec.MAX_SERIES_PER_ISSUANCE;
+        batch = new BridgeMsgCodec.IntexSeriesPayload[](seriesCount);
+        calledAt = new uint64[](seriesCount);
+        for (uint256 s = 0; s < seriesCount; ++s) {
+            batch[s] = BridgeMsgCodec.IntexSeriesPayload({
+                seriesId: bytes14(uint112(uint112(SERIES_PREFIX) + s + 1)),
+                emissionDay: EMISSION_DAY,
+                issuedAt: uint32(block.timestamp),
+                totalUnits: 10_000,
+                promisLoadMinor: 1e6,
+                entryPriceMinor: 100e6,
+                callNoticePeriod: 0,
+                issuanceCurrency: uint16(100 + s),
+                referenceCurrency: 840,
+                callWindow: 0,
+                callThreshold: 0,
+                callPriceMinor: 200e6,
+                transitMargin: 1 hours
+            });
+            calledAt[s] = calledAtEach;
+        }
+    }
+
+    function _measureSync(BridgeMsgCodec.IntexSeriesPayload[] memory batch, uint64[] memory calledAt)
+        internal
+        returns (uint256 spent)
+    {
+        bytes memory packet = BridgeMsgCodec.encodeIntexSeriesSync(batch, calledAt);
+        uint256 before = gasleft();
+        _deliver(OUTBE_CHAIN_ID, outbeIca, address(router), packet);
+        spent = before - gasleft();
+    }
+
+    /// @dev Every slot a series that this chain creates and calls. A sync travels under the issuance quote.
+    function test_TheQuoteCoversTheWidestSeriesSync() public {
+        (BridgeMsgCodec.IntexSeriesPayload[] memory batch, uint64[] memory calledAt) =
+            _syncBatch(uint64(block.timestamp));
+
+        uint256 spent = _measureSync(batch, calledAt);
+
+        emit log_named_uint("sync_full_called_series", spent);
+        assertEq(
+            uint8(intex.getIntexSeries(batch[batch.length - 1].seriesId).state), uint8(IIntexNFT1155.IntexState.Called)
+        );
+        assertLt(spent, IntexGas.issuance(batch.length), "the widest sync must fit the issuance quote");
+    }
+
+    /// @dev The costliest sync: Outbe's clock runs ahead, so the call notices of all its series came
+    ///      first and wait in their slots, and the sync's own stamps are early too. Each series is created,
+    ///      its slotted call fails and waits again, then the sync's call fails and waits.
+    function test_TheQuoteCoversTheWidestSyncAfterParkedCallNotices() public {
+        uint64 early = uint64(block.timestamp + 1 hours);
+        (BridgeMsgCodec.IntexSeriesPayload[] memory batch, uint64[] memory calledAt) = _syncBatch(early);
+        uint256 perNotice = BridgeMsgCodec.MAX_SERIES_PER_CALL_NOTICE;
+        for (uint256 first = 0; first < batch.length; first += perNotice) {
+            bytes14[] memory ids = new bytes14[](perNotice);
+            for (uint256 i = 0; i < perNotice; ++i) {
+                ids[i] = batch[first + i].seriesId;
+            }
+            _deliver(
+                OUTBE_CHAIN_ID,
+                outbeIca,
+                address(router),
+                BridgeMsgCodec.encodeIntexSeriesCallNotice(EMISSION_DAY, uint32(early), ids)
+            );
+        }
+
+        uint256 spent = _measureSync(batch, calledAt);
+
+        emit log_named_uint("sync_full_after_parked_notices", spent);
+        bytes14 last = batch[batch.length - 1].seriesId;
+        assertTrue(intex.seriesExists(last), "the sync creates the series");
+        assertEq(router.failedIntexSeriesCallNoticeApply(last), early, "the early call waits in its slot");
+        assertLt(spent, IntexGas.issuance(batch.length), "the costliest sync must fit the issuance quote");
+    }
+
     function test_TheQuoteCoversABridgeMintAtItsWidest() public {
         uint256 items = IntexNFT1155RouterCodec.MAX_BATCH_SIZE;
         address dstProxy = DeployProxy.reserve();

@@ -188,7 +188,6 @@ impl World {
                 SettlementPayment {
                     payer: caller,
                     asset: SETTLEMENT_ASSET,
-                    snapshot_id: U256::ZERO,
                 },
                 AMOUNT_CAP,
             )
@@ -372,13 +371,12 @@ fn quote_settlement_decrypted(
 }
 
 /// Pays `asset` by ERC20. The router does not run, so a payment that clears the
-/// snapshot check stops at the router's `depositFrom` instead.
+/// checks stops at the router's `depositFrom` instead.
 fn settle_erc20(
     world: &mut World,
     nod_id: U256,
     owner: Address,
     asset: Address,
-    snapshot: U256,
 ) -> Result<(), PrecompileError> {
     world.enter(|storage| {
         api::settle_nod(
@@ -387,7 +385,6 @@ fn settle_erc20(
             SettlementPayment {
                 payer: owner,
                 asset,
-                snapshot_id: snapshot,
             },
             AMOUNT_CAP,
         )

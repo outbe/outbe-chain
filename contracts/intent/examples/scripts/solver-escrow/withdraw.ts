@@ -1,6 +1,6 @@
 import { ethers, formatUnits, JsonRpcProvider, Wallet } from 'ethers';
 import { chains, privateKey, ROUTER } from '../../config';
-import { Router__factory, SolverEscrow__factory } from '../../typechain';
+import { IntentRouter__factory, SolverEscrow__factory } from '../../typechain';
 import { getTokenDecimals, getTokenSymbol, isNativeToken } from '../../lib/common';
 
 /**
@@ -35,7 +35,7 @@ async function main() {
   const userAddress = await wallet.getAddress();
 
   // Get escrow address from router
-  const router = Router__factory.connect(ROUTER, provider);
+  const router = IntentRouter__factory.connect(ROUTER, provider);
   const escrowAddress = await router.SOLVER_ESCROW();
   if (escrowAddress === ethers.ZeroAddress) {
     console.error('SolverEscrow not configured on router', ROUTER);
@@ -50,7 +50,7 @@ async function main() {
   const isAll = amountArg.toLowerCase() === 'all';
   let amount = 0n;
   if (isAll) {
-    const balance = await escrow.getBalance(userAddress, token);
+    const balance = await escrow.balance(userAddress, token);
     amount = balance.available;
   } else {
     amount = ethers.parseUnits(amountArg, decimals);
@@ -64,14 +64,14 @@ async function main() {
   console.log('');
 
   console.log('Withdrawing...');
-  const tx = await escrow.withdraw(token, amount, { gasLimit: 500_000 });
+  const tx = await escrow.withdrawCollateral(token, amount, { gasLimit: 500_000 });
   const receipt = await tx.wait();
 
   console.log('\nWithdrawal successful!');
   console.log(`  Tx: ${receipt!.hash}`);
 
   // Show updated balance
-  const balance = await escrow.getBalance(userAddress, token);
+  const balance = await escrow.balance(userAddress, token);
   console.log(`\n  Balance after:`);
   console.log(`    Total:     ${formatUnits(balance.total, decimals)} ${symbol}`);
   console.log(`    Locked:    ${formatUnits(balance.locked, decimals)} ${symbol}`);

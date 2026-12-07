@@ -37,7 +37,7 @@ contract LocalWcoenGateway {
     }
 }
 
-/// @dev `ERC7786TokenBridge.sendAndCall` in lock-unlock mode, statement for statement:
+/// @dev `ERC20Router.sendAndCall` in lock-unlock mode, statement for statement:
 ///      1. Take the tokens.
 ///      2. Wrap (from, to, amount, extraData).
 ///      3. Carry the destination gas as an ERC-7786 attribute.

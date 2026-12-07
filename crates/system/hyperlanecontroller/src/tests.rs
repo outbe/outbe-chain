@@ -13,12 +13,14 @@ use outbe_primitives::error::PrecompileError;
 use outbe_primitives::storage::hashmap::HashMapStorageProvider;
 use outbe_primitives::storage::StorageHandle;
 use outbe_system_common::addresses::{CROSSCHAIN_BRIDGE_ADDRESS, HYPERLANE_CONTROLLER_ADDRESS};
+use outbe_system_common::crosschain_bridge::{callLocalCall, callRemoteCall};
 use outbe_validatorset::contract::ValidatorSet;
 
+use crate::domains::DomainContracts;
 use crate::errors::HyperlaneControllerError;
 use crate::precompile::{dispatch, IHyperlaneController};
 use crate::schema::HyperlaneControllerContract;
-use crate::sol_ext::{ICrosschainBridge, IInterchainAccountRouter, IOwnable, IStorageMultisigIsm};
+use crate::sol_ext::{IHyperlaneRouter, IInterchainAccountRouter, IOwnable, IStorageMultisigIsm};
 use crate::validate_validators;
 
 const CHAIN_ID: u64 = 54_322_345;
@@ -63,10 +65,16 @@ fn provider() -> HashMapStorageProvider {
 fn stub_pre_initialize(p: &mut HashMapStorageProvider) {
     StorageHandle::enter(p, |storage| {
         HyperlaneControllerContract::new(storage)
-            .bootstrap_admin
+            .deployer
             .write(deployer())
             .unwrap();
     });
+    // The deployer enrolled the ICA router of each remote chain.
+    p.stub_sub_call_at_selector(
+        ica_router(),
+        IHyperlaneRouter::routersCall::SELECTOR,
+        Bytes::from(v(0xe0).into_word().abi_encode()),
+    );
     p.stub_sub_call_at_selector(
         ica_router(),
         IInterchainAccountRouter::quoteGasPaymentCall::SELECTOR,
@@ -92,7 +100,16 @@ fn stub_pre_initialize(p: &mut HashMapStorageProvider) {
         IOwnable::ownerCall::SELECTOR,
         word_addr(CROSSCHAIN_BRIDGE_ADDRESS),
     );
+    stub_bridge(p);
     p.enable_sub_call_stub();
+}
+
+/// The bridge returns a message id to every owner call.
+fn stub_bridge(p: &mut HashMapStorageProvider) {
+    p.stub_sub_call_at(
+        CROSSCHAIN_BRIDGE_ADDRESS,
+        Bytes::from(B256::repeat_byte(0xaa).abi_encode()),
+    );
 }
 
 fn hook(n: u8) -> Address {
@@ -109,6 +126,22 @@ fn announce(n: u8) -> Address {
     Address::from(bytes)
 }
 
+fn relay(n: u8) -> Address {
+    let mut bytes = [0u8; 20];
+    bytes[18] = 0x0c;
+    bytes[19] = n;
+    Address::from(bytes)
+}
+
+fn contracts(ism: Address, hook: Address, validator_announce: Address) -> DomainContracts {
+    DomainContracts {
+        ism,
+        hook,
+        validator_announce,
+        relay: relay(9),
+    }
+}
+
 fn initialize_call() -> Bytes {
     IHyperlaneController::initializeCall {
         icaRouter: ica_router(),
@@ -116,6 +149,7 @@ fn initialize_call() -> Bytes {
         isms: vec![local_ism(), sepolia_ism(), bsc_ism()],
         hooks: vec![hook(1), hook(2), hook(3)],
         validatorAnnounces: vec![announce(1), announce(2), announce(3)],
+        relays: vec![relay(1), relay(2), relay(3)],
     }
     .abi_encode()
     .into()
@@ -186,10 +220,10 @@ fn owner_calls(p: &HashMapStorageProvider, start: usize) -> Vec<(Option<u32>, Ad
         if input.target != CROSSCHAIN_BRIDGE_ADDRESS {
             continue;
         }
-        if let Ok(local) = ICrosschainBridge::callLocalCall::abi_decode(&input.calldata) {
+        if let Ok(local) = callLocalCall::abi_decode(&input.calldata) {
             out.push((None, local.call.to, local.call.data));
         } else {
-            let remote = ICrosschainBridge::callRemoteCall::abi_decode(&input.calldata).unwrap();
+            let remote = callRemoteCall::abi_decode(&input.calldata).unwrap();
             for call in remote.calls {
                 out.push((Some(remote.domain), call.to, call.data));
             }
@@ -230,7 +264,7 @@ fn initialize_accepts_ism_ownership_and_stores_table() {
     let t = topics(&p);
     assert_eq!(
         t.iter()
-            .filter(|h| **h == IHyperlaneController::DomainAdded::SIGNATURE_HASH)
+            .filter(|h| **h == IHyperlaneController::HyperlaneChainAdded::SIGNATURE_HASH)
             .count(),
         3
     );
@@ -245,12 +279,70 @@ fn initialize_accepts_ism_ownership_and_stores_table() {
             (Some(BSC), bsc_ism(), accept),
         ]
     );
-    assert!(t.contains(&IHyperlaneController::Initialized::SIGNATURE_HASH));
+    assert!(t.contains(&IHyperlaneController::IcaRouterSet::SIGNATURE_HASH));
+    assert!(t.contains(&IHyperlaneController::GasMarkupSet::SIGNATURE_HASH));
+    // Each chain gives its contracts. The ICA router of a remote chain comes
+    // from the Outbe ICA router, and Outbe itself has none.
+    let added: Vec<(u32, Address, Address)> = p
+        .get_events(HYPERLANE_CONTROLLER_ADDRESS)
+        .iter()
+        .filter_map(|log| IHyperlaneController::HyperlaneChainAdded::decode_log_data(log).ok())
+        .map(|e| (e.chainId, e.hook, e.icaRouter))
+        .collect();
+    assert_eq!(
+        added,
+        vec![
+            (LOCAL, hook(1), Address::ZERO),
+            (SEPOLIA, hook(2), v(0xe0)),
+            (BSC, hook(3), v(0xe0)),
+        ]
+    );
+}
+
+/// A failed sync emits its raw error. Before `initialize`, sync does nothing
+/// and emits nothing.
+#[test]
+fn a_failed_sync_emits_validators_and_threshold_apply_failed() {
+    use outbe_primitives::block::{BlockContext, BlockRuntimeContext};
+    let run = |p: &mut HashMapStorageProvider| {
+        StorageHandle::enter(p, |storage| {
+            let ctx = BlockRuntimeContext::new(
+                BlockContext {
+                    block_gas_limit: 0,
+                    user_gas_used: 0,
+                    block_number: 10,
+                    timestamp: 1_700_000_000,
+                    chain_id: CHAIN_ID,
+                    genesis_hash: B256::ZERO,
+                    genesis_timestamp: 1_700_000_000,
+                    proposer: Address::ZERO,
+                    validators: Vec::new(),
+                },
+                storage,
+            );
+            crate::lifecycle::sync_validators(&ctx).unwrap();
+        });
+    };
+    let mut p = provider();
+    StorageHandle::enter(&mut p, |storage| {
+        assert!(!HyperlaneControllerContract::new(storage).sync().unwrap());
+    });
+    assert!(topics(&p).is_empty());
+
+    let reason = Bytes::from_static(&[0xde, 0xad]);
+    p.stub_sub_call_revert_at(HYPERLANE_CONTROLLER_ADDRESS, reason.clone());
+    p.enable_sub_call_stub();
+    run(&mut p);
+    let failed = IHyperlaneController::ValidatorsAndThresholdApplyFailed::decode_log_data(
+        p.get_events(HYPERLANE_CONTROLLER_ADDRESS).last().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(failed.errorData, reason);
 }
 
 #[test]
 fn initialize_is_gated_and_one_shot() {
-    // Not the bootstrap admin, even when it owns the ISM from calldata.
+    // Not the deployer, even when it owns the ISM from calldata.
     let mut p = provider();
     stub_pre_initialize(&mut p);
     p.stub_sub_call_at_selector(
@@ -262,26 +354,26 @@ fn initialize_is_gated_and_one_shot() {
         let err = dispatch(storage, &initialize_call(), stranger(), U256::ZERO).unwrap_err();
         assert_eq!(
             revert_selector(err),
-            IHyperlaneController::NotBootstrapAdmin::SELECTOR
+            IHyperlaneController::NotDeployer::SELECTOR
         );
     });
 
-    // No admin seeded: nobody can initialize.
+    // No deployer seeded: nobody can initialize.
     let mut p = provider();
     stub_pre_initialize(&mut p);
     StorageHandle::enter(&mut p, |storage| {
         HyperlaneControllerContract::new(storage.clone())
-            .bootstrap_admin
+            .deployer
             .write(Address::ZERO)
             .unwrap();
         let err = dispatch(storage, &initialize_call(), Address::ZERO, U256::ZERO).unwrap_err();
         assert_eq!(
             revert_selector(err),
-            IHyperlaneController::NotBootstrapAdmin::SELECTOR
+            IHyperlaneController::NotDeployer::SELECTOR
         );
     });
 
-    // Admin, but not the local ISM owner.
+    // The deployer, but not the local ISM owner.
     let mut p = provider();
     stub_pre_initialize(&mut p);
     p.stub_sub_call_at_selector(
@@ -339,6 +431,7 @@ fn initialize_is_gated_and_one_shot() {
             isms: vec![sepolia_ism()],
             hooks: vec![hook(2)],
             validatorAnnounces: vec![announce(2)],
+            relays: vec![relay(2)],
         }
         .abi_encode()
         .into();
@@ -369,6 +462,7 @@ fn initialize_is_gated_and_one_shot() {
                 isms: vec![local_ism(), sepolia_ism()],
                 hooks: vec![hook(1), hook(2)],
                 validatorAnnounces: announces,
+                relays: vec![relay(1), relay(2)],
             }
             .abi_encode()
             .into();
@@ -415,10 +509,6 @@ fn rotation_calls_every_remote_ism_then_the_local_one() {
             (None, local_ism(), set),
         ]
     );
-    assert_eq!(
-        *topics(&p).last().unwrap(),
-        IHyperlaneController::ValidatorsAndThresholdApplied::SIGNATURE_HASH
-    );
 }
 
 #[test]
@@ -426,9 +516,11 @@ fn domains_can_be_added_and_removed_except_the_local_one() {
     let mut p = initialized_provider();
     StorageHandle::enter(&mut p, |storage| {
         let mut c = HyperlaneControllerContract::new(storage);
-        c.add_domain(1, v(5), hook(5), announce(5)).unwrap();
+        c.add_domain(1, contracts(v(5), hook(5), announce(5)), Address::ZERO)
+            .unwrap();
         assert_eq!(c.domains.read_all().unwrap(), vec![LOCAL, SEPOLIA, BSC, 1]);
-        c.add_domain(1, v(6), hook(6), announce(6)).unwrap();
+        c.add_domain(1, contracts(v(6), hook(6), announce(6)), Address::ZERO)
+            .unwrap();
         assert_eq!(c.ism_by_domain.read(&1).unwrap(), v(6));
         assert_eq!(
             c.validator_announce_by_domain.read(&1).unwrap(),
@@ -439,6 +531,7 @@ fn domains_can_be_added_and_removed_except_the_local_one() {
         c.remove_domain(SEPOLIA).unwrap();
         assert_eq!(c.domains.read_all().unwrap(), vec![LOCAL, BSC, 1]);
         assert_eq!(c.ism_by_domain.read(&SEPOLIA).unwrap(), Address::ZERO);
+        assert_eq!(c.hook_by_domain.read(&SEPOLIA).unwrap(), Address::ZERO);
         assert_eq!(
             c.validator_announce_by_domain.read(&SEPOLIA).unwrap(),
             Address::ZERO
@@ -446,9 +539,15 @@ fn domains_can_be_added_and_removed_except_the_local_one() {
 
         assert!(c.remove_domain(SEPOLIA).is_err());
         assert!(c.remove_domain(LOCAL).is_err());
-        assert!(c.add_domain(LOCAL, v(7), hook(7), announce(7)).is_err());
-        assert!(c.add_domain(0, v(7), hook(7), announce(7)).is_err());
-        assert!(c.add_domain(2, v(7), hook(7), Address::ZERO).is_err());
+        assert!(c
+            .add_domain(LOCAL, contracts(v(7), hook(7), announce(7)), Address::ZERO)
+            .is_err());
+        assert!(c
+            .add_domain(0, contracts(v(7), hook(7), announce(7)), Address::ZERO)
+            .is_err());
+        assert!(c
+            .add_domain(2, contracts(v(7), hook(7), Address::ZERO), Address::ZERO)
+            .is_err());
     });
 }
 
@@ -461,7 +560,8 @@ fn add_domain_sends_ownership_and_the_local_set_in_one_message() {
     let start = p.sub_call_inputs().len();
     StorageHandle::enter(&mut p, |storage| {
         let mut c = HyperlaneControllerContract::new(storage);
-        c.add_domain(1, v(5), hook(5), announce(5)).unwrap();
+        c.add_domain(1, contracts(v(5), hook(5), announce(5)), Address::ZERO)
+            .unwrap();
     });
     let messages = p.sub_call_inputs()[start..]
         .iter()
@@ -492,7 +592,13 @@ fn operations_require_initialization() {
             c.set_validators_and_threshold(&[v(1)], 1),
             Err(outbe_primitives::error::PrecompileError::RevertBytes(_))
         ));
-        assert!(c.add_domain(SEPOLIA, v(1), hook(1), announce(1)).is_err());
+        assert!(c
+            .add_domain(
+                SEPOLIA,
+                contracts(v(1), hook(1), announce(1)),
+                Address::ZERO
+            )
+            .is_err());
     });
 }
 
@@ -586,18 +692,11 @@ mod sync {
             let ret = dispatch(storage, &call, OUTBE_SYSTEM_TX_ADDRESS, U256::ZERO).unwrap();
             assert!(IHyperlaneController::syncCall::abi_decode_returns(&ret).unwrap());
         });
-        let applied = IHyperlaneController::ValidatorsAndThresholdApplied::decode_log_data(
-            p.get_events(HYPERLANE_CONTROLLER_ADDRESS)
-                .iter()
-                .find(|log| {
-                    log.topics()[0]
-                        == IHyperlaneController::ValidatorsAndThresholdApplied::SIGNATURE_HASH
-                })
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(applied.threshold, 3);
-        assert_eq!(applied.validatorCount, U256::from(4));
+        let (_, _, data) = owner_calls(&p, 0).pop().unwrap();
+        let applied =
+            IStorageMultisigIsm::setValidatorsAndThresholdCall::abi_decode(&data).unwrap();
+        assert_eq!(applied._threshold, 3);
+        assert_eq!(applied._validators.len(), 4);
 
         // ISM now reports the mirrored set (any order): nothing to do.
         stub_router_and_ism(&mut p, U256::ZERO, &[v(9), v(3), v(2), v(1)], 3);
@@ -669,6 +768,7 @@ mod liveness {
                 isms: vec![local_ism(), sepolia_ism()],
                 hooks: vec![FIXTURE_HOOK, hook(2)],
                 validatorAnnounces: vec![announce(1), announce(2)],
+                relays: vec![relay(1), relay(2)],
             }
             .abi_encode()
             .into();
@@ -1245,10 +1345,14 @@ mod liveness {
             });
         }
         assert_eq!(jailed, vec![v(3)]);
-        assert_eq!(
-            *topics(&p).last().unwrap(),
-            IHyperlaneController::LivenessJailed::SIGNATURE_HASH
-        );
+        // The third miss sets the count to 3, the jail sets it back to 0.
+        let counts: Vec<(Address, u32)> = p
+            .get_events(HYPERLANE_CONTROLLER_ADDRESS)
+            .iter()
+            .filter_map(|log| IHyperlaneController::LivenessMissCountSet::decode_log_data(log).ok())
+            .map(|set| (set.validator, set.misses))
+            .collect();
+        assert_eq!(counts[counts.len() - 2..], [(v(3), MAX_MISSES), (v(3), 0)]);
         StorageHandle::enter(&mut p, |storage| {
             let vs = ValidatorSet::new(storage.clone());
             assert!(!vs.validator_lifecycle(v(3)).unwrap().is_active_status());
@@ -1346,7 +1450,8 @@ mod liveness {
     fn miss_events(p: &HashMapStorageProvider) -> Vec<(Address, u8)> {
         p.get_events(HYPERLANE_CONTROLLER_ADDRESS)
             .iter()
-            .filter_map(|log| IHyperlaneController::LivenessMiss::decode_log_data(log).ok())
+            .filter_map(|log| IHyperlaneController::LivenessMissCountSet::decode_log_data(log).ok())
+            .filter(|set| set.misses != 0)
             .map(|miss| (miss.validator, miss.reasons))
             .collect()
     }
@@ -1436,6 +1541,71 @@ mod liveness {
         assert_eq!(
             miss_events(&p)[2..],
             [(v(3), NO_COMPLAINT), (v(4), NOT_SERVING)]
+        );
+    }
+
+    #[test]
+    fn a_validator_that_was_not_active_gets_no_miss_for_the_time_before() {
+        use crate::miss_reason::{NOT_DELIVERED, NOT_SERVING};
+        use outbe_validatorset::{write_committee_snapshot, CommitteeEntry, CommitteeSnapshot};
+
+        let mut p = liveness_provider();
+        p.set_block_number(1_000);
+        StorageHandle::enter(&mut p, |storage| {
+            four_validators(storage.clone());
+            let mut c = HyperlaneControllerContract::new(storage.clone());
+            voted_at_the_target(&c);
+            // In each round a quorum names v(4) in both lists.
+            let both = Report {
+                latest_index: 0,
+                not_serving: &[v(4)],
+                not_delivered: &[v(4)],
+            };
+            // v(4) is not in the committee of epoch 2, for example it was in jail.
+            let committee = |epoch: u64| CommitteeSnapshot {
+                committee: four()
+                    .into_iter()
+                    .filter(|addr| *addr != v(4) || epoch != 2)
+                    .map(|address| CommitteeEntry {
+                        address,
+                        consensus_pubkey: [address[0]; 48],
+                    })
+                    .collect(),
+                vrf_material_version: 1,
+                vrf_group_public_key_bytes: Vec::new(),
+                vrf_public_polynomial_hash: B256::ZERO,
+            };
+            // The first block of `epoch`: the boundary step, then the verdict.
+            let mut verdict = |epoch: u64, root, misses: u32| {
+                start_epoch(storage.clone(), 1_000 * epoch);
+                write_committee_snapshot(storage.clone(), epoch, &committee(epoch)).unwrap();
+                for addr in four() {
+                    c.record_submission(addr, LOCAL, 500, root, &both).unwrap();
+                }
+                c.check_liveness().unwrap();
+                assert_eq!(c.miss_count.read(&v(4)).unwrap(), misses, "epoch {epoch}");
+            };
+            // No committee of epoch 0: the verdict of epoch 1 excuses nobody.
+            verdict(1, ROOT_B, 1);
+            verdict(2, ROOT_A, 2);
+            // The jail is not a part of this test: the count starts again.
+            let reset = HyperlaneControllerContract::new(storage.clone());
+            reset.miss_count.write(&v(4), 0).unwrap();
+            // v(4) was not in the committee of epoch 2: no miss.
+            verdict(3, ROOT_B, 0);
+            // It was not in the committee of epoch 2: no miss for the delivery.
+            verdict(4, ROOT_A, 1);
+            verdict(5, ROOT_B, 2);
+        });
+        let both = NOT_SERVING | NOT_DELIVERED;
+        assert_eq!(
+            miss_events(&p),
+            [
+                (v(4), both),
+                (v(4), both),
+                (v(4), NOT_SERVING),
+                (v(4), both)
+            ]
         );
     }
 
@@ -1565,11 +1735,12 @@ mod vote_target {
 
     fn add_arbitrum() -> String {
         format!(
-            r#"{{"operation":"addHyperlaneChain","executionDelayBlocks":{DELAY},"chainId":{ARBITRUM},"icaRouter":"{:#x}","ism":"{:#x}","hook":"{:#x}","validatorAnnounce":"{:#x}"}}"#,
+            r#"{{"operation":"addHyperlaneChain","executionDelayBlocks":{DELAY},"chainId":{ARBITRUM},"icaRouter":"{:#x}","ism":"{:#x}","hook":"{:#x}","validatorAnnounce":"{:#x}","relay":"{:#x}"}}"#,
             v(0xe1),
             v(0xd1),
             hook(9),
-            announce(9)
+            announce(9),
+            relay(9)
         )
     }
 
@@ -1838,12 +2009,72 @@ mod vote_target {
             r#"{{"operation":"setGasMarkup","executionDelayBlocks":{DELAY},"markupBps":5000}}"#
         );
         let mut p = initialized_provider();
+        p.clear_events(HYPERLANE_CONTROLLER_ADDRESS);
         approve(&mut p, &payload);
+        let created = IHyperlaneController::HyperlaneActionCreated::decode_log_data(
+            p.get_events(HYPERLANE_CONTROLLER_ADDRESS).last().unwrap(),
+        )
+        .unwrap();
+        assert_eq!((created.proposalId, created.kind), (U256::ONE, 4));
         apply(&mut p, &payload).unwrap();
         StorageHandle::enter(&mut p, |storage| {
             let c = HyperlaneControllerContract::new(storage);
             assert_eq!(c.gas_markup_bps.read().unwrap(), 5_000);
         });
+        let markup = p
+            .get_events(HYPERLANE_CONTROLLER_ADDRESS)
+            .iter()
+            .find_map(|log| IHyperlaneController::GasMarkupSet::decode_log_data(log).ok())
+            .unwrap();
+        assert_eq!(markup.markupBps, 5_000);
+    }
+
+    #[test]
+    fn a_chain_gets_its_relay_when_it_is_added_and_loses_it_when_removed() {
+        let mut p = initialized_provider();
+        let relay_of = |p: &mut HashMapStorageProvider, domain: u32| {
+            StorageHandle::enter(p, |storage| {
+                HyperlaneControllerContract::new(storage)
+                    .relay_by_domain
+                    .read(&domain)
+                    .unwrap()
+            })
+        };
+        // `initialize` writes the relay of each domain, also of Outbe.
+        assert_eq!(relay_of(&mut p, LOCAL), relay(1));
+        assert_eq!(relay_of(&mut p, SEPOLIA), relay(2));
+        let set: Vec<(u32, Address)> = p
+            .get_events(HYPERLANE_CONTROLLER_ADDRESS)
+            .iter()
+            .filter_map(|log| IHyperlaneController::HyperlaneRelaySet::decode_log_data(log).ok())
+            .map(|event| (event.chainId, event.relay))
+            .collect();
+        assert_eq!(
+            set,
+            [(LOCAL, relay(1)), (SEPOLIA, relay(2)), (BSC, relay(3))]
+        );
+
+        StorageHandle::enter(&mut p, |storage| {
+            let mut c = HyperlaneControllerContract::new(storage);
+            c.add_domain(
+                ARBITRUM,
+                contracts(v(5), hook(5), announce(5)),
+                Address::ZERO,
+            )
+            .unwrap();
+        });
+        assert_eq!(relay_of(&mut p, ARBITRUM), relay(9));
+        // A chain without a relay is not added.
+        StorageHandle::enter(&mut p, |storage| {
+            let mut c = HyperlaneControllerContract::new(storage);
+            let no_relay = DomainContracts {
+                relay: Address::ZERO,
+                ..contracts(v(6), hook(6), announce(6))
+            };
+            assert!(c.add_domain(1, no_relay, Address::ZERO).is_err());
+            c.remove_domain(ARBITRUM).unwrap();
+        });
+        assert_eq!(relay_of(&mut p, ARBITRUM), Address::ZERO);
     }
 }
 
@@ -1873,7 +2104,7 @@ mod gas_oracle {
         )
         .unwrap();
         assert_eq!(ret.tokenExchangeRate, crate::TOKEN_EXCHANGE_RATE_SCALE);
-        assert_eq!(ret.gasPrice, 1_200);
+        assert_eq!(ret.gasPrice, 2_000);
     }
 
     #[test]

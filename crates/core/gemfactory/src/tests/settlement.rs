@@ -37,7 +37,6 @@ fn erc20_settle_asks_the_router_to_take_the_cost_from_the_caller() {
         let call = crate::precompile::IGemFactory::settleGemCall {
             gemId: gem_id,
             asset: SETTLEMENT_ASSET,
-            snapshotId: U256::ZERO,
             amountCapMinor: amount_cap(),
         };
         let res = crate::precompile::dispatch(storage.clone(), &call.abi_encode(), BOB, U256::ZERO);
@@ -85,7 +84,6 @@ fn erc20_settle_rejects_a_foreign_currency_asset_before_paying() {
             SettlementPayment {
                 payer: ALICE,
                 asset: SETTLEMENT_ASSET_EUR,
-                snapshot_id: U256::ZERO,
             },
             amount_cap(),
         );
@@ -220,7 +218,6 @@ fn settling_on_an_unregistered_issuance_leg_is_refused() {
             SettlementPayment {
                 payer: ALICE,
                 asset: SETTLEMENT_ASSET_EUR,
-                snapshot_id: U256::ZERO,
             },
             amount_cap(),
         );
@@ -280,7 +277,6 @@ fn settle_rejects_an_asset_with_no_registered_vault() {
             SettlementPayment {
                 payer: ALICE,
                 asset: SETTLEMENT_ASSET,
-                snapshot_id: U256::ZERO,
             },
             amount_cap(),
         );
@@ -386,12 +382,11 @@ fn the_quote_prices_both_rails() {
     });
 }
 
-/// The settlement deadline of a called Gem falls on an hour boundary, where the
-/// required snapshot changes. The quote taken before it is stale at the
-/// deadline, and one second later the deadline itself refuses the payment.
-/// Neither attempt writes.
+/// A called Gem settles up to its settlement deadline, on an hour boundary where
+/// the VWAP snapshot rolls over. One second later the deadline refuses the
+/// payment. Neither attempt writes.
 #[test]
-fn the_hourly_rollover_at_the_settlement_deadline_grants_no_grace() {
+fn the_settlement_deadline_grants_no_grace() {
     let usd_rate = U256::from(2u64) * six_decimal_unit();
     let mut provider = test_storage(Some(usd_rate));
     let (gem_id, quoted) = StorageHandle::enter(&mut provider, |storage| {
@@ -424,53 +419,36 @@ fn the_hourly_rollover_at_the_settlement_deadline_grants_no_grace() {
             )
             .unwrap();
     });
+    let settle = |storage: &StorageHandle<'_>| {
+        runtime::settle_gem(
+            storage,
+            gem_id,
+            SettlementPayment {
+                payer: ALICE,
+                asset: SETTLEMENT_ASSET_EUR,
+            },
+            amount_cap(),
+        )
+    };
 
     provider.set_timestamp(U256::from(deadline));
     StorageHandle::enter(&mut provider, |storage| {
         let view = gem_view(&storage, gem_id);
         assert_eq!(view.effective_state(deadline), GemState::Called as u8);
-        let (_, _, required) =
-            runtime::quote_settlement(&storage, gem_id, SETTLEMENT_ASSET_EUR).unwrap();
-        let stale = runtime::settle_gem(
-            &storage,
-            gem_id,
-            SettlementPayment {
-                payer: ALICE,
-                asset: SETTLEMENT_ASSET_EUR,
-                snapshot_id: quoted,
-            },
-            amount_cap(),
-        );
+        // The router does not run, so an admitted payment stops at its `depositFrom`.
         assert_eq!(
-            err_msg(stale),
+            err_msg(settle(&storage)),
             format!(
                 "{:?}",
-                outbe_primitives::error::PrecompileError::from(
-                    outbe_vaultrouter::settlement::SettlementError::SnapshotMismatch {
-                        authorized: quoted,
-                        required,
-                    }
-                )
+                outbe_vaultrouter::test_support::unanswered_deposit_from()
             )
         );
     });
 
     provider.set_timestamp(U256::from(deadline + 1));
     StorageHandle::enter(&mut provider, |storage| {
-        let (_, _, required) =
-            runtime::quote_settlement(&storage, gem_id, SETTLEMENT_ASSET_EUR).unwrap();
-        let late = runtime::settle_gem(
-            &storage,
-            gem_id,
-            SettlementPayment {
-                payer: ALICE,
-                asset: SETTLEMENT_ASSET_EUR,
-                snapshot_id: required,
-            },
-            amount_cap(),
-        );
         assert_eq!(
-            err_msg(late),
+            err_msg(settle(&storage)),
             format!(
                 "{:?}",
                 outbe_primitives::error::PrecompileError::from(
@@ -485,8 +463,10 @@ fn the_hourly_rollover_at_the_settlement_deadline_grants_no_grace() {
     });
 }
 
+/// A quote goes stale at the hourly rollover, but the payment needs no fresh
+/// quote: it converts at the current snapshot and takes that cost within the cap.
 #[test]
-fn an_issuance_payment_must_name_the_snapshot_required_at_execution() {
+fn an_issuance_payment_quoted_in_the_previous_hour_pays_the_current_cost() {
     let usd_rate = U256::from(2u64) * six_decimal_unit();
     let mut provider = test_storage(Some(usd_rate));
     let (gem_id, amount, quoted) = StorageHandle::enter(&mut provider, |storage| {
@@ -508,28 +488,11 @@ fn an_issuance_payment_must_name_the_snapshot_required_at_execution() {
         .unwrap()
         .cutoff();
 
-    provider.set_timestamp(U256::from(cutoff + 3_599));
-    StorageHandle::enter(&mut provider, |storage| {
-        let res = runtime::settle_gem(
-            &storage,
-            gem_id,
-            SettlementPayment {
-                payer: ALICE,
-                asset: SETTLEMENT_ASSET_EUR,
-                snapshot_id: quoted,
-            },
-            amount_cap(),
-        );
-        assert_eq!(
-            res.unwrap_err().to_string(),
-            outbe_vaultrouter::test_support::unanswered_deposit_from().to_string()
-        );
-    });
-
     provider.set_timestamp(U256::from(cutoff + 3_600));
     StorageHandle::enter(&mut provider, |storage| {
         let (_, next_amount, required) =
             runtime::quote_settlement(&storage, gem_id, SETTLEMENT_ASSET_EUR).unwrap();
+        assert_ne!(required, quoted, "the hour rolled over");
         assert_eq!(next_amount, amount, "the next window holds the same price");
         let res = runtime::settle_gem(
             &storage,
@@ -537,68 +500,17 @@ fn an_issuance_payment_must_name_the_snapshot_required_at_execution() {
             SettlementPayment {
                 payer: ALICE,
                 asset: SETTLEMENT_ASSET_EUR,
-                snapshot_id: quoted,
             },
-            amount_cap(),
+            amount,
         );
+        // The router does not run, so an admitted payment stops at its `depositFrom`.
         assert_eq!(
-            err_msg(res),
-            format!(
-                "{:?}",
-                outbe_primitives::error::PrecompileError::from(
-                    outbe_vaultrouter::settlement::SettlementError::SnapshotMismatch {
-                        authorized: quoted,
-                        required,
-                    }
-                )
-            )
-        );
-        // The id of an older window.
-        let other_window = U256::from(cutoff - 3_600);
-        let res = runtime::settle_gem(
-            &storage,
-            gem_id,
-            SettlementPayment {
-                payer: ALICE,
-                asset: SETTLEMENT_ASSET_EUR,
-                snapshot_id: other_window,
-            },
-            amount_cap(),
-        );
-        assert_eq!(
-            err_msg(res),
-            format!(
-                "{:?}",
-                outbe_primitives::error::PrecompileError::from(
-                    outbe_vaultrouter::settlement::SettlementError::SnapshotMismatch {
-                        authorized: other_window,
-                        required,
-                    }
-                )
-            )
-        );
-        let reference = runtime::settle_gem(
-            &storage,
-            gem_id,
-            SettlementPayment {
-                payer: ALICE,
-                asset: SETTLEMENT_ASSET,
-                snapshot_id: quoted,
-            },
-            amount_cap(),
-        );
-        assert_eq!(
-            err_msg(reference),
-            format!(
-                "{:?}",
-                outbe_vaultrouter::test_support::unanswered_deposit_from()
-            )
-        );
-        assert_eq!(
-            gem_view(&storage, gem_id).item.state,
-            GemState::Issued as u8
+            res.unwrap_err().to_string(),
+            outbe_vaultrouter::test_support::unanswered_deposit_from().to_string()
         );
     });
+    let deposit = outbe_vaultrouter::test_support::last_deposit_from(&provider).unwrap();
+    assert_eq!((deposit.payer, deposit.assetsMinor), (ALICE, amount));
 }
 
 #[test]
@@ -790,14 +702,13 @@ fn two_merchants_sending_one_series_in_a_block_get_separate_positions() {
     );
 }
 
-fn settle_capped(storage: &StorageHandle<'_>, gem_id: U256, snapshot: U256, cap: U256) -> String {
+fn settle_capped(storage: &StorageHandle<'_>, gem_id: U256, cap: U256) -> String {
     runtime::settle_gem(
         storage,
         gem_id,
         SettlementPayment {
             payer: BOB,
             asset: SETTLEMENT_ASSET,
-            snapshot_id: snapshot,
         },
         cap,
     )
@@ -822,11 +733,11 @@ fn settle_gem_checks_the_funds_before_the_cost() {
             let storage = &storage;
             let gem_id =
                 issue_at_live_rate(storage, ALICE, U256::from(10u64) * unit, 840, 840).unwrap();
-            let (_, cost, snapshot) =
+            let (_, cost, _) =
                 runtime::quote_settlement(storage, gem_id, SETTLEMENT_ASSET).unwrap();
             for cap in [U256::from(2u64), cost + U256::ONE] {
                 assert_eq!(
-                    settle_capped(storage, gem_id, snapshot, cap),
+                    settle_capped(storage, gem_id, cap),
                     settlement_error(
                         outbe_vaultrouter::settlement::SettlementError::InsufficientFunds
                     )
@@ -845,15 +756,14 @@ fn settle_gem_takes_only_the_cost_within_the_cap() {
         let storage = &storage;
         let gem_id =
             issue_at_live_rate(storage, ALICE, U256::from(10u64) * unit, 840, 840).unwrap();
-        let (_, cost, snapshot) =
-            runtime::quote_settlement(storage, gem_id, SETTLEMENT_ASSET).unwrap();
+        let (_, cost, _) = runtime::quote_settlement(storage, gem_id, SETTLEMENT_ASSET).unwrap();
         assert_eq!(
-            settle_capped(storage, gem_id, snapshot, cost - U256::ONE),
+            settle_capped(storage, gem_id, cost - U256::ONE),
             settlement_error(outbe_vaultrouter::settlement::SettlementError::CostAboveCap)
         );
         // The router does not run, so an admitted payment stops at its `depositFrom`.
         assert_eq!(
-            settle_capped(storage, gem_id, snapshot, cost + U256::ONE),
+            settle_capped(storage, gem_id, cost + U256::ONE),
             outbe_vaultrouter::test_support::unanswered_deposit_from().to_string()
         );
         assert_eq!(gem_view(storage, gem_id).item.state, GemState::Issued as u8);

@@ -1,6 +1,6 @@
 import { ethers, JsonRpcProvider, formatUnits } from 'ethers';
 import { chains, privateKey, ROUTER } from '../config';
-import { Router__factory, ERC20__factory, Auction__factory } from '../typechain';
+import { IntentRouter__factory, ERC20__factory, IntentAuction__factory } from '../typechain';
 import { estimateGasWithBuffer } from '../lib/gasEstimation';
 import { getTokenDecimals, getProviderByDomain, getOrderData } from '../lib/common';
 
@@ -25,7 +25,7 @@ async function main() {
   const provider = new JsonRpcProvider(chains[originChain].rpc);
   const wallet = new ethers.Wallet(privateKey!, provider);
   const userAddress = await wallet.getAddress();
-  const router = Router__factory.connect(ROUTER, wallet);
+  const router = IntentRouter__factory.connect(ROUTER, wallet);
 
   // Read order data from on-chain storage
   const { originData, orderData } = await getOrderData(orderId, router);
@@ -33,7 +33,7 @@ async function main() {
   // Connect to destination
   const destProvider = getProviderByDomain(orderData.destinationDomain);
   const destWallet = new ethers.Wallet(privateKey!, destProvider);
-  const destRouter = Router__factory.connect(ROUTER, destWallet);
+  const destRouter = IntentRouter__factory.connect(ROUTER, destWallet);
 
   // Get token decimals
   const inputTokenAddress = ethers.toBeHex(orderData.inputToken);
@@ -63,8 +63,8 @@ async function main() {
   }
 
   // Verify caller is auction winner
-  const auction = Auction__factory.connect(await destRouter.AUCTION(), destWallet);
-  const [winnerAddress, winnerAmount] = await auction.getWinner(orderId);
+  const auction = IntentAuction__factory.connect(await destRouter.intentAuction(), destWallet);
+  const [winnerAddress, winnerAmount] = await auction.winner(orderId);
   console.log(`\n  Winner: ${winnerAddress}`);
   console.log(`  Winning bid: ${formatUnits(winnerAmount, outputDecimals)}`);
 

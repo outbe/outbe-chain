@@ -51,14 +51,20 @@ fn the_issuance_rail_converts_at_the_trailing_window_not_the_closed_day() {
 }
 
 #[test]
-fn an_issuance_payment_must_name_the_snapshot_required_at_execution() {
+fn an_issuance_payment_quoted_in_the_previous_hour_settles_at_the_current_snapshot() {
     let mut world = World::new();
     let input = dual_currency_params(Address::repeat_byte(0xa9));
     let nod_id = world.issue(&input);
-    world.register_settlement_asset(SETTLEMENT_ASSET, 840);
     world.register_settlement_asset(SETTLEMENT_ASSET_EUR, 978);
     world.publish_coen_rate(840, U256::from(2 * SCALE_1E6_U64));
     world.publish_coen_rate(978, U256::from(SCALE_1E6_U64));
+    world.provider.stub_sub_call_at_selector(
+        outbe_system_common::addresses::VAULT_ROUTER_ADDRESS,
+        IVaultRouter::depositFromCall::SELECTOR,
+        Bytes::from(IVaultRouter::depositFromCall::abi_encode_returns(
+            &U256::ONE,
+        )),
+    );
     let quote = |world: &mut World| {
         world
             .enter(|storage| quote_settlement_decrypted(&storage, nod_id, SETTLEMENT_ASSET_EUR))
@@ -66,99 +72,21 @@ fn an_issuance_payment_must_name_the_snapshot_required_at_execution() {
     };
     let (_, amount, quoted) = quote(&mut world);
     let snapshot = outbe_oracle::api::VwapSnapshotId::from_u256(quoted).unwrap();
-    let mismatch = outbe_vaultrouter::test_support::unanswered_deposit_from().to_string();
-
-    world.set_timestamp(snapshot.cutoff() + 3_599);
-    let same_hour = settle_erc20(
-        &mut world,
-        nod_id,
-        input.owner,
-        SETTLEMENT_ASSET_EUR,
-        quoted,
-    );
-    assert_eq!(same_hour.unwrap_err().to_string(), mismatch);
 
     world.set_timestamp(snapshot.cutoff() + 3_600);
     let (_, next_amount, next) = quote(&mut world);
+    assert_ne!(next, quoted, "the hour rolled over");
     assert_eq!(next_amount, amount, "the next window holds the same price");
-    let stale = settle_erc20(
-        &mut world,
-        nod_id,
-        input.owner,
-        SETTLEMENT_ASSET_EUR,
-        quoted,
-    );
-    assert_eq!(
-        stale.unwrap_err().to_string(),
-        PrecompileError::from(SettlementError::SnapshotMismatch {
-            authorized: quoted,
-            required: next,
-        })
-        .to_string()
-    );
-    assert!(!is_settled(&mut world, nod_id));
 
-    let reference = settle_erc20(&mut world, nod_id, input.owner, SETTLEMENT_ASSET, quoted);
-    assert_eq!(reference.unwrap_err().to_string(), mismatch);
+    settle_erc20(&mut world, nod_id, input.owner, SETTLEMENT_ASSET_EUR).unwrap();
+    assert!(is_settled(&mut world, nod_id));
+    assert_eq!(settled_event(&world).amountMinor, amount);
 }
 
 #[test]
-fn the_hourly_rollover_at_the_settlement_deadline_grants_no_grace() {
+fn the_settlement_deadline_grants_no_grace() {
     let mut world = World::new();
     let input = dual_currency_params(Address::repeat_byte(0xab));
-    let nod_id = world.issue(&input);
-    world.register_settlement_asset(SETTLEMENT_ASSET_EUR, 978);
-    world.publish_coen_rate(840, U256::from(2 * SCALE_1E6_U64));
-    world.publish_coen_rate(978, U256::from(SCALE_1E6_U64));
-    let quote = |world: &mut World| {
-        world
-            .enter(|storage| quote_settlement_decrypted(&storage, nod_id, SETTLEMENT_ASSET_EUR))
-            .unwrap()
-    };
-    let (_, _, quoted) = quote(&mut world);
-    let deadline = outbe_oracle::api::VwapSnapshotId::from_u256(quoted)
-        .unwrap()
-        .cutoff()
-        + 3_600;
-    world.call_series(nod_id, deadline - u64::from(CALL_NOTICE_PERIOD));
-
-    world.set_timestamp(deadline);
-    let (_, _, required) = quote(&mut world);
-    let stale = settle_erc20(
-        &mut world,
-        nod_id,
-        input.owner,
-        SETTLEMENT_ASSET_EUR,
-        quoted,
-    );
-    assert_eq!(
-        stale.unwrap_err().to_string(),
-        PrecompileError::from(SettlementError::SnapshotMismatch {
-            authorized: quoted,
-            required,
-        })
-        .to_string()
-    );
-
-    world.set_timestamp(deadline + 1);
-    let late = settle_erc20(
-        &mut world,
-        nod_id,
-        input.owner,
-        SETTLEMENT_ASSET_EUR,
-        required,
-    );
-    assert_eq!(
-        late.unwrap_err().to_string(),
-        PrecompileError::from(NodFactoryError::SettlementDeadlinePassed).to_string()
-    );
-    assert!(!is_settled(&mut world, nod_id));
-}
-
-#[test]
-fn a_snapshot_of_another_window_is_rejected() {
-    let mut world = World::new();
-    let input = dual_currency_params(Address::repeat_byte(0xaa));
     let nod_id = world.issue(&input);
     world.register_settlement_asset(SETTLEMENT_ASSET_EUR, 978);
     world.publish_coen_rate(840, U256::from(2 * SCALE_1E6_U64));
@@ -166,27 +94,25 @@ fn a_snapshot_of_another_window_is_rejected() {
     let (_, _, quoted) = world
         .enter(|storage| quote_settlement_decrypted(&storage, nod_id, SETTLEMENT_ASSET_EUR))
         .unwrap();
-    let cutoff = outbe_oracle::api::VwapSnapshotId::from_u256(quoted)
+    let deadline = outbe_oracle::api::VwapSnapshotId::from_u256(quoted)
         .unwrap()
-        .cutoff();
-    // The id of an older window.
-    let other_window = U256::from(cutoff - 3_600);
+        .cutoff()
+        + 3_600;
+    world.call_series(nod_id, deadline - u64::from(CALL_NOTICE_PERIOD));
 
-    let error = settle_erc20(
-        &mut world,
-        nod_id,
-        input.owner,
-        SETTLEMENT_ASSET_EUR,
-        other_window,
-    )
-    .unwrap_err();
+    // At the deadline the payment clears every check and reaches the router.
+    world.set_timestamp(deadline);
+    let on_time = settle_erc20(&mut world, nod_id, input.owner, SETTLEMENT_ASSET_EUR);
     assert_eq!(
-        error.to_string(),
-        PrecompileError::from(SettlementError::SnapshotMismatch {
-            authorized: other_window,
-            required: quoted,
-        })
-        .to_string()
+        on_time.unwrap_err().to_string(),
+        outbe_vaultrouter::test_support::unanswered_deposit_from().to_string()
+    );
+
+    world.set_timestamp(deadline + 1);
+    let late = settle_erc20(&mut world, nod_id, input.owner, SETTLEMENT_ASSET_EUR);
+    assert_eq!(
+        late.unwrap_err().to_string(),
+        PrecompileError::from(NodFactoryError::SettlementDeadlinePassed).to_string()
     );
     assert!(!is_settled(&mut world, nod_id));
 }
@@ -222,7 +148,6 @@ fn issuance_erc20_admission_uses_the_quoted_converted_cost() {
                 SettlementPayment {
                     payer: input.owner,
                     asset: SETTLEMENT_ASSET_EUR,
-                    snapshot_id: quoted.2,
                 },
                 AMOUNT_CAP,
             )
@@ -261,7 +186,6 @@ fn settle_rejects_an_asset_with_no_registered_vault() {
                 SettlementPayment {
                     payer: input.owner,
                     asset: SETTLEMENT_ASSET,
-                    snapshot_id: U256::ZERO,
                 },
                 AMOUNT_CAP,
             )
@@ -287,14 +211,7 @@ fn issuance_rail_rejects_a_leg_the_window_never_priced() {
     // The euro trades live, but the window it converts at holds no euro price.
     world.publish_coen_spot(978, U256::from(SCALE_1E6_U64));
 
-    let error = settle_erc20(
-        &mut world,
-        nod_id,
-        input.owner,
-        SETTLEMENT_ASSET_EUR,
-        U256::ZERO,
-    )
-    .unwrap_err();
+    let error = settle_erc20(&mut world, nod_id, input.owner, SETTLEMENT_ASSET_EUR).unwrap_err();
     assert_eq!(
         error.to_string(),
         PrecompileError::from(SettlementError::OracleUnavailable).to_string()
@@ -302,14 +219,8 @@ fn issuance_rail_rejects_a_leg_the_window_never_priced() {
     assert!(!is_settled(&mut world, nod_id));
 
     world.publish_coen_rate(978, U256::from(SCALE_1E6_U64));
-    let live = world.enter(|storage| {
-        quote_settlement_decrypted(&storage, nod_id, SETTLEMENT_ASSET_EUR)
-            .unwrap()
-            .2
-    });
     // Priced now, the payment clears conversion and stops at the router.
-    let error =
-        settle_erc20(&mut world, nod_id, input.owner, SETTLEMENT_ASSET_EUR, live).unwrap_err();
+    let error = settle_erc20(&mut world, nod_id, input.owner, SETTLEMENT_ASSET_EUR).unwrap_err();
     assert_eq!(
         error.to_string(),
         outbe_vaultrouter::test_support::unanswered_deposit_from().to_string()
@@ -324,14 +235,7 @@ fn issuance_rail_rejects_a_missing_cross_rate() {
     world.register_settlement_asset(SETTLEMENT_ASSET_EUR, 978);
     world.publish_coen_rate(840, U256::from(2 * SCALE_1E6_U64));
 
-    let error = settle_erc20(
-        &mut world,
-        nod_id,
-        input.owner,
-        SETTLEMENT_ASSET_EUR,
-        U256::ZERO,
-    )
-    .unwrap_err();
+    let error = settle_erc20(&mut world, nod_id, input.owner, SETTLEMENT_ASSET_EUR).unwrap_err();
     assert_eq!(
         error.to_string(),
         PrecompileError::from(SettlementError::OracleUnavailable).to_string()
@@ -451,14 +355,7 @@ fn issuance_rail_rejects_a_window_whose_prices_fail_coverage() {
     let slots = world.provider.storage.clone();
     let events = world.provider.get_ordered_events().to_vec();
 
-    let error = settle_erc20(
-        &mut world,
-        nod_id,
-        input.owner,
-        SETTLEMENT_ASSET_EUR,
-        snapshot.to_u256(),
-    )
-    .unwrap_err();
+    let error = settle_erc20(&mut world, nod_id, input.owner, SETTLEMENT_ASSET_EUR).unwrap_err();
     assert_eq!(
         error.to_string(),
         PrecompileError::from(SettlementError::OracleUnavailable).to_string()

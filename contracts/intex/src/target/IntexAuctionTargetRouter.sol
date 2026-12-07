@@ -11,7 +11,7 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {IIntexAuction} from "./interfaces/IIntexAuction.sol";
 import {IIntexNFT1155} from "../shared/interfaces/IIntexNFT1155.sol";
 import {IEscrowAdapter} from "./interfaces/IEscrowAdapter.sol";
-import {IERC7786TokenBridge} from "@tokens/interfaces/IERC7786TokenBridge.sol";
+import {IERC20Router} from "@tokens/interfaces/IERC20Router.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 import {DESIS} from "@precompiles/IDesis.sol";
 import {IIntexFactory, INTEX_FACTORY} from "@precompiles/IIntexFactory.sol";
@@ -57,7 +57,7 @@ contract IntexAuctionTargetRouter is
 
     /// @dev The ERC20Router of WCOEN, which carries the proceeds to Outbe. CREATE3 puts it at the
     ///      same address on every chain.
-    IERC7786TokenBridge private immutable ERC20_ROUTER;
+    IERC20Router private immutable ERC20_ROUTER;
 
     /// @dev The auction whose stages the router drives.
     IIntexAuction private immutable INTEX_AUCTION;
@@ -93,7 +93,7 @@ contract IntexAuctionTargetRouter is
         if (escrowAdapter_ == address(0)) revert ZeroAddress("escrowAdapter");
         if (outbeIca_ == address(0)) revert ZeroAddress("outbeIca");
         OUTBE_CHAIN_ID = outbeChainId_;
-        ERC20_ROUTER = IERC7786TokenBridge(erc20Router_);
+        ERC20_ROUTER = IERC20Router(erc20Router_);
         INTEX_AUCTION = IIntexAuction(intexAuction_);
         INTEX_NFT1155 = IIntexNFT1155(intexNFT1155_);
         ESCROW_ADAPTER = IEscrowAdapter(escrowAdapter_);
@@ -129,7 +129,7 @@ contract IntexAuctionTargetRouter is
     }
 
     /// @notice The ERC20Router of WCOEN that carries the proceeds to Outbe.
-    function erc20Router() external view returns (IERC7786TokenBridge) {
+    function erc20Router() external view returns (IERC20Router) {
         return ERC20_ROUTER;
     }
 
@@ -225,6 +225,8 @@ contract IntexAuctionTargetRouter is
             TargetInbound.handleIntexAuctionWinners(_ts(), links, srcChainId, message);
         } else if (msgType == BridgeMsgCodec.MSG_INTEX_SERIES_CALL_NOTICE) {
             TargetInbound.handleIntexSeriesCallNotice(_ts(), links, srcChainId, message);
+        } else if (msgType == BridgeMsgCodec.MSG_INTEX_SERIES_SYNC) {
+            TargetInbound.handleIntexSeriesSync(_ts(), links, srcChainId, message);
         } else {
             revert BridgeMsgCodec.UnknownMsgType(msgType);
         }
@@ -311,7 +313,7 @@ contract IntexAuctionTargetRouter is
 
         if (page < totalPages) {
             // A run that sent some pages is reported by its pause message instead.
-            if (page == firstPage) emit IntexAuctionBidsSendFailed(emissionDay, page, totalPages, "");
+            if (page == firstPage) revert IntexAuctionBidsSendOutOfGas(emissionDay, page, totalPages);
             return;
         }
 
