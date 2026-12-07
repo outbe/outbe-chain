@@ -299,31 +299,50 @@
   },
   {
     "type": "function",
-    "name": "settleIntexWithPayNote",
+    "name": "settleWithPayNote",
     "inputs": [
       {
-        "name": "intexId",
+        "name": "id",
         "type": "uint256",
         "internalType": "uint256"
       },
       {
-        "name": "owner",
+        "name": "asset",
         "type": "address",
         "internalType": "address"
       },
       {
-        "name": "units",
+        "name": "amount",
         "type": "uint256",
         "internalType": "uint256"
       },
       {
-        "name": "payNoteProof",
+        "name": "data",
         "type": "bytes",
         "internalType": "bytes"
       }
     ],
     "outputs": [],
     "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "supportsInterface",
+    "inputs": [
+      {
+        "name": "interfaceId",
+        "type": "bytes4",
+        "internalType": "bytes4"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
   },
   {
     "type": "function",
@@ -808,6 +827,11 @@
   {
     "type": "error",
     "name": "UndecodableProceedsData",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "UndecodableSettlementData",
     "inputs": []
   },
   {

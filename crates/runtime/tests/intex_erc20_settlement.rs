@@ -2,13 +2,12 @@
 #[path = "support/factory_erc20_settlement.rs"]
 mod settlement;
 
-use alloy_primitives::{Address, Bytes, FixedBytes, B256, U256};
-use alloy_sol_types::{sol, SolCall, SolEvent};
+use alloy_primitives::{Address, Bytes, FixedBytes, U256};
+use alloy_sol_types::{sol, SolCall, SolEvent, SolValue};
 use outbe_core_common::addresses::INTEX_NFT1155_ADDRESS;
 use outbe_intex::precompile::IIntex;
 use outbe_intex::{CreateSeriesParams, IntexCallTrigger, SeriesId};
 use outbe_intexfactory::precompile::IIntexFactory;
-use outbe_paynote::api::SettlementDomain;
 use outbe_primitives::storage::StorageHandle;
 use outbe_system_common::addresses::{INTEX_ADDRESS, INTEX_FACTORY_ADDRESS};
 use outbe_system_common::time::EmissionDate;
@@ -99,22 +98,10 @@ impl Rail for Intex {
         .into()
     }
 
-    fn paynote_call(self, _id: U256, proof: Bytes) -> Bytes {
-        IIntexFactory::settleIntexWithPayNoteCall {
-            intexId: outbe_intex::intex_id(SeriesId::from(FixedBytes(SERIES))),
-            owner: OWNER,
-            units: U256::from(UNITS),
-            payNoteProof: proof,
-        }
-        .abi_encode()
-        .into()
-    }
-
-    fn paynote_statement(self, _id: U256) -> (SettlementDomain, B256, U256) {
+    fn paynote_target(self, _id: U256) -> (U256, Bytes) {
         (
-            SettlementDomain::Intex,
-            outbe_paynote::api::intex_holding_target(&SERIES, OWNER),
-            U256::from(UNITS),
+            outbe_intex::intex_id(SeriesId::from(FixedBytes(SERIES))),
+            (OWNER, U256::from(UNITS)).abi_encode_params().into(),
         )
     }
 

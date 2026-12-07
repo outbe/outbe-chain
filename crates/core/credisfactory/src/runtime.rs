@@ -6,12 +6,11 @@ use crate::{
     sol_ext::{IReferenceCurrency, IERC20},
     token,
 };
-use alloy_primitives::{Address, B256, U256};
+use alloy_primitives::{Address, U256};
 use alloy_sol_types::SolCall;
 use outbe_credis::runtime::effective_state;
 use outbe_credis::{CredisContract, CredisState};
-use outbe_paynote::api::SettlementDomain;
-use outbe_paynote::errors::PayNoteError;
+use outbe_vaultrouter::settlement;
 
 use crate::rules::{self, Forfeit, IssueCredisParams};
 use outbe_credis::precompile::ICredis;
@@ -207,62 +206,42 @@ pub fn settle_credis(
         amount,
         |before, paid_asset, repayment| {
             let payment = payment_in(&storage, before, paid_asset, repayment.amount_minor)?;
-            outbe_vaultrouter::settlement::collect(&storage, caller, paid_asset, payment)?;
+            settlement::collect(&storage, caller, paid_asset, payment)?;
             Ok(())
         },
     )
 }
 
-/// Settle a Credis with a PayNote. The pool spends the note and routes the spent amount into
-/// the reserve vault of its asset. The proof must bind this Credis, the note must be in the
-/// asset of the Credis, and the spent amount must be exactly what the settlement takes: the
-/// accrued fee plus a part of the outstanding amount, or all of it. Any address may relay
-/// the proof.
+/// `settleWithPayNote`: settle a Credis with `amount` of `asset` that `payer` approved to
+/// this factory. `asset` must be the asset of the Credis, and `data` must be empty. `amount`
+/// must be exactly what the settlement takes: the accrued fee plus a part of the outstanding
+/// amount, or all of it. The PayNote pool is the usual `payer`, and any caller may be one.
+/// The factory takes the amount and deposits it into the reserve vault.
 ///
 /// NB: `settle_credis` accepts another asset while the asset of the Credis has no vault.
-/// The pool routes a note only into a vault of its own asset, so this command does not.
-pub fn settle_credis_with_paynote(
+/// This path does not.
+pub fn settle_with_paynote(
     storage: StorageHandle<'_>,
+    payer: Address,
     credis_id: U256,
-    paynote_proof: &[u8],
+    (asset, amount): (Address, U256),
+    data: &[u8],
 ) -> Result<(U256, U256)> {
-    storage.with_checkpoint(|| {
-        let claim = outbe_paynote::api::redeem_pay_note(&storage, paynote_proof)?;
-        let expected = outbe_paynote::api::settlement_context(
-            SettlementDomain::Credis,
-            B256::from(credis_id),
-            U256::ONE,
-            U256::ZERO,
-        )?;
-        if claim.context != expected {
-            return Err(PayNoteError::ContextMismatch {
-                expected,
-                actual: claim.context,
+    settlement::require_no_data(data)?;
+    settle_with(
+        &storage,
+        credis_id,
+        asset,
+        amount,
+        |before, asset, repayment| {
+            if asset != before.asset {
+                return Err(CredisFactoryError::SettlementAssetNotAllowed.into());
             }
-            .into());
-        }
-        let spent = claim.spend_amount;
-        settle_with(
-            &storage,
-            credis_id,
-            claim.asset,
-            spent,
-            |before, asset, repayment| {
-                if asset != before.asset {
-                    return Err(CredisFactoryError::SettlementAssetNotAllowed.into());
-                }
-                // The pool routed the whole spend into the vault, so none can go back.
-                if repayment.amount_minor != spent {
-                    return Err(PayNoteError::CostMismatch {
-                        covered: spent,
-                        required: repayment.amount_minor,
-                    }
-                    .into());
-                }
-                Ok(())
-            },
-        )
-    })
+            // The payer offers a fixed amount, and none of it can go back.
+            settlement::require_exact(amount, repayment.amount_minor)?;
+            settlement::collect_approved(&storage, CREDIS_FACTORY_ADDRESS, payer, asset, amount)
+        },
+    )
 }
 
 /// One settlement of `credis_id` with `amount` as the maximum. `collect` moves the payment of

@@ -5,9 +5,8 @@
 //! state exclusively through [`outbe_nod::api`] and emits its own events at
 //! [`NOD_FACTORY_ADDRESS`].
 
-use alloy_primitives::{Address, Bytes, B256, U256};
+use alloy_primitives::{Address, Bytes, U256};
 use alloy_sol_types::SolEvent;
-use outbe_paynote::api::SettlementDomain;
 use outbe_primitives::error::Result;
 use outbe_primitives::storage::StorageHandle;
 use outbe_system_common::addresses::NOD_FACTORY_ADDRESS;
@@ -190,33 +189,34 @@ pub fn settle_nod(
     })
 }
 
-/// Pays an uncalled or called Nod's exact cost by spending a PayNote. The proof must
-/// bind this Nod and the snapshot of the quote, and spend exactly the cost. Any caller
-/// may relay it. The pool routes the spent amount into the reserve vault.
-pub fn settle_nod_with_paynote(
+/// `settleWithPayNote`: pays an uncalled or called Nod with `amount` of `asset` that `payer`
+/// approved to this factory. `amount` must be exactly the cost, and `data` must be empty.
+/// The PayNote pool is the usual `payer`, and any caller may be one. The factory takes
+/// the amount and deposits it into the reserve vault.
+pub fn settle_with_paynote(
     storage: &StorageHandle<'_>,
+    payer: Address,
     nod_id: U256,
-    paynote_proof: &[u8],
+    (asset, amount): (Address, U256),
+    data: &[u8],
 ) -> Result<()> {
+    settlement::require_no_data(data)?;
     let (item, group) = load_settleable(storage, nod_id)?;
     let owner = item.body().owner;
     let currencies = currencies(item.body());
     let cost = settlement_cost(item.body())?;
+    settlement::quote(storage, asset, currencies, &cost)?.require_exact(amount)?;
     storage.clone().with_checkpoint(|| {
-        // Publish the transition before the spend, as `settle_nod` does.
+        // Publish the transition before the payment, as `settle_nod` does.
         nod_api::record_settled(storage, item, group)?;
-        let statement = (SettlementDomain::Nod, B256::from(nod_id), U256::ONE);
-        let (claim, quote) =
-            outbe_paynote::api::settle(storage, paynote_proof, statement, |asset| {
-                settlement::quote(storage, asset, currencies, &cost)
-            })?;
+        settlement::collect_approved(storage, NOD_FACTORY_ADDRESS, payer, asset, amount)?;
         outbe_nod::NodContract::new(storage.clone()).emit(INod::NodSettled {
             nodId: nod_id,
             owner,
             issuanceCurrency: currencies.issuance,
             referenceCurrency: currencies.reference,
-            asset: claim.asset,
-            amountMinor: quote.payment_minor,
+            asset,
+            amountMinor: amount,
         })
     })
 }

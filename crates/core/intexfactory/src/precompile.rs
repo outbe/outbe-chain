@@ -5,7 +5,7 @@
 //! None accept value.
 
 use alloy_primitives::{Address, Bytes, U256};
-use alloy_sol_types::{SolCall, SolInterface};
+use alloy_sol_types::{SolCall, SolInterface, SolValue};
 use outbe_vaultrouter::settlement::SettlementPayment;
 
 use outbe_intex::SeriesId;
@@ -15,6 +15,7 @@ use outbe_primitives::dispatch::{
 use outbe_primitives::error::Result;
 use outbe_primitives::storage::StorageHandle;
 
+use crate::errors::IntexFactoryError;
 use crate::runtime;
 
 /// Selectors on this precompile that accept native value. The route table binds
@@ -60,15 +61,26 @@ pub fn dispatch(
                         c.amountCapMinor,
                     )
                 }),
-                settleIntexWithPayNote(c) => mutate_void(&storage, c, caller, |_, c| {
-                    runtime::settle_intex_with_paynote(
+                settleWithPayNote(c) => mutate_void(&storage, c, caller, |sender, c| {
+                    // `data` names whose units to settle, and how many.
+                    let (owner, units) = <(Address, U256)>::abi_decode_params_validate(&c.data)
+                        .map_err(|_| IntexFactoryError::UndecodableSettlementData)?;
+                    runtime::settle_with_paynote(
                         &storage,
+                        sender,
                         runtime::OwnerUnits {
-                            series_id: series_of(&storage, c.intexId)?,
-                            owner: c.owner,
-                            units: c.units,
+                            series_id: series_of(&storage, c.id)?,
+                            owner,
+                            units,
                         },
-                        &c.payNoteProof,
+                        (c.asset, c.amount),
+                    )
+                }),
+                supportsInterface(c) => view(c, |c| {
+                    Ok(
+                        outbe_vaultrouter::settlement::supports_settlement_interface(
+                            c.interfaceId.0,
+                        ),
                     )
                 }),
                 quoteSettlement(c) => metadata::<IIntexFactory::quoteSettlementCall>(|| {

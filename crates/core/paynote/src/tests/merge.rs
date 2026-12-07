@@ -63,11 +63,10 @@ fn merge_dispatch_creates_an_ordinary_private_note_and_shared_nullifiers() {
     tree.append(output.commitment).unwrap();
     assert_eq!(new.rootAfter, b256(tree.root()));
     let spend = spend_proof(CHAIN_ID, &tree, 3, &output, statement(), U256::from(20));
+    stub_pull(&mut provider, 20);
     provider.enter(|storage| {
         assert_eq!(
-            runtime::redeem_pay_note(&storage, &spend)
-                .unwrap()
-                .spend_amount,
+            redeem(&storage, &spend).unwrap().spend_amount,
             U256::from(20)
         );
     });
@@ -113,13 +112,14 @@ fn merge_and_settlement_compete_in_both_orders_and_merge_competes_with_merge() {
     for merge_first in [false, true] {
         let mut provider = HashMapStorageProvider::new(CHAIN_ID);
         seed_pool(&mut provider, CHAIN_ID, tree.leaves());
+        stub_settlement_pull(&mut provider, USDC, inputs[0].amount);
         provider.enter(|storage| {
             if merge_first {
                 runtime::merge_pay_notes(&storage, &proof).unwrap();
-                assert!(runtime::redeem_pay_note(&storage, &spend).is_err());
+                assert!(redeem(&storage, &spend).is_err());
                 assert!(runtime::merge_pay_notes(&storage, &competing).is_err());
             } else {
-                runtime::redeem_pay_note(&storage, &spend).unwrap();
+                redeem(&storage, &spend).unwrap();
                 assert!(runtime::merge_pay_notes(&storage, &proof).is_err());
                 let c: PayNoteContract<'_> = storage.contract();
                 assert!(!c.spent_nullifiers.read(&b256(inputs[1].nullifier)).unwrap());

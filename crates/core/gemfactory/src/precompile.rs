@@ -64,8 +64,11 @@ pub fn dispatch(
                     c.amountCapMinor,
                 )
             }),
-            settleGemWithPayNote(c) => mutate_void(&storage, c, caller, |_, c| {
-                runtime::settle_gem_with_paynote(&storage, c.gemId, &c.payNoteProof)
+            settleWithPayNote(c) => mutate_void(&storage, c, caller, |sender, c| {
+                runtime::settle_with_paynote(&storage, sender, c.id, (c.asset, c.amount), &c.data)
+            }),
+            supportsInterface(c) => view(c, |c| {
+                Ok(outbe_vaultrouter::settlement::supports_settlement_interface(c.interfaceId.0))
             }),
             minePromis(c) => mutate(&storage, c, caller, |_sender, c| {
                 let auth = outbe_promisfactory::api::ModifyAuth {

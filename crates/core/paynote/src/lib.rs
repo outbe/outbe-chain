@@ -17,14 +17,16 @@
 //! - for a partial spend, publishes the deterministic change commitment.
 //!
 //! Notes are bearer instruments: spend authority is knowledge of the note spend
-//! key, not an address. The proof's `context` word is an opaque settlement
-//! statement. The caller recomputes it. Only the settlement factories may
-//! spend, through `IPayNote.redeemPayNote`. They reach it with [`api::redeem_pay_note`] or
-//! [`api::settle`]. A spend routes the spent amount from the pool through
-//! VaultRouter into the reserve vault of the asset. Then it returns the
-//! validated claim. The caller settles the claim.
+//! key, not an address. The proof's `context` word binds what the spend pays.
 //!
-//! A **withdrawal** is the public spend, `IPayNote.withdraw`. The proof binds a
+//! A **settlement** is `IPayNote.settle`. The proof binds a receiver contract, an
+//! entity id and extra data through [`api::settle_context`]. The pool approves
+//! the receiver for the spent amount and calls its
+//! `IPayNoteSettlementReceiver.settleWithPayNote`. The receiver pulls the amount
+//! and settles the entity, or reverts the whole spend. Any contract that answers
+//! the ERC-165 probe for that interface can be a receiver.
+//!
+//! A **withdrawal** is `IPayNote.withdraw`. The proof binds a
 //! recipient through [`api::withdraw_context`]. The pool pays the spent amount
 //! to that recipient, as the ERC20 of the note or as native COEN.
 //!
@@ -111,7 +113,7 @@ mod token;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_support;
 
-pub use api::PayNoteClaim;
+pub use runtime::PayNoteClaim;
 pub use schema::PayNoteContract;
 
 /// In-memory commitment tree for PayNote clients.

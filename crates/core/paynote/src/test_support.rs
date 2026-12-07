@@ -7,8 +7,8 @@
 //! error.
 
 use alloy_primitives::{Address, B256, U256};
+use alloy_sol_types::SolCall;
 use outbe_primitives::storage::hashmap::HashMapStorageProvider;
-use outbe_system_common::addresses::VAULT_ROUTER_ADDRESS;
 use outbe_zk::codec::field_to_b256;
 use outbe_zk::paynote::PublicInputs;
 
@@ -17,10 +17,38 @@ use crate::hash::{empty_subtrees, note_sn};
 use crate::precompile::IPayNote;
 use crate::runtime;
 use crate::schema::{PayNoteContract, PAYNOTE_ROOT_WINDOW, PAYNOTE_TREE_DEPTH};
+use crate::sol_ext::{IERC165, IERC20};
 use crate::Field;
 use crate::PayNoteTree;
 
 pub use crate::client::{LockedNote, Note};
+
+/// The settlement receiver of the pool tests: a sub-call stub, see [`seed_pool`].
+pub const RECEIVER: Address = Address::new([0x5e; 20]);
+
+/// The entity that the pool tests settle at [`RECEIVER`].
+pub const ENTITY_ID: U256 = U256::from_limbs([7, 0, 0, 0]);
+
+/// Stubs every sub-call to succeed with empty data, and [`RECEIVER`] to answer the
+/// ERC-165 probe with `true`.
+pub fn stub_receiver(provider: &mut HashMapStorageProvider) {
+    provider.enable_sub_call_stub();
+    provider.stub_sub_call_at_selector(
+        RECEIVER,
+        IERC165::supportsInterfaceCall::SELECTOR,
+        U256::ONE.to_be_bytes::<32>().into(),
+    );
+}
+
+/// Makes the next settlement see the receiver pull exactly `amount` of `asset`:
+/// the pool reads its balance as `amount` before the call and as zero after it.
+pub fn stub_settlement_pull(provider: &mut HashMapStorageProvider, asset: Address, amount: U256) {
+    provider.stub_sub_call_sequence_at_selector(
+        asset,
+        IERC20::balanceOfCall::SELECTOR,
+        [amount, U256::ZERO].map(|balance| balance.to_be_bytes::<32>().into()),
+    );
+}
 
 pub fn note(chain_id: u64, key: u64, asset: Address, amount: U256) -> Note {
     Note::new(chain_id, Field::from(key), asset, amount).unwrap()
@@ -133,12 +161,11 @@ pub fn transfer_complete_proof(
 /// sequence of deposits would have produced. Bypasses `deposit` because its
 /// ERC20/VaultRouter sub-calls cannot be served in-memory.
 ///
-/// It also stubs the sub-calls of a spend. The ERC20 `approve` call succeeds
-/// and returns empty data. The VaultRouter `depositFrom` call returns zero
-/// shares.
+/// It also stubs the sub-calls of a settlement at [`RECEIVER`], which answers
+/// the ERC-165 probe with `true`. Every other call succeeds and returns empty
+/// data. [`stub_settlement_pull`] makes the receiver appear to pull the spend.
 pub fn seed_pool(provider: &mut HashMapStorageProvider, chain_id: u64, leaves: &[Field]) {
-    provider.enable_sub_call_stub();
-    provider.stub_sub_call_at(VAULT_ROUTER_ADDRESS, U256::ZERO.to_be_bytes::<32>().into());
+    stub_receiver(provider);
     provider.enter(|storage| {
         let paynote: PayNoteContract<'_> = storage.contract();
         let zeros = empty_subtrees(chain_id, PAYNOTE_TREE_DEPTH).unwrap();
@@ -157,11 +184,11 @@ pub fn seed_pool(provider: &mut HashMapStorageProvider, chain_id: u64, leaves: &
 }
 
 /// One deposited note plus a spend proof over it: everything a consuming
-/// module needs to exercise `api::redeem_pay_note` without knowing how notes are built.
+/// module needs to exercise a spend without knowing how notes are built.
 pub struct SpendFixture {
     /// The leaf to seed into the pool via [`seed_pool`] before spending.
     pub commitment: Field,
-    /// Combined public-inputs-plus-proof bytes for [`crate::api::redeem_pay_note`].
+    /// Combined public-inputs-plus-proof bytes of the spend.
     pub proof: Vec<u8>,
     /// The statement the proof carries.
     pub public: PublicInputs,
@@ -192,47 +219,4 @@ pub fn note_and_spend_proof(
         proof,
         tree,
     }
-}
-
-/// Seeds two funded notes, merges them through the public dispatch and proves a
-/// full ordinary spend of the output. Returns that spend proof and the output
-/// nullifier. Consumer tests use this to cover the real merge -> settlement
-/// boundary with no token transfer or mock verifier.
-pub fn merged_note_spend_proof(
-    provider: &mut HashMapStorageProvider,
-    chain_id: u64,
-    asset: Address,
-    context: B256,
-    amount: U256,
-) -> (Vec<u8>, Field) {
-    use alloy_sol_types::SolCall;
-    assert!(amount > U256::ONE);
-    let inputs = [
-        note(chain_id, 17, asset, U256::ONE),
-        note(chain_id, 18, asset, amount - U256::ONE),
-    ];
-    let output = note(chain_id, 99, asset, amount);
-    let mut tree = client::new_tree(chain_id).unwrap();
-    for input in &inputs {
-        tree.append(input.commitment).unwrap();
-    }
-    seed_pool(provider, chain_id, tree.leaves());
-    let merge = merge_proof(chain_id, &tree, &inputs.iter().collect::<Vec<_>>(), &output);
-    provider.enter(|storage| {
-        crate::precompile::dispatch(
-            storage,
-            &crate::precompile::IPayNote::mergePayNotesCall {
-                proof: merge.into(),
-            }
-            .abi_encode(),
-            Address::repeat_byte(0x77),
-            U256::ZERO,
-        )
-        .unwrap()
-    });
-    tree.append(output.commitment).unwrap();
-    (
-        spend_proof(chain_id, &tree, 2, &output, context, amount),
-        output.nullifier,
-    )
 }

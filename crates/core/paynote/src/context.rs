@@ -3,7 +3,8 @@
 //!
 //! The circuits treat `context` as an opaque non-zero field. This module is the
 //! only place that defines what that field means. For a spend, the field is the
-//! canonical BN254 element of `keccak256(domain || target || units || snapshot)`.
+//! canonical BN254 element of `keccak256(domain || target || units || snapshot)`:
+//! see [`settle_context`] and [`withdraw_context`] for what the three words hold.
 //! For a transfer, it is that of `keccak256(domain || ephemeral key || metadata)`.
 
 use alloy_primitives::{keccak256, Address, B256, U256};
@@ -13,55 +14,28 @@ use outbe_zk::codec::{self, field_from_b256, field_from_be_bytes};
 
 use crate::errors::PayNoteError;
 
-/// Which product a spend proof is allowed to settle.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum SettlementDomain {
-    Nod = 1,
-    Gem = 2,
-    Intex = 3,
-    /// 4 and 5 are the withdrawal and the transfer.
-    Credis = 6,
-}
-
-/// One owner's units of an Intex series, `keccak256(abi.encodePacked(bytes14 seriesId,
-/// address owner))`. A series has many owners, so the series alone names no one's units.
-pub fn intex_holding_target(series_id: &[u8; 14], owner: Address) -> B256 {
-    let mut preimage = [0u8; 34];
-    preimage[..14].copy_from_slice(series_id);
-    preimage[14..].copy_from_slice(owner.as_slice());
-    keccak256(preimage)
-}
-
-/// Domain byte of a withdrawal. It is distinct from every [`SettlementDomain`],
-/// so a settlement proof is never a withdrawal proof, nor the reverse.
+/// Domain byte of a withdrawal. It is distinct from [`SETTLE_DOMAIN`], so a
+/// settlement proof is never a withdrawal proof, nor the reverse.
 const WITHDRAW_DOMAIN: u8 = 4;
 
-fn domain_byte(domain: SettlementDomain) -> u8 {
-    match domain {
-        SettlementDomain::Nod => 1,
-        SettlementDomain::Gem => 2,
-        SettlementDomain::Intex => 3,
-        SettlementDomain::Credis => 6,
-    }
-}
+/// Domain byte of a settlement at a receiver. 1, 2, 3 and 6 were the domains of
+/// the per-factory settlements and stay unused.
+const SETTLE_DOMAIN: u8 = 7;
 
-/// Canonical context word for one settlement.
-///
-/// `target` is the nod or gem id as 32 big-endian bytes, or an Intex holding from
-/// [`intex_holding_target`]. `units` is 1 for a nod or gem and the selected amount
-/// for an Intex holding. `snapshot` is the quote's VWAP id, or zero on the
-/// reference rail.
+/// Canonical context word for the settlement of entity `id` at `receiver` with
+/// the extra arguments `data`: domain 7, the receiver left-padded to 32 bytes as
+/// the target, `id` as the units and `keccak256(data)` as the snapshot. The proof
+/// already binds the asset and the amount as public inputs.
 ///
 /// A reduction that lands on zero is a prove-time error. The circuit rejects it,
 /// so a caller must not attempt to bind that statement.
-pub fn settlement_context(
-    domain: SettlementDomain,
-    target: B256,
-    units: U256,
-    snapshot: U256,
-) -> Result<B256> {
-    context_word(domain_byte(domain), target, units, snapshot)
+pub fn settle_context(receiver: Address, id: U256, data: &[u8]) -> Result<B256> {
+    context_word(
+        SETTLE_DOMAIN,
+        receiver.into_word(),
+        id,
+        keccak256(data).into(),
+    )
 }
 
 /// Canonical context word for a withdrawal to `recipient`: domain 4, the
@@ -147,81 +121,28 @@ fn reduce(hash: B256) -> Result<B256> {
 mod tests {
     use super::*;
 
-    fn word(byte: u8) -> B256 {
-        B256::from(U256::from(byte))
-    }
-
     #[test]
-    fn context_is_keccak_reduced_into_a_canonical_field() {
-        let nod =
-            settlement_context(SettlementDomain::Nod, word(0x11), U256::ONE, U256::ZERO).unwrap();
-        assert_eq!(
-            nod,
-            B256::from(alloy_primitives::hex!(
-                "0bf6bb50d4732574255428c9866829f136b25b93d46ac49c0206ce5f94297742"
-            ))
-        );
+    fn settle_context_is_keccak_reduced_into_a_canonical_field() {
+        let receiver = Address::repeat_byte(0x11);
+        let preimage = [
+            &[7u8][..],
+            receiver.into_word().as_slice(),
+            &U256::from(5u64).to_be_bytes::<32>(),
+            keccak256(b"data").as_slice(),
+        ]
+        .concat();
+        let word = settle_context(receiver, U256::from(5u64), b"data").unwrap();
+        assert_eq!(word, reduce(keccak256(preimage)).unwrap());
+        assert!(field_from_b256(&word).is_ok());
 
-        let snapshot = U256::from_be_bytes(alloy_primitives::hex!(
-            "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
-        ));
-        let gem =
-            settlement_context(SettlementDomain::Gem, word(0x22), U256::ONE, snapshot).unwrap();
-        assert_eq!(
-            gem,
-            B256::from(alloy_primitives::hex!(
-                "09dc3b5852005bdecf313136d31d59cf27e5c6a69b8b6ef2ab345a1d75c219d5"
-            ))
-        );
-
-        let series = *b"20260212-TRY-U";
-        let intex = settlement_context(
-            SettlementDomain::Intex,
-            intex_holding_target(&series, Address::repeat_byte(0x11)),
-            U256::from(7u64),
-            U256::ZERO,
-        )
-        .unwrap();
-        assert_eq!(
-            intex,
-            B256::from(alloy_primitives::hex!(
-                "07e18d77ea9350ab0fbf2364d42dae5b1e94f52095d59cfde4203768b94ac30c"
-            ))
-        );
-        assert_ne!(nod, gem);
-        assert_ne!(nod, intex);
-    }
-
-    #[test]
-    fn an_intex_holding_is_one_owner_of_one_series() {
-        let series = *b"20260212-TRY-U";
-        let alice = Address::repeat_byte(0x11);
-        let holding = intex_holding_target(&series, alice);
-        assert_eq!(
-            holding,
-            B256::from(alloy_primitives::hex!(
-                "b223804dfc85ac8e666b4809ab0c62869c05aaf876089b738b890ef06994ee8f"
-            ))
-        );
-        assert_ne!(
-            holding,
-            intex_holding_target(&series, Address::repeat_byte(0x22))
-        );
-        assert_ne!(holding, intex_holding_target(b"20260212-TRY-V", alice));
-    }
-
-    #[test]
-    fn the_domain_byte_changes_the_word() {
-        let target = intex_holding_target(b"20260212-TRY-U", Address::repeat_byte(0x11));
-        let nod = settlement_context(SettlementDomain::Nod, target, U256::from(7u64), U256::ZERO)
-            .unwrap();
-        let intex = settlement_context(
-            SettlementDomain::Intex,
-            target,
-            U256::from(7u64),
-            U256::ZERO,
-        )
-        .unwrap();
-        assert_ne!(nod, intex);
+        // Each bound value changes the word, and a withdrawal to the receiver is another.
+        for other in [
+            settle_context(Address::repeat_byte(0x12), U256::from(5u64), b"data"),
+            settle_context(receiver, U256::from(6u64), b"data"),
+            settle_context(receiver, U256::from(5u64), b""),
+            withdraw_context(receiver),
+        ] {
+            assert_ne!(word, other.unwrap());
+        }
     }
 }

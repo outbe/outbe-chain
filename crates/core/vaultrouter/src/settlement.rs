@@ -1,7 +1,8 @@
 //! Settlement pricing that Nod, Gem and Intex share, and the payment Credis collects too.
 //! The asset must have a vault and carry one of the right's two currencies. The cost is
 //! floored once into the asset's minor units. The vault router takes the payment directly
-//! from the payer into the reserve vault.
+//! from the payer into the reserve vault. A `settleWithPayNote` payment goes through the
+//! factory instead: the payer approves the factory, not the vault router.
 
 use alloy_primitives::{Address, U256};
 use alloy_sol_types::SolCall;
@@ -17,7 +18,20 @@ pub use crate::errors::SettlementError;
 
 use crate::errors::VaultRouterError;
 use crate::precompile::IVaultRouter;
+use crate::runtime::calls::{erc20_approve, erc20_balance_of, erc20_transfer_from};
 use crate::sol_ext::{IReferenceCurrency, IERC20};
+
+pub use crate::sol_ext::IPayNoteSettlementReceiver;
+
+/// ERC-165 id of `IPayNoteSettlementReceiver`: the selector of its one function.
+pub const PAYNOTE_SETTLEMENT_RECEIVER_INTERFACE_ID: [u8; 4] =
+    IPayNoteSettlementReceiver::settleWithPayNoteCall::SELECTOR;
+
+/// The `supportsInterface` answer of a factory that the PayNote pool can settle.
+pub fn supports_settlement_interface(interface_id: [u8; 4]) -> bool {
+    interface_id == outbe_core_common::erc::ERC165_INTERFACE_ID
+        || interface_id == PAYNOTE_SETTLEMENT_RECEIVER_INTERFACE_ID
+}
 
 /// The two currencies of a right: what its values are stated in, and what gates it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +74,28 @@ impl Quote {
         }
         Ok(())
     }
+
+    /// Rejects a payment that is not exactly the cost. A `settleWithPayNote` payer
+    /// offers a fixed amount, and the factory takes all of it.
+    pub fn require_exact(&self, paid: U256) -> Result<()> {
+        require_exact(paid, self.payment_minor)
+    }
+}
+
+/// Rejects a fixed payment of `paid` for a settlement that costs `required`.
+pub fn require_exact(paid: U256, required: U256) -> Result<()> {
+    if paid != required {
+        return Err(SettlementError::CostMismatch { paid, required }.into());
+    }
+    Ok(())
+}
+
+/// Rejects the extra data of a `settleWithPayNote` call that takes none.
+pub fn require_no_data(data: &[u8]) -> Result<()> {
+    if !data.is_empty() {
+        return Err(SettlementError::UnexpectedData.into());
+    }
+    Ok(())
 }
 
 /// Prices `cost` in `asset`. The reference currency matches first, so a
@@ -123,6 +159,33 @@ pub fn collect(
         return Ok(());
     }
     crate::api::deposit_from(storage, payer, asset, amount).map(|_| ())
+}
+
+/// Takes exactly `amount` of `asset` from `payer` into `factory`, the calling factory, and
+/// deposits it from there into the reserve vault. `payer` must approve `factory`: this is the
+/// payment of `settleWithPayNote`, where the factory names only its own caller as `payer`.
+/// The factory keeps nothing. It must be a registered stablecoin source. A zero `amount`
+/// moves nothing and emits nothing.
+pub fn collect_approved(
+    storage: &StorageHandle<'_>,
+    factory: Address,
+    payer: Address,
+    asset: Address,
+    amount: U256,
+) -> Result<()> {
+    if amount.is_zero() {
+        return Ok(());
+    }
+    // A factory can hold funds of its own. A token that moves less than `amount` must not
+    // make the factory pay the difference out of them.
+    let before = erc20_balance_of(storage, asset, factory)?;
+    erc20_transfer_from(storage, asset, payer, factory, amount)?;
+    if erc20_balance_of(storage, asset, factory)?.checked_sub(before) != Some(amount) {
+        return Err(SettlementError::AmountMismatch.into());
+    }
+    // The router pulls exactly `amount` or reverts, so no allowance stays after the call.
+    erc20_approve(storage, asset, VAULT_ROUTER_ADDRESS, amount)?;
+    crate::api::deposit_from(storage, factory, asset, amount).map(|_| ())
 }
 
 /// Which of the right's currencies `asset` is denominated in. Registration is checked

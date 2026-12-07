@@ -7,7 +7,7 @@ use evm2::evm::{AccountInfo, CacheDB, EmptyDB};
 use outbe_credisfactory::precompile::ICredisFactory;
 use outbe_evm::test_support::{install_code, runtime_code, seed_storage, EvmWorld};
 use outbe_oracle::{api::AddressPair, schema::OracleContract};
-use outbe_paynote::api::{settlement_context, withdraw_context, SettlementDomain};
+use outbe_paynote::api::{settle_context, withdraw_context};
 use outbe_paynote::precompile::IPayNote;
 use outbe_paynote::test_support::{change_note, deposit_call, spend_proof};
 use outbe_primitives::chain::CHAIN_ID;
@@ -187,10 +187,12 @@ fn cancel_returns_the_whole_escrow() -> eyre::Result<()> {
     Ok(())
 }
 
-/// A PayNote settles half of a Credis. Any address relays the proof. The pool routes the
-/// spent amount into the vault and keeps the change as a note, and the Credis module sends
-/// half of the collateral to the owner. A proof for another Credis, a replay, a direct
-/// `redeemPayNote` and a `withdraw` of the same proof fail and spend no note.
+/// A PayNote settles half of a Credis through `IPayNote.settle`. Any address relays the
+/// proof. The factory pulls the spent amount from the pool into the vault, the pool keeps the
+/// change as a note, and the Credis module sends half of the collateral to the owner. A proof
+/// for another Credis, a replay, a `withdraw` of the same proof and a direct
+/// `settleWithPayNote` by a caller that approved nothing fail, spend no note and leave the
+/// funds that the factory holds.
 #[test]
 fn a_paynote_settles_half_of_a_credis() -> eyre::Result<()> {
     let mut evm = world()?;
@@ -208,16 +210,23 @@ fn a_paynote_settles_half_of_a_credis() -> eyre::Result<()> {
     let (deposit, note) = deposit_call(CHAIN_ID, 23, ASSET, amount);
     let deposited = call!(evm, PAYER, PAYNOTE_ADDRESS, U256::ZERO, deposit);
     assert!(succeeded(&deposited), "{:?}", deposited.returndata);
+    // The factory holds funds of its own, as the escrow of an open reservation.
+    let escrow = half;
+    let mint = IFixture::mintCall {
+        account: CREDIS_FACTORY_ADDRESS,
+        amount: escrow,
+    };
+    fixture_call(&mut evm, OWNER, ASSET, mint)?;
     let mut tree = outbe_paynote::client::new_tree(CHAIN_ID).unwrap();
     tree.append(note.commitment).unwrap();
     let nullifier = outbe_zk::codec::field_to_b256(&note.nullifier).unwrap();
-    let bound = |id: U256| {
-        settlement_context(SettlementDomain::Credis, id.into(), U256::ONE, U256::ZERO).unwrap()
-    };
+    let bound = |id: U256| settle_context(CREDIS_FACTORY_ADDRESS, id, &[]).unwrap();
     let prove = |context| -> Bytes { spend_proof(CHAIN_ID, &tree, 0, &note, context, half).into() };
-    let settle = |proof: Bytes| ICredisFactory::settleCredisWithPayNoteCall {
-        credisId: credis_id,
-        payNoteProof: proof,
+    let settle = |proof: Bytes| IPayNote::settleCall {
+        receiver: CREDIS_FACTORY_ADDRESS,
+        id: credis_id,
+        data: Bytes::new(),
+        proof,
     };
     let proof = prove(bound(credis_id));
 
@@ -226,25 +235,16 @@ fn a_paynote_settles_half_of_a_credis() -> eyre::Result<()> {
         call!(
             evm,
             OWNER,
-            CREDIS_FACTORY_ADDRESS,
+            PAYNOTE_ADDRESS,
             U256::ZERO,
             settle(prove(bound(credis_id + U256::ONE)))
         ),
         call!(
             evm,
             OWNER,
-            CREDIS_FACTORY_ADDRESS,
-            U256::ZERO,
-            settle(prove(withdraw_context(PAYER).unwrap()))
-        ),
-        call!(
-            evm,
-            PAYER,
             PAYNOTE_ADDRESS,
             U256::ZERO,
-            IPayNote::redeemPayNoteCall {
-                proof: proof.clone()
-            }
+            settle(prove(withdraw_context(PAYER).unwrap()))
         ),
         call!(
             evm,
@@ -256,12 +256,29 @@ fn a_paynote_settles_half_of_a_credis() -> eyre::Result<()> {
                 recipient: PAYER
             }
         ),
+        // `OWNER` approved nothing, so the factory would have to pay from its own funds.
+        call!(
+            evm,
+            OWNER,
+            CREDIS_FACTORY_ADDRESS,
+            U256::ZERO,
+            ICredisFactory::settleWithPayNoteCall {
+                id: credis_id,
+                asset: ASSET,
+                amount: half,
+                data: Bytes::new()
+            }
+        ),
     ];
     for out in &refused {
         assert!(!succeeded(out));
     }
     assert!(!evm.view(OWNER, PAYNOTE_ADDRESS, IPayNote::isSpentCall { nullifier }));
     assert_eq!(token_balance(&mut evm, ASSET, PAYNOTE_ADDRESS)?, amount);
+    assert_eq!(
+        token_balance(&mut evm, ASSET, CREDIS_FACTORY_ADDRESS)?,
+        escrow
+    );
     assert_eq!(token_balance(&mut evm, ASSET, VAULT)?, U256::ZERO);
     assert_eq!(native_balance(&mut evm, CREDIS_ADDRESS), coen());
 
@@ -269,17 +286,11 @@ fn a_paynote_settles_half_of_a_credis() -> eyre::Result<()> {
     let paid = call!(
         evm,
         OWNER,
-        CREDIS_FACTORY_ADDRESS,
+        PAYNOTE_ADDRESS,
         U256::ZERO,
         settle(proof.clone())
     );
     assert!(succeeded(&paid), "{:?}", paid.returndata);
-    let settled =
-        ICredisFactory::settleCredisWithPayNoteCall::abi_decode_returns(&paid.returndata)?;
-    assert_eq!(
-        (settled.settledAmountMinor, settled.settledFeeMinor),
-        (half, U256::ZERO)
-    );
     assert!(evm.view(OWNER, PAYNOTE_ADDRESS, IPayNote::isSpentCall { nullifier }));
     let change = change_note(CHAIN_ID, &note, half).unwrap();
     let commitment = outbe_zk::codec::field_to_b256(&change.commitment).unwrap();
@@ -288,11 +299,15 @@ fn a_paynote_settles_half_of_a_credis() -> eyre::Result<()> {
         PAYNOTE_ADDRESS,
         IPayNote::hasCommitmentCall { commitment }
     ));
-    // The spend is in the vault, and the change stays in the pool.
+    // The spend is in the vault, the change stays in the pool, and the factory kept none.
     assert_eq!(token_balance(&mut evm, ASSET, VAULT)?, half);
     assert_eq!(
         token_balance(&mut evm, ASSET, PAYNOTE_ADDRESS)?,
         amount - half
+    );
+    assert_eq!(
+        token_balance(&mut evm, ASSET, CREDIS_FACTORY_ADDRESS)?,
+        escrow
     );
     // Half of the collateral is with the owner. The sender of the command got none.
     let freed = coen() / U256::from(2);
@@ -300,13 +315,7 @@ fn a_paynote_settles_half_of_a_credis() -> eyre::Result<()> {
     assert_eq!(native_balance(&mut evm, ACCOUNT), owner_coen() + freed);
     assert_eq!(native_balance(&mut evm, OWNER), U256::ZERO);
 
-    let replay = call!(
-        evm,
-        OWNER,
-        CREDIS_FACTORY_ADDRESS,
-        U256::ZERO,
-        settle(proof)
-    );
+    let replay = call!(evm, OWNER, PAYNOTE_ADDRESS, U256::ZERO, settle(proof));
     assert!(!succeeded(&replay));
     assert_eq!(native_balance(&mut evm, CREDIS_ADDRESS), freed);
     Ok(())
@@ -393,12 +402,6 @@ fn seed_liquidity(storage: StorageHandle<'_>) -> eyre::Result<()> {
         &storage,
         CREDIS_FACTORY_ADDRESS,
         IVaultRouter::StablecoinTarget::Credis,
-    )?;
-    // The pool routes a spent note into the vault.
-    register_source(
-        &storage,
-        PAYNOTE_ADDRESS,
-        IVaultRouter::StablecoinSource::PayNoteDeposit,
     )?;
     Ok(())
 }

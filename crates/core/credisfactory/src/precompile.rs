@@ -4,7 +4,6 @@
 use alloy_primitives::{Address, Bytes, U256};
 use alloy_sol_types::{SolCall, SolInterface};
 
-use outbe_core_common::erc::ERC165_INTERFACE_ID;
 use outbe_primitives::dispatch::{
     dispatch_call, mutate, mutate_payable, mutate_void, reject_value_unless_payable, view,
     PayableCallContext,
@@ -111,16 +110,15 @@ pub fn dispatch(
                         settledFeeMinor: fee,
                     })
                 }),
-                settleCredisWithPayNote(c) => mutate(&storage, c, caller, |_, c| {
-                    let (amount, fee) = runtime::settle_credis_with_paynote(
+                settleWithPayNote(c) => mutate_void(&storage, c, caller, |sender, c| {
+                    runtime::settle_with_paynote(
                         storage.clone(),
-                        c.credisId,
-                        &c.payNoteProof,
-                    )?;
-                    Ok(ICredisFactory::settleCredisWithPayNoteReturn {
-                        settledAmountMinor: amount,
-                        settledFeeMinor: fee,
-                    })
+                        sender,
+                        c.id,
+                        (c.asset, c.amount),
+                        &c.data,
+                    )
+                    .map(|_| ())
                 }),
                 quoteSettlement(c) => view(c, |c| {
                     let quote = runtime::quote_settlement(&storage, c.credisId)?;
@@ -138,8 +136,11 @@ pub fn dispatch(
                     })
                 }),
                 supportsInterface(c) => view(c, |c| {
-                    let id: [u8; 4] = c.interfaceId.0;
-                    Ok(id == ERC165_INTERFACE_ID)
+                    Ok(
+                        outbe_vaultrouter::settlement::supports_settlement_interface(
+                            c.interfaceId.0,
+                        ),
+                    )
                 }),
             }
         },

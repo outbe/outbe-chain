@@ -55,6 +55,8 @@ interface IVaultRouter {
     error AmountMismatch();
     error InsufficientFunds();
     error CostAboveCap();
+    error CostMismatch(uint256 paid, uint256 required);
+    error UnexpectedSettlementData();
     error VaultActionNotFound(uint256 proposalId);
     error VaultActionIndexInconsistent(uint256 proposalId);
     error InvalidVaultAction();
