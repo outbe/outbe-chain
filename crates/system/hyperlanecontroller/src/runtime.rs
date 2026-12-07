@@ -4,8 +4,8 @@ use outbe_primitives::error::Result;
 use outbe_primitives::storage::StorageHandle;
 use outbe_system_common::addresses::CROSSCHAIN_BRIDGE_ADDRESS;
 
+use crate::domains::{accept_remote_ism, DomainContracts};
 use crate::errors::HyperlaneControllerError;
-use crate::ism::accept_remote_ism;
 use crate::precompile::IHyperlaneController;
 use crate::schema::HyperlaneControllerContract;
 use crate::sol_ext::{ICrosschainBridge, IOwnable, IStorageMultisigIsm};
@@ -27,6 +27,8 @@ pub struct ControllerBootstrap<'a> {
     pub hooks: &'a [Address],
     /// ValidatorAnnounce of each domain, in the order of `domains`.
     pub validator_announces: &'a [Address],
+    /// HyperlaneRelay of each domain, in the order of `domains`.
+    pub relays: &'a [Address],
 }
 
 impl ControllerBootstrap<'_> {
@@ -40,6 +42,9 @@ impl ControllerBootstrap<'_> {
         }
         if self.domains.len() != self.validator_announces.len() {
             return Err(HyperlaneControllerError::ValidatorAnnounceLengthMismatch.into());
+        }
+        if self.domains.len() != self.relays.len() {
+            return Err(HyperlaneControllerError::RelayLengthMismatch.into());
         }
         Ok(())
     }
@@ -176,15 +181,22 @@ impl HyperlaneControllerContract<'_> {
             .iter()
             .zip(bootstrap.isms)
             .zip(bootstrap.hooks)
-            .zip(bootstrap.validator_announces);
-        for (((domain, ism), hook), validator_announce) in table {
+            .zip(bootstrap.validator_announces)
+            .zip(bootstrap.relays);
+        for ((((domain, ism), hook), validator_announce), relay) in table {
             // The deployer enrolled the remote ICA routers before the hand-over.
             let remote_router = if *domain == local {
                 Address::ZERO
             } else {
                 Address::from_word(self.enrolled_ica_router(*domain)?)
             };
-            self.write_domain(*domain, *ism, *hook, *validator_announce, remote_router)?;
+            let contracts = DomainContracts {
+                ism: *ism,
+                hook: *hook,
+                validator_announce: *validator_announce,
+                relay: *relay,
+            };
+            self.write_domain(*domain, contracts, remote_router)?;
             if *domain != local {
                 accept_remote_ism(&self.storage, *domain, *ism)?;
             }

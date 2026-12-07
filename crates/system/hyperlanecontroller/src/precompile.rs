@@ -46,6 +46,7 @@ pub fn dispatch(
                             isms: &c.isms,
                             hooks: &c.hooks,
                             validator_announces: &c.validatorAnnounces,
+                            relays: &c.relays,
                         },
                     )
                 }),
@@ -81,6 +82,7 @@ pub fn dispatch(
                 icaRouter(c) => view(c, |_| controller.ica_router.read()),
                 ismByDomain(c) => view(c, |c| controller.ism_by_domain.read(&c.domain)),
                 hookByDomain(c) => view(c, |c| controller.hook_by_domain.read(&c.domain)),
+                relayByDomain(c) => view(c, |c| controller.relay_by_domain.read(&c.domain)),
                 validatorAnnounceByDomain(c) => view(c, |c| {
                     controller.validator_announce_by_domain.read(&c.domain)
                 }),

@@ -23,6 +23,9 @@ pub struct ControllerDomain {
     /// The multisig ISM of the domain that the controller manages. Its
     /// validators are the Outbe validators.
     pub ism: Address,
+    /// The HyperlaneRelay of the domain: the relayers send the deliveries to
+    /// this chain through it. `None`: no delivery to this chain.
+    pub relay: Option<Address>,
 }
 
 /// Reads the domains and their contracts from the HyperlaneController.
@@ -46,11 +49,14 @@ pub async fn controller_domains(outbe: &impl Provider) -> Result<Option<Vec<Cont
             IHyperlaneController::validatorAnnounceByDomainCall::abi_decode_returns(&out)?;
         let out = call(IHyperlaneController::ismByDomainCall { domain }.abi_encode()).await?;
         let ism = IHyperlaneController::ismByDomainCall::abi_decode_returns(&out)?;
+        let out = call(IHyperlaneController::relayByDomainCall { domain }.abi_encode()).await?;
+        let relay = IHyperlaneController::relayByDomainCall::abi_decode_returns(&out)?;
         domains.push(ControllerDomain {
             domain,
             hook,
             validator_announce,
             ism,
+            relay: Some(relay).filter(|relay| !relay.is_zero()),
         });
     }
     Ok(Some(domains))

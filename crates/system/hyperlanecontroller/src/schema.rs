@@ -50,6 +50,9 @@ use outbe_system_common::addresses::HYPERLANE_CONTROLLER_ADDRESS;
 ///      while the round is the current round
 ///  21: delivery_index - mapping(domain => message index at which the
 ///      delivery check of the current round starts). Zero = no check
+///  22: relay_by_domain - mapping(domain => HyperlaneRelay on that chain).
+///      The relayers send every delivery to that chain through it. Zero =
+///      no delivery to that chain
 #[storage_schema]
 #[contract(addr = HYPERLANE_CONTROLLER_ADDRESS)]
 pub struct HyperlaneControllerContract {
@@ -119,6 +122,9 @@ pub struct HyperlaneControllerContract {
 
     #[attribute(order = 21)]
     pub delivery_index: outbe_primitives::storage::dsl::Map<u32, u32>,
+
+    #[attribute(order = 22)]
+    pub relay_by_domain: outbe_primitives::storage::dsl::Map<u32, Address>,
 }
 
 /// Composite key for the per-(validator, domain) checkpoint maps.

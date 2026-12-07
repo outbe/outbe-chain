@@ -6,9 +6,12 @@ pub mod fetch;
 pub mod message;
 pub mod report;
 pub mod retry;
+mod send;
 pub mod take_in;
 
+use std::future::Future;
 use std::ops::ControlFlow;
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -18,7 +21,7 @@ use alloy_primitives::{Address, B256, U256};
 use alloy_provider::{DynProvider, Provider};
 use alloy_sol_types::SolCall;
 use eyre::Result;
-use futures::stream::{self, StreamExt};
+use futures::stream::{self, Stream, StreamExt};
 use tracing::{debug, error, info, warn};
 
 use crate::abi::{IHyperlaneController, IValidatorSet};
@@ -31,28 +34,28 @@ use crate::validator::liveness::{HYPERLANE_CONTROLLER_ADDRESS, VALIDATOR_SET_ADD
 use crate::validator::signer::DomainSigner;
 
 use deliver::{
-    announced, cancel_stuck, delivered, is_contract, metadata, multisig_ism, paid_gas, process,
-    turn_position, Chain, Chains, Delivery, MAX_IN_POOL, RELAY_TURN_SECS,
+    announced, cancel_stuck, delivered, is_contract, metadata, multisig_ism, paid_gas,
+    turn_position, Chain, Chains, MAX_BATCH, MAX_IN_POOL, RELAY_TURN_SECS,
 };
 use fetch::{Fetcher, Quorum, Want};
 use message::{message_id, Message};
 use retry::{backoff, SIGNATURE_FAST_RETRIES};
-pub(crate) use take_in::dispatched;
+use send::Prepared;
 use take_in::TakeIn;
 
 /// Interval of the delivered check of a dropped row.
 const DROPPED_CHECK_SECS: u64 = 3600;
 
 /// What the relayer does with a relay row after one look at it.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Outcome {
     /// The message is delivered in a final block: the row goes away.
     Done,
-    /// Nothing to do now: another relayer has the turn, or the delivery
-    /// waits for a final block.
+    /// Nothing to do now: another relayer has the turn, the delivery waits
+    /// for a final block, or the destination chain has no HyperlaneRelay.
     Wait,
-    /// The relayer sent the `process` transaction. The send is an attempt:
-    /// the next look comes after the turn and reads `delivered`.
+    /// The relayer sent the message to the HyperlaneRelay. The send is an
+    /// attempt: the next look comes after the turn and reads `delivered`.
     Sent,
     /// The attempt failed. `fast`: only the validator signatures are missing.
     Retry { fast: bool, reason: String },
@@ -85,6 +88,28 @@ fn in_queue_order(mut rows: Vec<(u32, RelayRow)>) -> Vec<(u32, RelayRow)> {
         _ => (1, row.next_attempt, *index),
     });
     rows
+}
+
+/// Calls `send` with the items of `looks` each time [`MAX_BATCH`] of them are
+/// `ready`, and with the rest after the last item. A send does not wait for
+/// the end of a long queue, and a full batch does not wait in the pool behind
+/// many small transactions.
+async fn in_batches<T, F: Future<Output = Result<()>>>(
+    looks: impl Stream<Item = T>,
+    ready: impl Fn(&T) -> bool,
+    mut send: impl FnMut(Vec<T>) -> F,
+) -> Result<()> {
+    let mut looks = pin!(looks);
+    let (mut batch, mut count) = (Vec::new(), 0);
+    while let Some(look) = looks.next().await {
+        count += usize::from(ready(&look));
+        batch.push(look);
+        if count == MAX_BATCH {
+            send(std::mem::take(&mut batch)).await?;
+            count = 0;
+        }
+    }
+    send(batch).await
 }
 
 /// The relayer of one origin domain: takes the messages in and delivers them
@@ -177,9 +202,9 @@ impl Relayer {
                 free_sender: self.free_sender(&chain).await?,
             };
             // The looks run at the same time: the reads of one message do
-            // not delay the next one. The sends to one chain go one at a
-            // time (`send_lock`), in the order in which the looks get there.
-            // The results come back in the queue order.
+            // not delay the next one. The results come back in the queue
+            // order. The messages go to the HyperlaneRelay together,
+            // [`MAX_BATCH`] at a time.
             let looks =
                 rows.into_iter()
                     .filter(|(_, row)| due(row))
@@ -191,21 +216,19 @@ impl Relayer {
                         }
                         // As upstream, every error counts as a failed attempt,
                         // also an RPC error: the relayer does not sort the errors.
-                        let outcome = match self.look(index, &row, id, round).await {
-                            Ok(outcome) => outcome,
-                            Err(error) => Outcome::Retry {
+                        let look = match self.look(index, &row, id, round).await {
+                            Ok(look) => look,
+                            Err(error) => ControlFlow::Break(Outcome::Retry {
                                 fast: false,
                                 reason: format!("{error:#}"),
-                            },
+                            }),
                         };
-                        Some((index, row, id, outcome))
+                        Some((index, row, id, look))
                     });
-            let mut looks = stream::iter(looks).buffered(MAX_IN_POOL as usize);
-            while let Some(look) = looks.next().await {
-                if let Some((index, row, id, outcome)) = look {
-                    self.record(index, row, id, outcome)?;
-                }
-            }
+            let looks = stream::iter(looks).buffered(MAX_IN_POOL as usize);
+            let looks = looks.filter_map(|look| async move { look });
+            let ready = |look: &send::Look| look.3.is_continue();
+            in_batches(looks, ready, |looks| self.finish(looks.into_iter())).await?;
         }
         let now = unix_now();
         Ok(self
@@ -256,6 +279,7 @@ impl Relayer {
             }
             Outcome::Wait => Ok(()),
             Outcome::Sent => {
+                row.sent = true;
                 row.attempts += 1;
                 match backoff(row.attempts, false, id) {
                     // Not before the end of the turn: the transaction may
@@ -301,23 +325,41 @@ impl Relayer {
         }
     }
 
-    /// Checks one message and delivers it when this relayer has the turn.
-    /// The steps follow the upstream `prepare`, `submit` and `confirm`.
+    /// The destination chain of `message` and its HyperlaneRelay. `None`:
+    /// the row waits, and this is no failed attempt.
+    // ponytail: such a row is in the queue count of the take-in; give it its
+    // own state if such messages delay the take-in of the history.
+    fn destination(&self, message: &Message, id: B256) -> Option<(Arc<Chain>, Address)> {
+        let (domain, destination) = (self.origin.domain, message.destination);
+        // As upstream, a message to a chain that does not run waits for the
+        // chain.
+        let Some(dest) = self.chains.get(destination) else {
+            debug!(domain, %id, destination, "destination chain does not run");
+            return None;
+        };
+        // The HyperlaneRelay is the only way to a chain.
+        let relay = dest.relay;
+        if relay.is_none() {
+            debug!(domain, %id, destination, "destination chain has no HyperlaneRelay");
+        }
+        relay.map(|relay| (dest, relay))
+    }
+
+    /// Checks one message and makes it ready for the send when this relayer
+    /// has the turn. `Break`: nothing to send. The steps follow the upstream
+    /// `prepare`, `submit` and `confirm`.
     async fn look(
         &self,
         index: u32,
         row: &RelayRow,
         id: B256,
         round: &Round<'_>,
-    ) -> Result<Outcome> {
+    ) -> Result<ControlFlow<Outcome, Prepared>> {
+        use ControlFlow::Break;
+
         let message = Message::decode(&row.message)?;
-        // As upstream, a message to a chain that does not run is no failed
-        // attempt: the row waits for the chain.
-        // ponytail: such a row is in the queue count of the take-in; give it its
-        // own state if such messages delay the take-in of the history.
-        let Some(dest) = self.chains.get(message.destination) else {
-            debug!(domain = self.origin.domain, index, %id, destination = message.destination, "destination chain does not run");
-            return Ok(Outcome::Wait);
+        let Some((dest, relay)) = self.destination(&message, id) else {
+            return Ok(Break(Outcome::Wait));
         };
         // After an error the next look reads from the next endpoint.
         let rotate = |error| {
@@ -327,7 +369,7 @@ impl Relayer {
         let my_turn = self.my_turn(&dest, row, id, round.now, round.active);
         let prove = match my_turn.await.map_err(rotate)? {
             ControlFlow::Continue(first_turn) => first_turn,
-            ControlFlow::Break(outcome) => return Ok(outcome),
+            ControlFlow::Break(outcome) => return Ok(Break(outcome)),
         };
         // Before the other reads: a message with no payment costs one read.
         let paid = match round.free_sender == Some(message.sender) {
@@ -336,54 +378,24 @@ impl Relayer {
         };
         if paid == Some(U256::ZERO) {
             self.health.record_underpaid();
-            return Ok(Outcome::Drop(format!(
+            return Ok(Break(Outcome::Drop(format!(
                 "no gas payment for domain {} at the IGP of domain {}",
                 message.destination, self.origin.domain
-            )));
+            ))));
         }
         let ism = self.controller_ism(&dest, &message, &row.message);
         let (validators, threshold) = match ism.await.map_err(rotate)? {
             ControlFlow::Continue(set) => set,
-            ControlFlow::Break(outcome) => return Ok(outcome),
+            ControlFlow::Break(outcome) => return Ok(Break(outcome)),
         };
         let quorum = self.signed_root(index, id, &validators, threshold);
         let (root, signatures) = match quorum.await? {
             ControlFlow::Continue(signed) => signed,
-            ControlFlow::Break(outcome) => return Ok(outcome),
+            ControlFlow::Break(outcome) => return Ok(Break(outcome)),
         };
-        let delivery = Delivery {
-            metadata: metadata(self.origin.hook, root, index, &signatures),
-            message: &row.message,
-            paid,
-            prove,
-        };
-        self.send(&dest, index, delivery).await
-    }
-
-    /// Sends the `process` transaction of `delivery` to `dest`, and stores
-    /// its hash: the other validators read it in their delivery check.
-    async fn send(&self, dest: &Chain, index: u32, delivery: Delivery<'_>) -> Result<Outcome> {
-        let (domain, destination) = (self.origin.domain, dest.origin.domain);
-        let id = message_id(delivery.message);
-        match process(dest, &self.wallet, delivery).await {
-            Ok(Some(hash)) => {
-                self.store.put_attempt(domain, index, hash)?;
-                self.health
-                    .record_delivery(domain, index, destination, hash);
-                info!(domain, index, %id, destination, %hash, "delivery sent");
-                Ok(Outcome::Sent)
-            }
-            Ok(None) => Ok(Outcome::Wait),
-            Err(error) if matches!(error.downcast_ref(), Some(RelayError::Underpaid { .. })) => {
-                self.health.record_underpaid();
-                Ok(Outcome::Drop(format!("{error:#}")))
-            }
-            // After an error the next look reads from the next endpoint.
-            Err(error) => {
-                dest.rotate();
-                Err(error)
-            }
-        }
+        let metadata = metadata(self.origin.hook, root, index, &signatures);
+        self.prepare((dest, relay), row, metadata, (paid, prove))
+            .await
     }
 
     /// Cancels on every chain a transaction of `H` that stays in the pool.
@@ -441,6 +453,7 @@ impl Relayer {
     /// The checks before a send. `Break`: the message is delivered, or this
     /// relayer does not have the turn. `Continue(true)`: this relayer has the
     /// first turn, the turn did not end, and it sent nothing for the message.
+    /// It then sends also a message that the Mailbox rejects.
     async fn my_turn(
         &self,
         dest: &Chain,
@@ -463,8 +476,10 @@ impl Relayer {
         let place = turn_position(active, self.validator, id).map(|place| place as u64);
         Ok(match place {
             Some(place) if !delivered && now >= row.first_seen + place * RELAY_TURN_SECS => {
+                // A failed attempt with no send, for example when signatures
+                // are missing, does not end the first turn.
                 let turn_end = row.first_seen + RELAY_TURN_SECS;
-                ControlFlow::Continue(place == 0 && now < turn_end && row.attempts == 0)
+                ControlFlow::Continue(place == 0 && now < turn_end && !row.sent)
             }
             _ => ControlFlow::Break(Outcome::Wait),
         })
