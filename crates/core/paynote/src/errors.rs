@@ -31,10 +31,10 @@ pub enum PayNoteError {
     #[error("PayNote commitment already exists")]
     CommitmentExists,
     /// The receiver did not answer the ERC-165 probe for
-    /// `IPayNoteSettlementReceiver` with `true`.
+    /// `ISettlementReceiver` with `true`.
     #[error("PayNote receiver does not support PayNote settlement")]
     ReceiverNotSupported,
-    /// The receiver's `settleWithPayNote` did not take exactly the spent amount
+    /// The receiver's `settle` did not take exactly the spent amount
     /// from the pool.
     #[error("PayNote receiver did not take exactly the spent amount")]
     SettlementPullMismatch,

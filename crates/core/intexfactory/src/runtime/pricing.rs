@@ -37,8 +37,8 @@ pub(crate) fn settlement_units(
 
 /// What settling `units` of `series_id` with `asset` costs, which
 /// of the series' two currencies that asset settles on, and the VWAP snapshot an
-/// issuance-currency payment must name (zero on the reference rail). Priced exactly
-/// as `settleIntex` charges it. Rejects an asset the series does not accept.
+/// issuance-currency payment converts at (zero on the reference rail). Priced exactly
+/// as `settle` charges it. Rejects an asset the series does not accept.
 pub fn quote_settlement(
     storage: &StorageHandle<'_>,
     series_id: SeriesId,

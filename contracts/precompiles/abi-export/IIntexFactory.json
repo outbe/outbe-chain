@@ -215,40 +215,7 @@
   },
   {
     "type": "function",
-    "name": "settleIntex",
-    "inputs": [
-      {
-        "name": "intexId",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "owner",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "units",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "asset",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "amountCapMinor",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "settleWithPayNote",
+    "name": "settle",
     "inputs": [
       {
         "name": "id",
@@ -261,7 +228,7 @@
         "internalType": "address"
       },
       {
-        "name": "amount",
+        "name": "amountCapMinor",
         "type": "uint256",
         "internalType": "uint256"
       },

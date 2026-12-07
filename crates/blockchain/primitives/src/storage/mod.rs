@@ -1,5 +1,6 @@
 pub mod direct;
 pub mod dsl;
+mod erc20_stub;
 pub mod finalized_guard_ring;
 pub mod gas;
 pub mod handle;

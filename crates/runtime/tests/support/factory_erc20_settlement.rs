@@ -16,7 +16,7 @@ use outbe_primitives::storage::{StorageHandle, SubCallOutput, SubCallStatus};
 use outbe_system_common::addresses::{PAYNOTE_ADDRESS, VAULT_ROUTER_ADDRESS};
 use outbe_vaultrouter::{
     precompile::IVaultRouter::{self, StablecoinSource},
-    settlement::IPayNoteSettlementReceiver,
+    settlement::ISettlementReceiver,
     test_support::{register_source, register_vault},
 };
 use outbe_zk::codec::field_to_b256;
@@ -66,10 +66,8 @@ pub trait Rail: Copy + Debug + Sized {
 
     fn quote(self, world: &mut World<Self>) -> Quote;
 
-    fn settle_call(self, id: U256, cost: U256) -> Bytes;
-
-    /// The entity id and the extra data that `IPayNote.settle` passes to the factory.
-    fn paynote_target(self, id: U256) -> (U256, Bytes) {
+    /// The entity id and the extra data that `settle` takes for the entity.
+    fn target(self, id: U256) -> (U256, Bytes) {
         (id, Bytes::new())
     }
 
@@ -186,12 +184,12 @@ impl<R: Rail> World<R> {
                 amount: U256::from(FACTORY_FLOAT),
             },
         );
-        // The vault router takes the payment directly from the payer.
+        // The factory takes the payment from the payer.
         self.ok(
             payer,
             ASSET,
             IFixture::approveCall {
-                spender: VAULT_ROUTER_ADDRESS,
+                spender: R::FACTORY,
                 amount: cost,
             },
         );
@@ -228,13 +226,30 @@ impl<R: Rail> World<R> {
         self.evm.view(OWNER, target, call)
     }
 
+    /// `ISettlementReceiver.settle` of the entity with `cap` as the most the payer pays.
+    pub fn settle_calldata(&self, cap: U256) -> Bytes {
+        let (id, data) = self.rail.target(self.id);
+        ISettlementReceiver::settleCall {
+            id,
+            asset: ASSET,
+            amountCapMinor: cap,
+            data,
+        }
+        .abi_encode()
+        .into()
+    }
+
     pub fn settle(&mut self) -> SubCallOutput {
-        let calldata = self.rail.settle_call(self.id, self.cost);
+        self.settle_capped(self.cost)
+    }
+
+    pub fn settle_capped(&mut self, cap: U256) -> SubCallOutput {
+        let calldata = self.settle_calldata(cap);
         self.call(self.payer, R::FACTORY, calldata, false)
     }
 
     pub fn configure(&mut self, target: Address, mode: u64) {
-        let reentry = self.rail.settle_call(self.id, self.cost);
+        let reentry = self.settle_calldata(self.cost);
         self.ok(
             OWNER,
             target,
@@ -306,7 +321,7 @@ pub fn quoted_cost_moves_into_the_reserve_once<R: Rail>(rail: R) {
     world.succeeds(out);
     assert_eq!(world.balances(), world.paid_balances(), "{rail:?}");
     rail.assert_settled(&world);
-    // The payer approved only the vault router, and the factory holds no allowance.
+    // The factory used up the allowance of the payer, and the payer approved no one else.
     assert_eq!(world.allowances()[..2], [U256::ZERO; 2], "{rail:?}");
     let deposited: Vec<_> = world
         .evm
@@ -345,12 +360,28 @@ pub fn third_party_pays_and_the_entity_stays_with_the_owner<R: Rail>(rail: R) {
     rail.assert_kept_by_owner(&mut world);
 }
 
-/// The payer approves the vault router. A payer that approved only the factory pays
+/// A cap above the cost takes only the cost and leaves the rest of the allowance.
+pub fn a_cap_above_the_cost_takes_only_the_cost<R: Rail>(rail: R) {
+    let mut world = World::new(rail, OWNER, true);
+    let (cost, spare) = (world.cost, U256::from(3));
+    let approve = IFixture::approveCall {
+        spender: R::FACTORY,
+        amount: cost + spare,
+    };
+    world.ok(OWNER, ASSET, approve);
+    let out = world.settle_capped(cost + spare);
+    world.succeeds(out);
+    assert_eq!(world.balances(), world.paid_balances(), "{rail:?}");
+    assert_eq!(world.allowances()[1], spare, "{rail:?}");
+    rail.assert_settled(&world);
+}
+
+/// The payer approves the factory. A payer that approved only the vault router pays
 /// nothing and the entity stays unsettled.
-pub fn a_payer_that_approved_only_the_factory_fails<R: Rail>(rail: R) {
+pub fn a_payer_that_approved_only_the_vault_router_fails<R: Rail>(rail: R) {
     let mut world = World::new(rail, OWNER, true);
     let cost = world.cost;
-    for (spender, amount) in [(VAULT_ROUTER_ADDRESS, U256::ZERO), (R::FACTORY, cost)] {
+    for (spender, amount) in [(R::FACTORY, U256::ZERO), (VAULT_ROUTER_ADDRESS, cost)] {
         world.ok(OWNER, ASSET, IFixture::approveCall { spender, amount });
     }
     let balances = world.balances();
@@ -363,7 +394,7 @@ pub fn a_payer_that_approved_only_the_factory_fails<R: Rail>(rail: R) {
     assert_eq!(world.evm.logs(), logs, "{rail:?}");
 }
 
-/// False router pull from the payer, vault revert, malformed bool, success without
+/// False pull from the payer, vault revert, malformed bool, success without
 /// movement, fee-on-transfer, and missing router authorization.
 pub fn payment_failures_restore_balances_allowances_and_logs<R: Rail>(rail: R) {
     for (target, mode, registered) in [
@@ -417,7 +448,7 @@ pub fn the_payer_cannot_reenter_settlement_during_transfer<R: Rail>(rail: R) {
 /// anyone. The factory pulls the spent amount from the pool into the reserve vault and keeps
 /// none of it, and the pool keeps the change. A proof bound to another entity, a receiver
 /// that is no settlement receiver, a note that spends another amount, a replay and a direct
-/// `settleWithPayNote` without an allowance all revert and move nothing.
+/// `settle` without an allowance all revert and move nothing.
 pub fn a_paynote_pays_exactly_the_cost_once<R: Rail>(rail: R) {
     let mut world = World::new(rail, THIRD_PARTY, true);
     let change = U256::from(5);
@@ -440,7 +471,7 @@ pub fn a_paynote_pays_exactly_the_cost_once<R: Rail>(rail: R) {
     let mut tree = outbe_paynote::client::new_tree(CHAIN_ID).unwrap();
     tree.append(note.commitment).unwrap();
     let nullifier = field_to_b256(&note.nullifier).unwrap();
-    let (id, data) = rail.paynote_target(world.id);
+    let (id, data) = rail.target(world.id);
     let prove = |receiver, id, amount| -> Bytes {
         let context = settle_context(receiver, id, &data).unwrap();
         spend_proof(CHAIN_ID, &tree, 0, &note, context, amount).into()
@@ -470,19 +501,19 @@ pub fn a_paynote_pays_exactly_the_cost_once<R: Rail>(rail: R) {
         settle(R::FACTORY, other_id, proof.clone()),
         // `THIRD_PARTY` has no code, so it is no settlement receiver.
         settle(THIRD_PARTY, id, prove(THIRD_PARTY, id, cost)),
-        // The factory takes exactly the cost.
+        // The factory takes only the cost, and the pool needs the whole spend taken.
         settle(R::FACTORY, id, prove(R::FACTORY, id, cost + U256::ONE)),
     ];
     for calldata in refused {
         let out = world.call(OWNER, PAYNOTE_ADDRESS, calldata, false);
         assert!(!matches!(out.status, SubCallStatus::Success), "{rail:?}");
     }
-    // The caller of `settleWithPayNote` is the payer. One that approved nothing pays nothing,
+    // The caller of `settle` is the payer. One that approved nothing pays nothing,
     // and the factory does not pay for it.
-    let direct = IPayNoteSettlementReceiver::settleWithPayNoteCall {
+    let direct = ISettlementReceiver::settleCall {
         id,
         asset: ASSET,
-        amount: cost,
+        amountCapMinor: cost,
         data: data.clone(),
     };
     let out = world.call(OWNER, R::FACTORY, direct.abi_encode().into(), false);

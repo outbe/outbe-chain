@@ -43,40 +43,29 @@ interface IIntexFactory {
     error IntexNotIssued();
     error DateStep(uint8 kind, uint32 dateKey);
 
-    /// @notice Settle `units` Issued Intexes of `seriesId` held by
-    ///         `owner`, paying the cost in `asset`. Any caller may pay. The
-    ///         settled units stay with the owner. Allowed while uncalled (voluntary)
-    ///         and once called (forced, until the deadline).
-    /// @dev Approve the VaultRouter for `amountCapMinor` before calling.
-    ///      Payment is deposited into the reserve vault through VaultRouter.
+    /// @notice `ISettlementReceiver`: settle Issued Intexes of series `id` held by an
+    ///         owner, paying the cost in `asset`. Any caller may pay, and the PayNote
+    ///         pool pays with a note through `IPayNote.settle`. The settled units stay
+    ///         with the owner. Allowed while uncalled (voluntary) and once called
+    ///         (forced, until the deadline).
+    /// @dev Approve this factory for `amountCapMinor` before calling. The factory takes
+    ///      the cost from the caller and deposits it into the reserve vault of the asset.
+    /// @param id The series, `intexId`.
     /// @param asset Token registered with the vault router under either of the
     ///        series' currencies. The issuance currency converts through COEN at
     ///        the trailing VWAP snapshot required at this block.
-    /// @param amountCapMinor The most the payer pays, in `asset` units. A payer whose
-    ///        allowance or balance is below it reverts `InsufficientFunds`; a cost above
+    /// @param amountCapMinor The most the payer pays, in `asset` units. A cost above
     ///        it reverts `CostAboveCap`. The call takes only the cost.
-    function settleIntex(uint256 intexId, address owner, uint256 units, address asset, uint256 amountCapMinor) external;
-
-    /// @notice `IPayNoteSettlementReceiver`: settle like `settleIntex`, with `amount` of
-    ///         `asset` that the caller approved to this factory. The PayNote pool calls
-    ///         it from `IPayNote.settle`.
-    /// @dev The factory takes `amount` from the caller and deposits it into the
-    ///      reserve vault of the asset.
-    /// @param id The series, `intexId`.
-    /// @param asset A token registered with the vault router under either of the
-    ///        series' currencies.
-    /// @param amount Must be exactly the settlement cost; any other amount reverts
-    ///        `CostMismatch`.
     /// @param data `abi.encode(address owner, uint256 units)`: whose units to settle,
     ///        and how many.
-    function settleWithPayNote(uint256 id, address asset, uint256 amount, bytes calldata data) external;
+    function settle(uint256 id, address asset, uint256 amountCapMinor, bytes calldata data) external;
 
-    /// @notice ERC-165. True for ERC-165 itself and for `IPayNoteSettlementReceiver`.
+    /// @notice ERC-165. True for ERC-165 itself and for `ISettlementReceiver`.
     function supportsInterface(bytes4 interfaceId) external view returns (bool);
 
     /// @notice What settling `units` of `intexId` with `asset` costs,
     ///         and which of the series' two currencies that asset settles on. Priced
-    ///         exactly as `settleIntex` charges it. Reverts for an asset the series does
+    ///         exactly as `settle` charges it. Reverts for an asset the series does
     ///         not accept.
     /// @return settlementCurrency ISO 4217 code the payment is denominated in.
     /// @return amountMinor Amount to pay, in `asset`'s own minor units.

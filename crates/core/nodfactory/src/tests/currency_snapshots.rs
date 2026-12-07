@@ -157,11 +157,15 @@ fn issuance_erc20_admission_uses_the_quoted_converted_cost() {
     let settled = settled_event(&world);
     assert_eq!(settled.asset, SETTLEMENT_ASSET_EUR);
     assert_eq!(settled.amountMinor, quoted.1);
-    // The router takes the converted cost directly from the payer.
+    // The factory takes the converted cost from the payer and deposits it.
     let pull = outbe_vaultrouter::test_support::last_deposit_from(&world.provider).unwrap();
     assert_eq!(
         (pull.payer, pull.asset, pull.assetsMinor),
-        (input.owner, SETTLEMENT_ASSET_EUR, quoted.1)
+        (
+            outbe_system_common::addresses::NOD_FACTORY_ADDRESS,
+            SETTLEMENT_ASSET_EUR,
+            quoted.1
+        )
     );
 }
 

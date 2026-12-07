@@ -191,7 +191,7 @@ fn cancel_returns_the_whole_escrow() -> eyre::Result<()> {
 /// proof. The factory pulls the spent amount from the pool into the vault, the pool keeps the
 /// change as a note, and the Credis module sends half of the collateral to the owner. A proof
 /// for another Credis, a replay, a `withdraw` of the same proof and a direct
-/// `settleWithPayNote` by a caller that approved nothing fail, spend no note and leave the
+/// `settle` by a caller that approved nothing fail, spend no note and leave the
 /// funds that the factory holds.
 #[test]
 fn a_paynote_settles_half_of_a_credis() -> eyre::Result<()> {
@@ -262,10 +262,10 @@ fn a_paynote_settles_half_of_a_credis() -> eyre::Result<()> {
             OWNER,
             CREDIS_FACTORY_ADDRESS,
             U256::ZERO,
-            ICredisFactory::settleWithPayNoteCall {
+            ICredisFactory::settleCall {
                 id: credis_id,
                 asset: ASSET,
-                amount: half,
+                amountCapMinor: half,
                 data: Bytes::new()
             }
         ),
@@ -632,10 +632,11 @@ fn assert_payment_rollback(
         CCA,
         CREDIS_FACTORY_ADDRESS,
         U256::ZERO,
-        ICredisFactory::settleCredisCall {
-            credisId: observation.credis_id,
+        ICredisFactory::settleCall {
+            id: observation.credis_id,
             asset: Address::ZERO,
-            amountCapMinor: U256::from(1_000_000)
+            amountCapMinor: U256::from(1_000_000),
+            data: Bytes::new()
         }
     );
     assert!(!succeeded(&payment), "payment mode {mode} must roll back");
@@ -677,7 +678,7 @@ fn settle_successful_issuance(evm: &mut EvmWorld, out: &SubCallOutput) -> eyre::
         ASSET,
         U256::ZERO,
         IFixture::approveCall {
-            spender: VAULT_ROUTER_ADDRESS,
+            spender: CREDIS_FACTORY_ADDRESS,
             amount: U256::MAX
         }
     );
@@ -701,10 +702,11 @@ fn settle_successful_issuance(evm: &mut EvmWorld, out: &SubCallOutput) -> eyre::
         CCA,
         CREDIS_FACTORY_ADDRESS,
         U256::ZERO,
-        ICredisFactory::settleCredisCall {
-            credisId: credis_id,
+        ICredisFactory::settleCall {
+            id: credis_id,
             asset: Address::ZERO,
-            amountCapMinor: U256::from(1_000_000)
+            amountCapMinor: U256::from(1_000_000),
+            data: Bytes::new()
         }
     );
     assert!(succeeded(&paid), "{:?}", paid.returndata);

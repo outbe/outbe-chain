@@ -7,7 +7,7 @@
 //! the `0x`.
 
 use alloy_primitives::{Address, Bytes, FixedBytes, U256};
-use alloy_sol_types::{sol, SolCall, SolEvent};
+use alloy_sol_types::{sol, SolCall, SolEvent, SolValue};
 use evm2::evm::{CacheDB, EmptyDB};
 use outbe_core_common::addresses::INTEX_NFT1155_ADDRESS;
 use outbe_evm::test_support::{install_code, runtime_code, seed_storage, EvmWorld};
@@ -138,7 +138,7 @@ impl World {
             PAYER,
             ASSET,
             IErc20Fixture::approveCall {
-                spender: VAULT_ROUTER_ADDRESS,
+                spender: INTEX_FACTORY_ADDRESS,
                 amount: U256::MAX,
             },
         );
@@ -242,12 +242,11 @@ impl World {
     /// The payer, a third party, settles `units` for `owner` through the factory precompile.
     fn settle_for(&mut self, owner: Address, units: u64) -> SubCallOutput {
         let amount_cap_minor = self.quote(units);
-        let calldata = IIntexFactory::settleIntexCall {
-            intexId: issued_id(),
-            owner,
-            units: U256::from(units),
+        let calldata = IIntexFactory::settleCall {
+            id: issued_id(),
             asset: ASSET,
             amountCapMinor: amount_cap_minor,
+            data: (owner, U256::from(units)).abi_encode_params().into(),
         }
         .abi_encode();
         self.call(PAYER, INTEX_FACTORY_ADDRESS, calldata.into(), false)

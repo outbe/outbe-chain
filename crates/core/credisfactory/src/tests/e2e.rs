@@ -170,7 +170,14 @@ fn a_payment_the_router_refuses_rolls_back_credis_and_pledged_collateral() {
         assert_eq!(view_balance(&storage, alice()), liquid);
     });
     let pull = outbe_vaultrouter::test_support::last_deposit_from(&provider).unwrap();
-    assert_eq!((pull.payer, pull.asset), (bob(), settlement_asset()));
+    // The factory took the payment from the payer and deposits it itself.
+    assert_eq!(
+        (pull.payer, pull.asset),
+        (
+            outbe_system_common::addresses::CREDIS_FACTORY_ADDRESS,
+            settlement_asset()
+        )
+    );
 }
 
 #[test]

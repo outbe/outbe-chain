@@ -2,8 +2,8 @@
 #[path = "support/factory_erc20_settlement.rs"]
 mod settlement;
 
-use alloy_primitives::{Address, Bytes, U256};
-use alloy_sol_types::{SolCall, SolEvent};
+use alloy_primitives::{Address, U256};
+use alloy_sol_types::SolEvent;
 use outbe_gem::{precompile::IGem, GemAddParams};
 use outbe_gemfactory::precompile::IGemFactory;
 use outbe_primitives::storage::{StorageHandle, SubCallStatus};
@@ -86,16 +86,6 @@ impl Rail for Gem {
         }
     }
 
-    fn settle_call(self, id: U256, cost: U256) -> Bytes {
-        IGemFactory::settleGemCall {
-            gemId: id,
-            asset: ASSET,
-            amountCapMinor: cost,
-        }
-        .abi_encode()
-        .into()
-    }
-
     fn assert_settled(self, world: &World<Self>) {
         let settled: Vec<_> = world
             .evm
@@ -144,8 +134,13 @@ fn payment_failures_restore_balances_allowances_and_logs() {
 }
 
 #[test]
-fn a_payer_that_approved_only_the_factory_fails() {
-    settlement::a_payer_that_approved_only_the_factory_fails(GEM);
+fn a_cap_above_the_cost_takes_only_the_cost() {
+    settlement::a_cap_above_the_cost_takes_only_the_cost(GEM);
+}
+
+#[test]
+fn a_payer_that_approved_only_the_vault_router_fails() {
+    settlement::a_payer_that_approved_only_the_vault_router_fails(GEM);
 }
 
 #[test]

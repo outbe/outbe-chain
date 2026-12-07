@@ -353,12 +353,11 @@ fn the_token_hook_answers_its_selector() {
 fn every_selector_refuses_native_value() {
     use crate::precompile::dispatch;
 
-    let calls = [IIntexFactory::settleIntexCall {
-        intexId: U256::ZERO,
-        owner: Address::ZERO,
-        units: U256::ZERO,
+    let calls = [IIntexFactory::settleCall {
+        id: U256::ZERO,
         asset: Address::ZERO,
         amountCapMinor: U256::ZERO,
+        data: Default::default(),
     }
     .abi_encode()];
 

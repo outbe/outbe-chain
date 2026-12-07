@@ -13,7 +13,7 @@ use ark_ff::Zero;
 use outbe_primitives::error::{PrecompileError, Result};
 use outbe_primitives::storage::{StorageHandle, SubCallStatus};
 use outbe_system_common::addresses::PAYNOTE_ADDRESS;
-use outbe_vaultrouter::settlement::PAYNOTE_SETTLEMENT_RECEIVER_INTERFACE_ID;
+use outbe_vaultrouter::settlement::SETTLEMENT_RECEIVER_INTERFACE_ID;
 use outbe_zk::codec::{field_from_b256, field_to_b256};
 use outbe_zk::noir::paynote::Paynote;
 use outbe_zk::paynote::{
@@ -35,7 +35,7 @@ use crate::registry;
 use crate::schema::{
     PayNoteContract, PAYNOTE_ROOT_WINDOW, PAYNOTE_TREE_CAPACITY, PAYNOTE_TREE_DEPTH,
 };
-use crate::sol_ext::{IPayNoteSettlementReceiver, IERC165};
+use crate::sol_ext::{ISettlementReceiver, IERC165};
 use crate::token;
 use crate::Field;
 
@@ -482,7 +482,7 @@ pub(crate) fn deposit(
 #[derive(Clone, Copy)]
 enum Payout<'a> {
     /// Settlement of entity `id` at `receiver`, which pulls the value from the
-    /// pool inside its `settleWithPayNote` call.
+    /// pool inside its `settle` call.
     Receiver {
         receiver: Address,
         id: U256,
@@ -499,7 +499,7 @@ const ERC165_PROBE_GAS: u64 = 30_000;
 /// `receiver`. The function verifies a frozen `outbe.paynote` spend proof,
 /// nullifies the note and appends the change commitment, if there is one. Then
 /// it approves `receiver` for `spend_amount` of the asset and calls its
-/// `settleWithPayNote`, which must pull exactly that amount from the pool.
+/// `settle`, which must pull exactly that amount from the pool.
 ///
 /// The receiver decides what the amount buys and reverts if it does not pay for
 /// `id`. Its revert rolls the whole spend back and passes its revert data up.
@@ -531,12 +531,12 @@ pub(crate) fn settle(
     spend(storage, proof, Payout::Receiver { receiver, id, data })
 }
 
-/// Whether `receiver` answers the ERC-165 probe for `IPayNoteSettlementReceiver`
+/// Whether `receiver` answers the ERC-165 probe for `ISettlementReceiver`
 /// with exactly `true`. An account with no code, a revert and a probe that runs
 /// out of its gas cap all count as no.
 fn supports_settlement(storage: &StorageHandle<'_>, receiver: Address) -> Result<bool> {
     let probe = IERC165::supportsInterfaceCall {
-        interfaceId: PAYNOTE_SETTLEMENT_RECEIVER_INTERFACE_ID.into(),
+        interfaceId: SETTLEMENT_RECEIVER_INTERFACE_ID.into(),
     };
     let output =
         storage.try_staticcall_with_gas(receiver, probe.abi_encode().into(), ERC165_PROBE_GAS)?;
@@ -676,10 +676,10 @@ fn spend(storage: &StorageHandle<'_>, proof: &[u8], payout: Payout) -> Result<Pa
             Payout::Receiver { receiver, id, data } => {
                 let before = token::pool_balance(storage, claim.asset)?;
                 token::approve(storage, claim.asset, receiver, claim.spend_amount)?;
-                let settle = IPayNoteSettlementReceiver::settleWithPayNoteCall {
+                let settle = ISettlementReceiver::settleCall {
                     id,
                     asset: claim.asset,
-                    amount: claim.spend_amount,
+                    amountCapMinor: claim.spend_amount,
                     data: data.to_vec().into(),
                 };
                 // A revert of the receiver passes up with its own revert data.

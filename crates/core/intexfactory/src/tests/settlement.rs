@@ -1,4 +1,5 @@
 use super::*;
+use outbe_system_common::addresses::INTEX_FACTORY_ADDRESS;
 use outbe_vaultrouter::settlement::SettlementPayment;
 
 fn entry_price() -> U256 {
@@ -342,7 +343,7 @@ fn with_erc20_series<R>(f: impl FnOnce(StorageHandle) -> R) -> R {
 /// The factory asks the router to take the quoted cost directly from its own caller. A
 /// payment that the router refuses books no units.
 #[test]
-fn erc20_settle_asks_the_router_to_take_the_cost_from_the_caller() {
+fn erc20_settle_takes_the_cost_from_the_caller_and_deposits_it() {
     use crate::sol_ext::IERC20;
 
     let mut storage = erc20_series();
@@ -374,15 +375,16 @@ fn erc20_settle_asks_the_router_to_take_the_cost_from_the_caller() {
     let pull = outbe_vaultrouter::test_support::last_deposit_from(&storage).unwrap();
     assert_eq!(
         (pull.payer, pull.asset, pull.assetsMinor),
-        (owner(), settlement_asset(), quoted)
+        (INTEX_FACTORY_ADDRESS, settlement_asset(), quoted)
     );
-    // The factory neither takes nor approves the asset itself.
-    assert!(!storage.sub_call_inputs().iter().any(|input| {
-        input.target == settlement_asset()
-            && (input
-                .calldata
-                .starts_with(&IERC20::transferFromCall::SELECTOR)
-                || input.calldata.starts_with(&IERC20::approveCall::SELECTOR))
+    // The factory took the cost from the caller, who approved it.
+    let taken = IERC20::transferFromCall {
+        from: owner(),
+        to: INTEX_FACTORY_ADDRESS,
+        amount: quoted,
+    };
+    assert!(storage.sub_call_inputs().iter().any(|input| {
+        input.target == settlement_asset() && input.calldata == taken.abi_encode()
     }));
 }
 
@@ -818,32 +820,6 @@ fn settlement_error(error: outbe_vaultrouter::settlement::SettlementError) -> St
 }
 
 #[test]
-fn settle_intex_checks_funds_before_the_cost() {
-    use crate::sol_ext::IERC20;
-
-    for short in [
-        IERC20::balanceOfCall::SELECTOR,
-        IERC20::allowanceCall::SELECTOR,
-    ] {
-        let mut storage = erc20_series();
-        storage.stub_sub_call_at_selector(settlement_asset(), short, word(1));
-        StorageHandle::enter(&mut storage, |s| {
-            let (_, cost, _) =
-                runtime::quote_settlement(&s, sid(7), settlement_asset(), U256::from(2)).unwrap();
-            for cap in [U256::from(2u64), cost + U256::ONE] {
-                assert_eq!(
-                    settle_capped(&s, cap),
-                    settlement_error(
-                        outbe_vaultrouter::settlement::SettlementError::InsufficientFunds
-                    )
-                );
-            }
-            assert_eq!(outbe_intex::api::settled_units(&s, sid(7)).unwrap(), 0);
-        });
-    }
-}
-
-#[test]
 fn settle_intex_takes_only_the_cost_within_the_cap() {
     let mut storage = erc20_series();
     let cost = StorageHandle::enter(&mut storage, |s| {
@@ -861,5 +837,8 @@ fn settle_intex_takes_only_the_cost_within_the_cap() {
         cost
     });
     let deposit = outbe_vaultrouter::test_support::last_deposit_from(&storage).unwrap();
-    assert_eq!((deposit.payer, deposit.assetsMinor), (other(), cost));
+    assert_eq!(
+        (deposit.payer, deposit.assetsMinor),
+        (INTEX_FACTORY_ADDRESS, cost)
+    );
 }

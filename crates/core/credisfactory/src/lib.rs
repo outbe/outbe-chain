@@ -6,7 +6,7 @@
 //!   payment. `cancelCredisReservation` returns the three.
 //! - `issueCredis` issues the Credis of a reservation. The value of the command is the
 //!   collateral, and it goes to the Credis module.
-//! - `settleCredis` applies fee-first payments and sends the freed collateral to the owner.
+//! - `settle` applies fee-first payments and sends the freed collateral to the owner.
 //! - `forfeitCredis` lets the owner give up an Issued or Called Credis. Its outstanding
 //!   collateral burns into the Promis Limit.
 //! - [`call`] is the daily Cycle-triggered price-path scan. It calls the groups of

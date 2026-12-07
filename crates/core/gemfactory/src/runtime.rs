@@ -359,7 +359,6 @@ pub fn settle_gem(
     require_settleable(storage, &gem)?;
 
     let quote = settlement::quote(storage, asset, currencies(&gem), &settlement_cost(&gem))?;
-    settlement::require_funds(storage, payer, asset, amount_cap_minor)?;
     quote.require_within_cap(amount_cap_minor)?;
     storage.clone().with_checkpoint(|| {
         // Settle before payment so a token callback cannot settle the gem twice.
@@ -367,7 +366,13 @@ pub fn settle_gem(
         let (item, group) =
             gem_api::load_pair(storage, gem_id)?.ok_or(GemFactoryError::GemNotFound)?;
         gem_api::record_settled(storage, item, group)?;
-        settlement::collect(storage, payer, asset, quote.payment_minor)?;
+        settlement::collect(
+            storage,
+            GEM_FACTORY_ADDRESS,
+            payer,
+            asset,
+            quote.payment_minor,
+        )?;
         GemContract::new(storage.clone()).emit(GemSettled {
             gemId: gem_id,
             owner: gem.item.owner,
@@ -375,39 +380,6 @@ pub fn settle_gem(
             referenceCurrency: gem.item.reference_currency,
             asset,
             amountMinor: quote.payment_minor,
-        })
-    })
-}
-
-/// `settleWithPayNote`: settles a gem with `amount` of `asset` that `payer` approved to this
-/// factory. `amount` must be exactly the cost, and `data` must be empty. The PayNote pool is
-/// the usual `payer`, and any caller may be one. The factory takes the amount and deposits
-/// it into the reserve vault.
-pub fn settle_with_paynote(
-    storage: &StorageHandle<'_>,
-    payer: Address,
-    gem_id: U256,
-    (asset, amount): (Address, U256),
-    data: &[u8],
-) -> Result<()> {
-    settlement::require_no_data(data)?;
-    let gem = load_view(storage, gem_id)?;
-    require_settleable(storage, &gem)?;
-    settlement::quote(storage, asset, currencies(&gem), &settlement_cost(&gem))?
-        .require_exact(amount)?;
-    storage.clone().with_checkpoint(|| {
-        // Settle before the payment, as `settle_gem` does.
-        let (item, group) =
-            gem_api::load_pair(storage, gem_id)?.ok_or(GemFactoryError::GemNotFound)?;
-        gem_api::record_settled(storage, item, group)?;
-        settlement::collect_approved(storage, GEM_FACTORY_ADDRESS, payer, asset, amount)?;
-        GemContract::new(storage.clone()).emit(GemSettled {
-            gemId: gem_id,
-            owner: gem.item.owner,
-            issuanceCurrency: gem.item.issuance_currency,
-            referenceCurrency: gem.item.reference_currency,
-            asset,
-            amountMinor: amount,
         })
     })
 }

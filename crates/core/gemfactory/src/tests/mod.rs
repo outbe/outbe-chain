@@ -88,9 +88,8 @@ fn stub_settlement_asset(
         word(iso_code),
     );
     storage.stub_sub_call_at_selector(asset, IERC20::decimalsCall::SELECTOR, word(decimals));
-    let cap = alloy_primitives::Bytes::from(amount_cap().to_be_bytes::<32>().to_vec());
-    storage.stub_sub_call_at_selector(asset, IERC20::balanceOfCall::SELECTOR, cap.clone());
-    storage.stub_sub_call_at_selector(asset, IERC20::allowanceCall::SELECTOR, cap);
+    // The factory reads its own balance around the payment it takes.
+    storage.track_erc20(asset);
 }
 
 /// A cap above every quoted cost that the stubbed allowance and balance cover.

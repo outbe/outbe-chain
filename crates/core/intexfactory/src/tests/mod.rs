@@ -105,12 +105,9 @@ fn amount_cap() -> U256 {
     U256::from(u128::MAX)
 }
 
-/// Stub the payer's allowance and balance of `asset` at [`amount_cap`].
+/// Tracks the balances of `asset`: the factory reads its own around the payment it takes.
 fn fund_payer(storage: &mut HashMapStorageProvider, asset: Address) {
-    use crate::sol_ext::IERC20;
-    let cap = alloy_primitives::Bytes::from(amount_cap().to_be_bytes::<32>().to_vec());
-    storage.stub_sub_call_at_selector(asset, IERC20::balanceOfCall::SELECTOR, cap.clone());
-    storage.stub_sub_call_at_selector(asset, IERC20::allowanceCall::SELECTOR, cap);
+    storage.track_erc20(asset);
 }
 
 fn settlement_asset() -> Address {

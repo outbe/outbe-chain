@@ -232,35 +232,16 @@ pub fn settle_intex(
         pricing::currencies(&series),
         &pricing::settlement_cost(&series, held.units),
     )?;
-    settlement::require_funds(storage, payer, asset, amount_cap_minor)?;
     quote.require_within_cap(amount_cap_minor)?;
     settle_units(storage, &held, &series, || {
-        settlement::collect(storage, payer, asset, quote.payment_minor)?;
+        settlement::collect(
+            storage,
+            INTEX_FACTORY_ADDRESS,
+            payer,
+            asset,
+            quote.payment_minor,
+        )?;
         Ok((asset, quote.payment_minor))
-    })
-}
-
-/// `settleWithPayNote`: settle with `amount` of `asset` that `payer` approved to this
-/// factory. `amount` must be exactly the cost. The PayNote pool is the usual `payer`, and
-/// any caller may be one. The settled units stay with `owner`. The factory takes the
-/// amount and deposits it into the reserve vault.
-pub fn settle_with_paynote(
-    storage: &StorageHandle<'_>,
-    payer: Address,
-    held: OwnerUnits,
-    (asset, amount): (Address, U256),
-) -> Result<()> {
-    let series = load_settleable(storage, &held)?;
-    settlement::quote(
-        storage,
-        asset,
-        pricing::currencies(&series),
-        &pricing::settlement_cost(&series, held.units),
-    )?
-    .require_exact(amount)?;
-    settle_units(storage, &held, &series, || {
-        settlement::collect_approved(storage, INTEX_FACTORY_ADDRESS, payer, asset, amount)?;
-        Ok((asset, amount))
     })
 }
 

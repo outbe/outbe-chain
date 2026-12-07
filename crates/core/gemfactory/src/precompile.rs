@@ -52,19 +52,17 @@ pub fn dispatch(
                     },
                 )
             }),
-            settleGem(c) => mutate_void(&storage, c, caller, |sender, c| {
+            settle(c) => mutate_void(&storage, c, caller, |sender, c| {
+                outbe_vaultrouter::settlement::require_no_data(&c.data)?;
                 runtime::settle_gem(
                     &storage,
-                    c.gemId,
+                    c.id,
                     SettlementPayment {
                         payer: sender,
                         asset: c.asset,
                     },
                     c.amountCapMinor,
                 )
-            }),
-            settleWithPayNote(c) => mutate_void(&storage, c, caller, |sender, c| {
-                runtime::settle_with_paynote(&storage, sender, c.id, (c.asset, c.amount), &c.data)
             }),
             supportsInterface(c) => view(c, |c| {
                 Ok(outbe_vaultrouter::settlement::supports_settlement_interface(c.interfaceId.0))

@@ -102,30 +102,23 @@ interface INodFactory {
         bytes calldata signature
     ) external returns (uint256 nodId);
 
-    /// @notice Settle an uncalled Nod, or a called one at or before its settlement
-    /// deadline, in ERC20 base units of `asset`. Any caller may pay. The Nod stays
-    /// with its owner. Approve the VaultRouter for `amountCapMinor` first.
+    /// @notice `ISettlementReceiver`: settle an uncalled Nod, or a called one at or
+    /// before its settlement deadline, in ERC20 base units of `asset`. Any caller may
+    /// pay, and the PayNote pool pays with a note through `IPayNote.settle`. The Nod
+    /// stays with its owner. Approve this factory for `amountCapMinor` first. The
+    /// factory takes the cost from the caller and deposits it into the reserve vault
+    /// of the asset.
     /// The asset must have a reserve vault and report the Nod's reference or
     /// issuance ISO 4217 code. Issuance-currency payment converts the
     /// reference-currency entry cost at the COEN cross rate of the trailing VWAP
     /// snapshot required at this block.
-    /// @param amountCapMinor The most the payer pays, in `asset` units. A payer whose
-    /// allowance or balance is below it reverts `InsufficientFunds`; a cost above
-    /// it reverts `CostAboveCap`. The call takes only the cost.
-    function settleNod(uint256 nodId, address asset, uint256 amountCapMinor) external;
-
-    /// @notice `IPayNoteSettlementReceiver`: pay an uncalled Nod, or a called one at or
-    /// before its settlement deadline, with `amount` of `asset` that the caller
-    /// approved to this factory. The PayNote pool calls it from `IPayNote.settle`. The
-    /// Nod stays with its owner. The factory takes `amount` from the caller and
-    /// deposits it into the reserve vault of the asset.
     /// @param id The Nod.
-    /// @param asset A token the Nod accepts on either currency rail.
-    /// @param amount Must be exactly the cost; any other amount reverts `CostMismatch`.
+    /// @param amountCapMinor The most the payer pays, in `asset` units. A cost above
+    /// it reverts `CostAboveCap`. The call takes only the cost.
     /// @param data Must be empty.
-    function settleWithPayNote(uint256 id, address asset, uint256 amount, bytes calldata data) external;
+    function settle(uint256 id, address asset, uint256 amountCapMinor, bytes calldata data) external;
 
-    /// @notice ERC-165. True for ERC-165 itself and for `IPayNoteSettlementReceiver`.
+    /// @notice ERC-165. True for ERC-165 itself and for `ISettlementReceiver`.
     function supportsInterface(bytes4 interfaceId) external view returns (bool);
 
     /// @notice What settling `nodId` with `asset` costs, and which of the Nod's

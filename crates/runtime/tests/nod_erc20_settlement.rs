@@ -2,8 +2,8 @@
 #[path = "support/factory_erc20_settlement.rs"]
 mod settlement;
 
-use alloy_primitives::{Address, Bytes, B256, U256};
-use alloy_sol_types::{SolCall, SolEvent};
+use alloy_primitives::{Address, B256, U256};
+use alloy_sol_types::SolEvent;
 use outbe_gratis::enclave_client::test_enclave;
 use outbe_gratis::GratisOp;
 use outbe_gratis::{derive_account_keys, modify_mac};
@@ -13,7 +13,7 @@ use outbe_primitives::{
     chain::CHAIN_ID,
     storage::{StorageHandle, SubCallStatus},
 };
-use outbe_system_common::addresses::{NOD_ADDRESS, NOD_FACTORY_ADDRESS, VAULT_ROUTER_ADDRESS};
+use outbe_system_common::addresses::{NOD_ADDRESS, NOD_FACTORY_ADDRESS};
 use outbe_vaultrouter::precompile::IVaultRouter::StablecoinSource;
 use settlement::{Quote, Rail, World, ASSET, FACTORY_FLOAT, OWNER, THIRD_PARTY};
 
@@ -83,16 +83,6 @@ impl Rail for Nod {
         }
     }
 
-    fn settle_call(self, id: U256, cost: U256) -> Bytes {
-        INodFactory::settleNodCall {
-            nodId: id,
-            asset: ASSET,
-            amountCapMinor: cost,
-        }
-        .abi_encode()
-        .into()
-    }
-
     fn assert_settled(self, world: &World<Self>) {
         let settled: Vec<_> = world
             .evm
@@ -140,8 +130,13 @@ fn payment_failures_restore_balances_allowances_and_logs() {
 }
 
 #[test]
-fn a_payer_that_approved_only_the_factory_fails() {
-    settlement::a_payer_that_approved_only_the_factory_fails(NOD);
+fn a_cap_above_the_cost_takes_only_the_cost() {
+    settlement::a_cap_above_the_cost_takes_only_the_cost(NOD);
+}
+
+#[test]
+fn a_payer_that_approved_only_the_vault_router_fails() {
+    settlement::a_payer_that_approved_only_the_vault_router_fails(NOD);
 }
 
 #[test]
@@ -231,7 +226,7 @@ fn insufficient_allowance_and_balance_revert_without_payment() {
             payer,
             ASSET,
             settlement::IFixture::approveCall {
-                spender: VAULT_ROUTER_ADDRESS,
+                spender: NOD_FACTORY_ADDRESS,
                 amount: allowance,
             },
         );

@@ -168,29 +168,22 @@ interface ICredisFactory {
     /// command is the collateral, as native COEN: it must be exactly `collateralMinor` of
     /// the reservation. The Credis module holds it as the collateral of the Credis.
     function issueCredis(uint256 credisReservationId) external payable returns (uint256 credisId, uint256 amountMinor);
-    /// Any payer may repay. Freed collateral goes to the owner as native COEN.
-    /// The payer approves the VaultRouter for the repayment first. `asset` zero pays in the
+    /// `ISettlementReceiver`: repay Credis `id`. Any payer may repay, and the PayNote pool
+    /// repays with a note through `IPayNote.settle`. The payer approves this factory for the
+    /// repayment first. The factory takes the accrued fee plus as much of the outstanding
+    /// amount as `amountCapMinor` covers, and deposits it into the reserve vault of the
+    /// asset. Freed collateral goes to the owner as native COEN. `asset` zero pays in the
     /// asset of the Credis. Another registered asset of the issuance currency is allowed only
     /// while the asset of the Credis has no vault, at par. `amountCapMinor` is in the units of
-    /// the Credis asset. The full settlement deletes the Credis and fails in its issue block.
-    function settleCredis(uint256 credisId, address asset, uint256 amountCapMinor)
-        external
-        returns (uint256 settledAmountMinor, uint256 settledFeeMinor);
-    /// `IPayNoteSettlementReceiver`: settle Credis `id` with `amount` of `asset` that the
-    /// caller approved to this factory. The PayNote pool calls it from `IPayNote.settle`.
-    /// `asset` must be the asset of the Credis and `data` must be empty. `amount` must be
-    /// exactly what the settlement takes: the accrued fee plus a part of the outstanding
-    /// amount, or `payoffMinor` of `quoteSettlement` for the full settlement. Any other
-    /// amount reverts `CostMismatch`. The factory takes `amount` from the caller and
-    /// deposits it into the reserve vault of the asset. Freed collateral goes to the owner
-    /// as native COEN. `CredisSettled` carries the settled amount and fee.
-    function settleWithPayNote(uint256 id, address asset, uint256 amount, bytes calldata data) external;
+    /// the Credis asset. `data` must be empty. The full settlement deletes the Credis and
+    /// fails in its issue block. `ICredis.CredisSettled` carries the settled amount and fee.
+    function settle(uint256 id, address asset, uint256 amountCapMinor, bytes calldata data) external;
     /// What paying the Credis off now takes: `payoffMinor` is its outstanding amount plus
     /// `feeMinor`, the fee accrued since the last settlement. `feeMinor` is also the smallest
-    /// amount `settleCredis` takes. Both are zero once it is Forfeited by its deadline; a full
+    /// amount `settle` takes. Both are zero once it is Forfeited by its deadline; a full
     /// settlement or a forfeit deletes the Credis, and then the read reverts. Fee
     /// grows by whole days, so a payment landing a day later needs that day more;
-    /// `settleCredis` takes only what is owed, so paying more is safe.
+    /// `settle` takes only what is owed, so paying more is safe.
     function quoteSettlement(uint256 credisId) external view returns (uint256 payoffMinor, uint256 feeMinor);
 
     /// @notice How close a right is to its group's call. The window ends at the last

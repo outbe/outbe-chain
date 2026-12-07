@@ -860,22 +860,6 @@
   },
   {
     "type": "error",
-    "name": "CostMismatch",
-    "inputs": [
-      {
-        "name": "paid",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "required",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ]
-  },
-  {
-    "type": "error",
     "name": "CurrencyMismatch",
     "inputs": [
       {
@@ -888,11 +872,6 @@
   {
     "type": "error",
     "name": "IndexOutOfBounds",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "InsufficientFunds",
     "inputs": []
   },
   {

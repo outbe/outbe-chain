@@ -22,7 +22,7 @@
 //! A **settlement** is `IPayNote.settle`. The proof binds a receiver contract, an
 //! entity id and extra data through [`api::settle_context`]. The pool approves
 //! the receiver for the spent amount and calls its
-//! `IPayNoteSettlementReceiver.settleWithPayNote`. The receiver pulls the amount
+//! `ISettlementReceiver.settle`. The receiver pulls the amount
 //! and settles the entity, or reverts the whole spend. Any contract that answers
 //! the ERC-165 probe for that interface can be a receiver.
 //!
