@@ -4,7 +4,7 @@
 use alloy_primitives::{Bytes, B256, U256};
 use alloy_sol_types::SolCall;
 use outbe_core_common::addresses::INTEX_AUCTION_TARGET_ROUTER_ADDRESS;
-use outbe_primitives::error::{PassFailure, Result};
+use outbe_primitives::error::{PassFailure, PrecompileError, Result};
 use outbe_primitives::storage::hashmap::HashMapStorageProvider;
 use outbe_primitives::storage::StorageHandle;
 use outbe_system_common::addresses::CROSSCHAIN_BRIDGE_ADDRESS;
@@ -122,6 +122,25 @@ fn a_send_without_its_gas_reserve_fails_instead_of_reporting() {
     storage.set_gas_limit(SEND_GAS_RESERVE - 1);
     let error = send(&mut storage, &[97]).unwrap_err();
     assert_eq!(error.pass_failure(), PassFailure::Stop);
+    assert!(storage.sub_call_inputs().is_empty());
+}
+
+#[test]
+fn a_cycle_task_without_its_gas_reserve_stays_pending() {
+    let mut storage = provider(&[(97, TargetMode::Series)]);
+    storage.stub_sub_call_at(CROSSCHAIN_BRIDGE_ADDRESS, message_id());
+    storage.set_gas_limit(10 * SEND_GAS_RESERVE);
+    storage.enable_production_storage_gas_metering();
+    let error = StorageHandle::enter(&mut storage, |s| {
+        s.with_trigger_budget(SEND_GAS_RESERVE - 1, || {
+            send_to(&s, &[97], MESSAGE_GAS, &payload(), |_| Ok(()))
+        })
+    })
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        PrecompileError::TriggerBudgetExceeded { .. }
+    ));
     assert!(storage.sub_call_inputs().is_empty());
 }
 

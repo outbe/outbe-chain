@@ -56,12 +56,7 @@ pub fn send_to(
 ) -> Result<()> {
     let active = crate::targets::series_target_chains(storage)?;
     for &chain_id in chains.iter().filter(|chain_id| active.contains(chain_id)) {
-        if storage
-            .metered_gas_remaining()?
-            .is_some_and(|left| left < SEND_GAS_RESERVE)
-        {
-            return Err(PrecompileError::OutOfGas);
-        }
+        require_reserve(storage)?;
         let outcome =
             match storage.with_checkpoint(|| send(storage, chain_id, message_gas, payload)) {
                 Ok(message_id) => Outcome::Sent {
@@ -75,6 +70,25 @@ pub fn send_to(
                 Err(error) => return Err(error),
             };
         on_outcome(outcome)?;
+    }
+    Ok(())
+}
+
+/// A Cycle task short of the reserve stays pending; any other caller fails.
+fn require_reserve(storage: &StorageHandle<'_>) -> Result<()> {
+    if let Some(left) = storage.trigger_budget_remaining()? {
+        if left < SEND_GAS_RESERVE {
+            return Err(PrecompileError::TriggerBudgetExceeded {
+                consumed_gas: SEND_GAS_RESERVE,
+                budget_gas: left,
+            });
+        }
+    }
+    if storage
+        .metered_gas_remaining()?
+        .is_some_and(|left| left < SEND_GAS_RESERVE)
+    {
+        return Err(PrecompileError::OutOfGas);
     }
     Ok(())
 }
