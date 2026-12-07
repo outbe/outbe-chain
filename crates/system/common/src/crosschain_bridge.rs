@@ -1,8 +1,5 @@
-//! Owner calls through CrosschainBridge (`CROSSCHAIN_BRIDGE_ADDRESS`), the owner of every
-//! multi-chain contract. Node code calls these functions directly. Each one calls the bridge,
-//! so the bridge runs the call in its own frame and the callee sees the bridge as
-//! `msg.sender`. The bridge admits the call only when the frame of the caller is in its
-//! allowed-caller list.
+//! Owner calls through CrosschainBridge (`CROSSCHAIN_BRIDGE_ADDRESS`): node code encodes them
+//! here, and the bridge decodes them with the same ABI.
 
 use alloy_primitives::{Address, Bytes, B256, U256};
 use alloy_sol_types::{sol, SolCall};
@@ -12,7 +9,6 @@ use outbe_primitives::storage::StorageHandle;
 use crate::addresses::CROSSCHAIN_BRIDGE_ADDRESS;
 
 sol! {
-    #![sol(extra_derives(Debug, PartialEq))]
     interface ICrosschainBridgeOwnerCalls {
         /// One owner call.
         struct Call {
