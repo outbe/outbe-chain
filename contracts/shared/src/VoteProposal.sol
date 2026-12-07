@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {Script} from "forge-std/Script.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
+import {DeployScript} from "@shared/DeployScript.sol";
 
 /// @dev Builds one `upgradeContracts` payload of the Update vote from the upgrades recorded on each
 ///      chain. Env: `EXECUTION_DELAY_BLOCKS` (at least 50).
-abstract contract VoteProposal is Script {
+abstract contract VoteProposal is DeployScript {
     error DeployerOwns(address proxy);
 
     string[] internal entries;

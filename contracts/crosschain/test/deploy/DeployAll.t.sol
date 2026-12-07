@@ -9,8 +9,8 @@ import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
 import {LayerZeroGatewayAdapter} from "src/adapters/LayerZeroGatewayAdapter.sol";
 import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
 import {DeployAll} from "script/DeployAll.s.sol";
-import {EndpointV2Mock} from "./mocks/MockLayerZeroEndpoint.sol";
-import {MockHyperlaneMailbox} from "./mocks/MockHyperlaneMailbox.sol";
+import {EndpointV2Mock} from "../mocks/MockLayerZeroEndpoint.sol";
+import {MockHyperlaneMailbox} from "../mocks/MockHyperlaneMailbox.sol";
 
 /// @dev The deploy gives the hub and both adapters their owner, delegate and remotes at initialize,
 ///      a second run keeps them, and the read-back holds.
@@ -52,6 +52,16 @@ contract DeployAllTest is Test {
             bytes32(uint256(uint160(hub.hl))),
             "own chain router"
         );
+    }
+
+    /// @dev PredictAddresses prints what the deploy prints.
+    function test_Predict_MatchesTheDeploy() public {
+        DeployAll.Hub memory hub = script.deployHub(factory, SALT, address(script), c);
+        DeployAll.Hub memory predicted = script.addresses(factory, SALT, address(script));
+
+        assertEq(predicted.bridge, hub.bridge, "bridge");
+        assertEq(predicted.hl, hub.hl, "Hyperlane adapter");
+        assertEq(predicted.lz, hub.lz, "LayerZero adapter");
     }
 
     function test_Deploy_SecondRunKeepsTheHub() public {

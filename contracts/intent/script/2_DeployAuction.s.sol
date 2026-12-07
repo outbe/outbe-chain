@@ -4,6 +4,7 @@ pragma solidity 0.8.30;
 import {Script} from "forge-std/Script.sol";
 
 import {Create3Factory} from "@shared/Create3Factory.sol";
+import {Create3Label} from "@shared/Create3Label.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
 import {IntentAuction} from "../src/IntentAuction.sol";
 import {IntentCreate3} from "./IntentCreate3.sol";
@@ -34,13 +35,13 @@ contract DeployAuction is Script {
         address owner,
         AuctionSettings memory settings
     ) public returns (address auction) {
-        auction = IntentCreate3.predict(factory, deployer, IntentCreate3.AUCTION, salt);
+        auction = Create3Label.predict(factory, deployer, IntentCreate3.AUCTION, salt);
         if (auction.code.length == 0) {
             Create3Proxy.deploy(
                 Create3Factory(factory),
-                IntentCreate3.salt(IntentCreate3.AUCTION, salt),
+                Create3Label.salt(IntentCreate3.AUCTION, salt),
                 // The IntentRouter comes later at its CREATE3 address. The auction takes it now.
-                address(new IntentAuction(IntentCreate3.predict(factory, deployer, IntentCreate3.ROUTER, salt))),
+                address(new IntentAuction(Create3Label.predict(factory, deployer, IntentCreate3.ROUTER, salt))),
                 abi.encodeCall(
                     IntentAuction.initialize,
                     (owner, settings.commitPeriod, settings.revealPeriod, settings.maxQuotesPerOrder)

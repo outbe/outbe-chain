@@ -58,18 +58,25 @@ impl Relay {
     }
 
     /// The entry of a running domain for the relayers.
-    fn chain(&self, origin: &Origin, config: &OriginConfig, ism: Address) -> Result<Arc<Chain>> {
+    fn chain(
+        &self,
+        origin: &Origin,
+        config: &OriginConfig,
+        d: &ControllerDomain,
+    ) -> Result<Arc<Chain>> {
         let providers = dedup_urls(&config.rpc_urls)
             .iter()
             .map(|url| connect(url))
             .collect::<Result<_>>()?;
-        Ok(Arc::new(Chain::new(
+        let mut chain = Chain::new(
             origin.clone(),
             providers,
             config.reorg_period,
-            ism,
+            d.ism,
             origin.domain == self.outbe_domain,
-        )))
+        );
+        chain.relay = d.relay;
+        Ok(Arc::new(chain))
     }
 }
 
@@ -131,6 +138,13 @@ impl Daemon {
                 error!(domain = d.domain, "{message}");
                 relay.chains.retain(|domain| domain != d.domain);
                 self.health.set_relay_error(d.domain, message);
+            }
+            // A domain that is removed and added again can get a new
+            // HyperlaneRelay.
+            if let Some(chain) = relay.chains.get(d.domain).filter(|c| c.relay != d.relay) {
+                info!(domain = d.domain, relay = ?d.relay, "relayByDomain changed");
+                let config = self.origin_config(d.domain)?;
+                relay.chains.insert(relay.chain(&chain.origin, config, d)?);
             }
             match domains.get_mut(&d.domain) {
                 Some(Domain::Running { hook, .. }) if *hook != d.hook => {
@@ -201,7 +215,7 @@ impl Daemon {
         let origin = check_origin(d, config).await?;
         // The relayer reads the storage locations from the new contract.
         let relay = &self.relay;
-        relay.chains.insert(relay.chain(&origin, config, d.ism)?);
+        relay.chains.insert(relay.chain(&origin, config, d)?);
         Ok(self.spawn_announce(origin, config))
     }
 
@@ -239,7 +253,7 @@ impl Daemon {
         let wake = ws_wake(config, origin.hook, &mut tasks);
         tasks.spawn(signer.clone().run(config.clone(), wake));
         let relay = &self.relay;
-        relay.chains.insert(relay.chain(&origin, config, d.ism)?);
+        relay.chains.insert(relay.chain(&origin, config, d)?);
         let relayer = Relayer {
             origin: origin.clone(),
             store: self.store.clone(),
@@ -340,6 +354,7 @@ mod tests {
             IHyperlaneController::hookByDomainCall::SELECTOR => hook.abi_encode(),
             IHyperlaneController::validatorAnnounceByDomainCall::SELECTOR => va.abi_encode(),
             IHyperlaneController::ismByDomainCall::SELECTOR => ism.abi_encode(),
+            IHyperlaneController::relayByDomainCall::SELECTOR => Address::ZERO.abi_encode(),
             IHyperlaneController::hyperlaneSignerCall::SELECTOR => Address::ZERO.abi_encode(),
             IHyperlaneController::submittedIndexCall::SELECTOR
             | IHyperlaneController::targetIndexCall::SELECTOR

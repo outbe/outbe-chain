@@ -10,8 +10,24 @@ import {ERC20Router} from "../../src/ERC20Router.sol";
 import {USDT} from "../../src/canonical/USDT.sol";
 import {PrepareUpgrade} from "../../script/PrepareUpgrade.s.sol";
 
-/// @dev The test sets the source commit itself, so parallel tests share no env value that differs.
+/// @dev The test sets the factory, the salt and the source commit itself, so parallel tests share no env value.
 contract PrepareUpgradeHarness is PrepareUpgrade {
+    address internal create3;
+    string internal salt;
+
+    function setCreate3(address create3_, string memory salt_) external {
+        create3 = create3_;
+        salt = salt_;
+    }
+
+    function create3Factory() public view override returns (address) {
+        return create3;
+    }
+
+    function saltVersion() public view override returns (string memory) {
+        return salt;
+    }
+
     string internal commit;
 
     function setSourceCommit(string memory commit_) external {
@@ -44,8 +60,7 @@ contract PrepareUpgradeTest is Test {
         factory = new Create3Factory();
         deployer = vm.addr(PK);
         usdt = address(new USDT());
-        vm.setEnv("CREATE3_FACTORY_ADDRESS", vm.toString(address(factory)));
-        vm.setEnv("CONTRACT_SALT", SALT);
+        script.setCreate3(address(factory), SALT);
 
         // Only the USDT route has a bridge here.
         address impl = address(new ERC20Router(usdt, HUB, ERC20Router.TokenBridgeMode.LockUnlock));

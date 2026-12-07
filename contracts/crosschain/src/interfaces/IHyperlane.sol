@@ -55,14 +55,6 @@ interface IMailbox {
     /// @dev The ISM that verifies messages for `recipient`.
     function recipientIsm(address recipient) external view returns (address);
 
-    /// @dev The account that called {process} for the message. Zero when the message was not
-    /// processed.
-    function processor(bytes32 messageId) external view returns (address);
-
-    /// @dev The block number of the {process} call for the message. Zero when the message was not
-    /// processed.
-    function processedAt(bytes32 messageId) external view returns (uint48);
-
     /// @dev Verifies `message` with the recipient ISM and delivers it to the recipient.
     function process(bytes calldata metadata, bytes calldata message) external payable;
 
@@ -113,9 +105,24 @@ interface IAggregationHook {
     function hooks(bytes calldata message) external view returns (address[] memory);
 }
 
-/// @dev The payment event of the InterchainGasPaymaster.
+/// @dev The payment event and the claim of the InterchainGasPaymaster.
 interface IInterchainGasPaymaster {
     event GasPayment(bytes32 indexed messageId, uint32 indexed destinationDomain, uint256 gasAmount, uint256 payment);
+
+    /// @dev Sends the balance of the IGP to its beneficiary. Every account can call it.
+    function claim() external;
+}
+
+/// @dev The delivery contract of the relayers of Outbe: see `HyperlaneRelay`.
+interface IHyperlaneRelay {
+    /// @dev `relayer` delivered the message `id`.
+    event Delivered(bytes32 indexed id, address indexed relayer);
+
+    /// @dev `relayer` tried to deliver the message `id`, and the Mailbox call reverted.
+    event Failed(bytes32 indexed id, address indexed relayer);
+
+    /// @dev Delivers `messages` to the Mailbox, each one with its `metadata`.
+    function deliver(bytes[] calldata metadata, bytes[] calldata messages) external;
 }
 
 /// @dev The ISM views that a relayer reads on the destination chain.

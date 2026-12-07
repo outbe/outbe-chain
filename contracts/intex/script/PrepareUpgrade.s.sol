@@ -8,7 +8,6 @@ import {IntexNFT1155Router} from "@contracts/shared/IntexNFT1155Router.sol";
 import {EscrowAdapter} from "@contracts/target/EscrowAdapter.sol";
 import {IntexAuction} from "@contracts/target/IntexAuction.sol";
 import {IntexAuctionTargetRouter} from "@contracts/target/IntexAuctionTargetRouter.sol";
-import {IntexCreate3} from "./IntexCreate3.sol";
 import {IntexScript} from "./IntexScript.sol";
 
 /// @dev Prepares an upgrade of the five Intex proxies on every chain of the stack (see
@@ -17,11 +16,11 @@ import {IntexScript} from "./IntexScript.sol";
 ///
 /// Env: the UpgradeProposal ones, `CREATE3_FACTORY_ADDRESS` and `CONTRACT_SALT`.
 contract PrepareUpgrade is IntexScript, UpgradeProposal {
-    function _proxies(address deployer) internal view override returns (address[] memory proxies) {
-        address[5] memory stackProxies = IntexCreate3.proxies(stack(deployer));
-        proxies = new address[](stackProxies.length);
+    function _proxies(address deployer) internal view override returns (address[] memory list) {
+        address[5] memory stackProxies = proxies(addresses(create3Factory(), saltVersion(), deployer));
+        list = new address[](stackProxies.length);
         for (uint256 i = 0; i < stackProxies.length; i++) {
-            proxies[i] = stackProxies[i];
+            list[i] = stackProxies[i];
         }
     }
 

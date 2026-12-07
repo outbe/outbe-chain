@@ -28,6 +28,7 @@ interface IHyperlaneController {
     error IsmLengthMismatch();
     error HookLengthMismatch();
     error ValidatorAnnounceLengthMismatch();
+    error RelayLengthMismatch();
     error UnknownHook(uint32 domain);
     error NotActiveValidator(address caller);
     error NotSystemTransaction(address caller);
@@ -56,6 +57,9 @@ interface IHyperlaneController {
         uint32 indexed chainId, address indexed ism, address hook, address validatorAnnounce, address icaRouter
     );
     event HyperlaneChainRemoved(uint32 indexed chainId);
+    /// The HyperlaneRelay of a chain. The relayers send every delivery to that chain through it.
+    /// Zero: the chain has no relay, and the relayers do not deliver to it.
+    event HyperlaneRelaySet(uint32 indexed chainId, address indexed relay);
     event HyperlaneSignerSet(address indexed validator, address indexed signer);
     event CheckpointSubmitted(address indexed validator, uint32 indexed chainId, uint32 index);
     event TargetCheckpointSubmitted(address indexed validator, uint32 indexed chainId, uint32 index, bytes32 root);
@@ -82,11 +86,12 @@ interface IHyperlaneController {
     /// error.
     event LivenessCheckFailed(bytes errorData);
 
-    /// One-shot bootstrap. `domains[i] -> (isms[i], hooks[i], validatorAnnounces[i])`
+    /// One-shot bootstrap. `domains[i] -> (isms[i], hooks[i], validatorAnnounces[i], relays[i])`
     /// must include the Outbe domain (= chain id). `hooks` are the MerkleTreeHook
     /// addresses whose checkpoints the validators sign. `validatorAnnounces` are
     /// the ValidatorAnnounce contracts where validators publish the location of
-    /// their signed checkpoints for that domain.
+    /// their signed checkpoints for that domain. `relays` are the HyperlaneRelay
+    /// contracts that take the deliveries to that domain.
     /// Caller must be the deployer (seeded in genesis) and the current owner of the Outbe
     /// ISM (the deployer that staged `transferOwnership` to `CROSSCHAIN_BRIDGE`).
     /// `CROSSCHAIN_BRIDGE` accepts that pending ownership, and must already own
@@ -96,7 +101,8 @@ interface IHyperlaneController {
         uint32[] calldata domains,
         address[] calldata isms,
         address[] calldata hooks,
-        address[] calldata validatorAnnounces
+        address[] calldata validatorAnnounces,
+        address[] calldata relays
     ) external;
 
     /// Registers the key this validator signs Hyperlane checkpoints with, when
@@ -162,6 +168,9 @@ interface IHyperlaneController {
 
     /// MerkleTreeHook for `domain`, or zero when not configured.
     function hookByDomain(uint32 domain) external view returns (address);
+
+    /// HyperlaneRelay on the chain of `domain`, or zero when the chain has none.
+    function relayByDomain(uint32 domain) external view returns (address);
 
     /// ValidatorAnnounce on the chain of `domain`, or zero when not configured.
     function validatorAnnounceByDomain(uint32 domain) external view returns (address);

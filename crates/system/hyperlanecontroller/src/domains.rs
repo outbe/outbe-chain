@@ -18,6 +18,18 @@ use crate::runtime::{call, call_local, call_remote, validate_validators};
 use crate::schema::HyperlaneControllerContract;
 use crate::sol_ext::{IHyperlaneRouter, IStorageMultisigIsm};
 
+/// The contracts of one domain that the controller stores.
+#[derive(Clone, Copy, Debug)]
+pub struct DomainContracts {
+    /// The multisig ISM that the controller owns.
+    pub ism: Address,
+    /// The MerkleTreeHook whose checkpoints the validators sign.
+    pub hook: Address,
+    pub validator_announce: Address,
+    /// The HyperlaneRelay that takes the deliveries to the domain.
+    pub relay: Address,
+}
+
 impl HyperlaneControllerContract<'_> {
     /// Enrolls the ICA router of `domain` on the Outbe ICA router, so that a
     /// remote call can reach that chain. The router keeps the first
@@ -117,11 +129,10 @@ impl HyperlaneControllerContract<'_> {
     pub fn add_domain(
         &mut self,
         domain: u32,
-        ism: Address,
-        hook: Address,
-        validator_announce: Address,
+        contracts: DomainContracts,
         ica_router: Address,
     ) -> Result<()> {
+        let ism = contracts.ism;
         self.require_initialized()?;
         self.require_remote_domain(domain)?;
         let (validators, threshold) = self.current_validators()?;
@@ -133,7 +144,7 @@ impl HyperlaneControllerContract<'_> {
         .abi_encode();
         let storage = self.storage.clone();
         storage.with_checkpoint(|| {
-            self.write_domain(domain, ism, hook, validator_announce, ica_router)?;
+            self.write_domain(domain, contracts, ica_router)?;
             call_remote(
                 &self.storage,
                 domain,
@@ -160,6 +171,7 @@ impl HyperlaneControllerContract<'_> {
             self.ism_by_domain.clear(&domain)?;
             self.hook_by_domain.clear(&domain)?;
             self.validator_announce_by_domain.clear(&domain)?;
+            self.relay_by_domain.clear(&domain)?;
             self.clear_liveness(domain)?;
             let remaining: Vec<u32> = self
                 .domains
@@ -191,15 +203,19 @@ impl HyperlaneControllerContract<'_> {
     pub(crate) fn write_domain(
         &mut self,
         domain: u32,
-        ism: Address,
-        hook: Address,
-        validator_announce: Address,
+        contracts: DomainContracts,
         ica_router: Address,
     ) -> Result<()> {
+        let DomainContracts {
+            ism,
+            hook,
+            validator_announce,
+            relay,
+        } = contracts;
         if domain == 0 {
             return Err(HyperlaneControllerError::InvalidDomain.into());
         }
-        if [ism, hook, validator_announce].contains(&Address::ZERO) {
+        if [ism, hook, validator_announce, relay].contains(&Address::ZERO) {
             return Err(HyperlaneControllerError::InvalidAddress.into());
         }
         if self.ism_by_domain.read(&domain)? == Address::ZERO {
@@ -209,12 +225,17 @@ impl HyperlaneControllerContract<'_> {
         self.hook_by_domain.write(&domain, hook)?;
         self.validator_announce_by_domain
             .write(&domain, validator_announce)?;
+        self.relay_by_domain.write(&domain, relay)?;
         self.emit(IHyperlaneController::HyperlaneChainAdded {
             chainId: domain,
             ism,
             hook,
             validatorAnnounce: validator_announce,
             icaRouter: ica_router,
+        })?;
+        self.emit(IHyperlaneController::HyperlaneRelaySet {
+            chainId: domain,
+            relay,
         })
     }
 }

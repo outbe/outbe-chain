@@ -176,7 +176,7 @@ fn check_page_shape(page_index: u16, total_pages: u16, bids: &[IntexAuctionBidDa
         );
     }
     // Checked here because clearing cannot recover from it: an unspellable code would
-    // otherwise surface as a day whose clearing reverts every block.
+    // otherwise fail the day at its clearing.
     if let Some(bad) = bids.iter().find(|bid| {
         SeriesId::currency_code(bid.issuance_currency).is_err()
             || SeriesId::currency_code(bid.reference_currency).is_err()
@@ -306,7 +306,8 @@ pub fn receive_bids_message(
         Err(error) if error.pass_failure() == PassFailure::Skip => {
             ignore(&mut contract, day, src_chain_id, IGNORED_CONFLICT)
         }
-        other => other,
+        Err(error) => Err(error),
+        Ok(()) => super::clearing_triggers::clear_on_last_bids(&storage, emission_day),
     }
 }
 

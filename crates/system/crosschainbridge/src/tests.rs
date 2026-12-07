@@ -133,6 +133,7 @@ fn initialize_call() -> Bytes {
         isms: vec![local_ism(), sepolia_ism(), bsc_ism()],
         hooks: vec![hook(1), hook(2), hook(3)],
         validatorAnnounces: vec![announce(1), announce(2), announce(3)],
+        relays: vec![announce(4), announce(5), announce(6)],
     }
     .abi_encode()
     .into()
