@@ -54,8 +54,7 @@ interface IIntexFactory {
     /// @param amountCapMinor The most the payer pays, in `asset` units. A payer whose
     ///        allowance or balance is below it reverts `InsufficientFunds`; a cost above
     ///        it reverts `CostAboveCap`. The call takes only the cost.
-    function settleIntex(uint256 intexId, address owner, uint256 units, address asset, uint256 amountCapMinor)
-        external;
+    function settleIntex(uint256 intexId, address owner, uint256 units, address asset, uint256 amountCapMinor) external;
 
     /// @notice What settling `units` of `intexId` with `asset` costs,
     ///         and which of the series' two currencies that asset settles on. Priced
