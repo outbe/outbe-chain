@@ -90,7 +90,6 @@ fn a_settled_unit_still_mines_after_the_call_deadline_while_unpaid_units_are_clo
             SettlementPayment {
                 payer: owner(),
                 asset: settlement_asset(),
-                snapshot_id: U256::ZERO,
             },
             amount_cap(),
         )

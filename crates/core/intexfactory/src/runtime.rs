@@ -213,7 +213,7 @@ pub struct OwnerUnits {
 }
 
 /// Settle paying the cost from `payer` in `asset` by ERC20 transfer. The settled
-/// units stay with `owner`. An issuance-currency payment must name the VWAP
+/// units stay with `owner`. An issuance-currency payment converts at the VWAP
 /// snapshot required at this block, and the cost must fit the payer's cap.
 pub fn settle_intex(
     storage: &StorageHandle<'_>,
@@ -226,11 +226,7 @@ pub fn settle_intex(
         owner,
         units,
     } = held;
-    let SettlementPayment {
-        payer,
-        asset,
-        snapshot_id,
-    } = payment;
+    let SettlementPayment { payer, asset } = payment;
     if owner.is_zero() || payer.is_zero() {
         return Err(IntexFactoryError::ZeroAddress.into());
     }
@@ -255,7 +251,6 @@ pub fn settle_intex(
         pricing::currencies(&series),
         &pricing::settlement_cost(&series, units),
     )?;
-    quote.require_snapshot(snapshot_id)?;
     settlement::require_funds(storage, payer, asset, amount_cap_minor)?;
     quote.require_within_cap(amount_cap_minor)?;
     storage.clone().with_checkpoint(|| {

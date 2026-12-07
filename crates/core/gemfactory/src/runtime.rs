@@ -346,24 +346,19 @@ pub fn issue_merchant_gem(
 }
 
 /// Settles a gem paying its cost from `payer` in `asset` by ERC20 transfer. Anyone
-/// may pay for a gem. It stays with its owner. An issuance-currency payment must
-/// name the VWAP snapshot required at this block, and the cost must fit the payer's cap.
+/// may pay for a gem. It stays with its owner. An issuance-currency payment converts
+/// at the VWAP snapshot required at this block, and the cost must fit the payer's cap.
 pub fn settle_gem(
     storage: &StorageHandle<'_>,
     gem_id: U256,
     payment: SettlementPayment,
     amount_cap_minor: U256,
 ) -> Result<()> {
-    let SettlementPayment {
-        payer,
-        asset,
-        snapshot_id,
-    } = payment;
+    let SettlementPayment { payer, asset } = payment;
     let gem = load_view(storage, gem_id)?;
     require_settleable(storage, &gem)?;
 
     let quote = settlement::quote(storage, asset, currencies(&gem), &settlement_cost(&gem))?;
-    quote.require_snapshot(snapshot_id)?;
     settlement::require_funds(storage, payer, asset, amount_cap_minor)?;
     quote.require_within_cap(amount_cap_minor)?;
     storage.clone().with_checkpoint(|| {

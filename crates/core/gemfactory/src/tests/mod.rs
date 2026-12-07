@@ -199,15 +199,11 @@ fn issue_at_live_rate(
 /// Pays `gem_id` by ERC20 at `asset`'s quote and returns what it quoted. The router
 /// does not run, so an admitted payment stops at its `depositFrom` and rolls back.
 fn admitted_at_quote(storage: &StorageHandle<'_>, gem_id: U256, asset: Address) -> (u16, U256) {
-    let (currency, amount, snapshot) = runtime::quote_settlement(storage, gem_id, asset).unwrap();
+    let (currency, amount, _) = runtime::quote_settlement(storage, gem_id, asset).unwrap();
     let res = runtime::settle_gem(
         storage,
         gem_id,
-        SettlementPayment {
-            payer: BOB,
-            asset,
-            snapshot_id: snapshot,
-        },
+        SettlementPayment { payer: BOB, asset },
         amount_cap(),
     );
     assert_eq!(

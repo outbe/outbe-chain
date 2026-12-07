@@ -85,13 +85,12 @@ impl Rail for Intex {
         }
     }
 
-    fn settle_call(self, _id: U256, snapshot_id: U256, cost: U256) -> Bytes {
+    fn settle_call(self, _id: U256, cost: U256) -> Bytes {
         IIntexFactory::settleIntexCall {
             intexId: outbe_intex::intex_id(SeriesId::from(FixedBytes(SERIES))),
             owner: OWNER,
             units: U256::from(UNITS),
             asset: ASSET,
-            snapshotId: snapshot_id,
             amountCapMinor: cost,
         }
         .abi_encode()
@@ -129,7 +128,7 @@ impl Rail for Intex {
 }
 
 #[test]
-fn an_issuance_currency_payment_moves_the_converted_cost_at_the_quoted_snapshot() {
+fn an_issuance_currency_payment_moves_the_converted_cost() {
     settlement::issuance_currency_payment_moves_the_converted_cost(Intex);
 }
 
