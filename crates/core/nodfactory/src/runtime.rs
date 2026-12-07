@@ -147,7 +147,7 @@ pub struct MineGratisRequest {
 }
 
 /// Pays an uncalled or called Nod's known cost in ERC20 base units of `asset`. An
-/// issuance-currency payment must name the VWAP snapshot required at this block, and
+/// issuance-currency payment converts at the VWAP snapshot required at this block, and
 /// the cost must fit the payer's cap.
 pub fn settle_nod(
     storage: &StorageHandle<'_>,
@@ -155,11 +155,7 @@ pub fn settle_nod(
     payment: SettlementPayment,
     amount_cap_minor: U256,
 ) -> Result<()> {
-    let SettlementPayment {
-        payer,
-        asset,
-        snapshot_id,
-    } = payment;
+    let SettlementPayment { payer, asset } = payment;
     let (item, group) = load_nod(storage, nod_id)?;
     if item.body().is_settled {
         return Err(NodFactoryError::NodAlreadySettled.into());
@@ -177,7 +173,6 @@ pub fn settle_nod(
         currencies(item.body()),
         &settlement_cost(item.body())?,
     )?;
-    quote.require_snapshot(snapshot_id)?;
     settlement::require_funds(storage, payer, asset, amount_cap_minor)?;
     quote.require_within_cap(amount_cap_minor)?;
     storage.clone().with_checkpoint(|| {

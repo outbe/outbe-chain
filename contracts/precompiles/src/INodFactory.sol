@@ -109,13 +109,10 @@ interface INodFactory {
     /// issuance ISO 4217 code. Issuance-currency payment converts the
     /// reference-currency entry cost at the COEN cross rate of the trailing VWAP
     /// snapshot required at this block.
-    /// @param snapshotId The snapshot `quoteSettlement` returned. An
-    /// issuance-currency payment naming any other snapshot reverts. Ignored on
-    /// the reference rail.
     /// @param amountCapMinor The most the payer pays, in `asset` units. A payer whose
     /// allowance or balance is below it reverts `InsufficientFunds`; a cost above
     /// it reverts `CostAboveCap`. The call takes only the cost.
-    function settleNod(uint256 nodId, address asset, uint256 snapshotId, uint256 amountCapMinor) external;
+    function settleNod(uint256 nodId, address asset, uint256 amountCapMinor) external;
 
     /// @notice What settling `nodId` with `asset` costs, and which of the Nod's
     /// two currencies that asset settles on. Only the Nod owner may call this

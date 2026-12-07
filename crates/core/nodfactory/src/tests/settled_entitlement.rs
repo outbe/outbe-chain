@@ -265,7 +265,6 @@ fn erc20_settlement_enforces_eligibility_before_payment_and_accepts_zero_cost() 
                 SettlementPayment {
                     payer: caller,
                     asset,
-                    snapshot_id: U256::ZERO,
                 },
                 AMOUNT_CAP,
             )
@@ -327,7 +326,6 @@ fn settlement_over_a_broken_member_index_reverts() {
                 SettlementPayment {
                     payer: input.owner,
                     asset: SETTLEMENT_ASSET,
-                    snapshot_id: U256::ZERO,
                 },
                 AMOUNT_CAP,
             )
@@ -377,7 +375,6 @@ fn erc20_settlement_uses_the_existing_inclusive_deadline() {
                     SettlementPayment {
                         payer: input.owner,
                         asset: foreign,
-                        snapshot_id: U256::ZERO,
                     },
                     AMOUNT_CAP,
                 )
@@ -404,7 +401,6 @@ fn any_asset_registered_for_the_reference_currency_pays_the_nod() {
                 SettlementPayment {
                     payer: input.owner,
                     asset: second_asset,
-                    snapshot_id: U256::ZERO,
                 },
                 AMOUNT_CAP,
             )

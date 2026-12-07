@@ -358,7 +358,6 @@ fn every_selector_refuses_native_value() {
         owner: Address::ZERO,
         units: U256::ZERO,
         asset: Address::ZERO,
-        snapshotId: U256::ZERO,
         amountCapMinor: U256::ZERO,
     }
     .abi_encode()];

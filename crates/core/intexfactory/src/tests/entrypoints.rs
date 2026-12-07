@@ -8,7 +8,6 @@ fn dispatch_rejects_value() {
             owner: owner(),
             units: U256::from(1),
             asset: Address::ZERO,
-            snapshotId: U256::ZERO,
             amountCapMinor: U256::ZERO,
         }
         .abi_encode();

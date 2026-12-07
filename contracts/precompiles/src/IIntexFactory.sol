@@ -46,24 +46,16 @@ interface IIntexFactory {
     ///         `owner`, paying the cost in `asset`. Any caller may pay. The
     ///         settled units stay with the owner. Allowed while uncalled (voluntary)
     ///         and once called (forced, until the deadline).
-    /// @dev Approve the VaultRouter for the `quoteSettlement` amount before calling.
+    /// @dev Approve the VaultRouter for `amountCapMinor` before calling.
     ///      Payment is deposited into the reserve vault through VaultRouter.
     /// @param asset Token registered with the vault router under either of the
     ///        series' currencies. The issuance currency converts through COEN at
     ///        the trailing VWAP snapshot required at this block.
-    /// @param snapshotId The snapshot `quoteSettlement` returned. An issuance-currency
-    ///        payment naming any other snapshot reverts. Ignored on the reference rail.
-    /// @param amountCapMinor The most the payer accepts to pay, in `asset`'s minor units. The
-    ///        payer's allowance and balance must cover it, and a cost above it reverts. Only the
-    ///        cost is taken.
-    function settleIntex(
-        uint256 intexId,
-        address owner,
-        uint256 units,
-        address asset,
-        uint256 snapshotId,
-        uint256 amountCapMinor
-    ) external;
+    /// @param amountCapMinor The most the payer pays, in `asset` units. A payer whose
+    ///        allowance or balance is below it reverts `InsufficientFunds`; a cost above
+    ///        it reverts `CostAboveCap`. The call takes only the cost.
+    function settleIntex(uint256 intexId, address owner, uint256 units, address asset, uint256 amountCapMinor)
+        external;
 
     /// @notice What settling `units` of `intexId` with `asset` costs,
     ///         and which of the series' two currencies that asset settles on. Priced

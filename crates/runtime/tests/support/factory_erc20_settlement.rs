@@ -60,7 +60,7 @@ pub trait Rail: Copy + Debug + Sized {
 
     fn quote(self, world: &mut World<Self>) -> Quote;
 
-    fn settle_call(self, id: U256, snapshot_id: U256, cost: U256) -> Bytes;
+    fn settle_call(self, id: U256, cost: U256) -> Bytes;
 
     fn assert_settled(self, world: &World<Self>);
 
@@ -74,8 +74,6 @@ pub struct World<R: Rail> {
     pub payer: Address,
     pub cost: U256,
     pub id: U256,
-    /// The snapshot every settlement names: zero on the reference rail.
-    pub snapshot_id: U256,
 }
 
 impl<R: Rail> World<R> {
@@ -134,7 +132,6 @@ impl<R: Rail> World<R> {
             payer,
             cost: U256::ZERO,
             id,
-            snapshot_id: U256::ZERO,
         };
         if issuance_currency != 840 {
             world.ok(
@@ -148,11 +145,13 @@ impl<R: Rail> World<R> {
         let quote = rail.quote(&mut world);
         assert_eq!(quote.currency, issuance_currency, "{rail:?}");
         assert!(!quote.cost.is_zero(), "{rail:?}");
-        if issuance_currency == 840 {
-            assert_eq!(quote.snapshot_id, U256::ZERO, "{rail:?}");
-        }
+        // The quote names a snapshot only on the issuance rail.
+        assert_eq!(
+            quote.snapshot_id.is_zero(),
+            issuance_currency == 840,
+            "{rail:?}"
+        );
         world.cost = quote.cost;
-        world.snapshot_id = quote.snapshot_id;
         rail.prepare(&mut world);
         world.fund();
         (world, deadline)
@@ -219,16 +218,12 @@ impl<R: Rail> World<R> {
     }
 
     pub fn settle(&mut self) -> SubCallOutput {
-        self.settle_with(self.snapshot_id)
-    }
-
-    pub fn settle_with(&mut self, snapshot_id: U256) -> SubCallOutput {
-        let calldata = self.rail.settle_call(self.id, snapshot_id, self.cost);
+        let calldata = self.rail.settle_call(self.id, self.cost);
         self.call(self.payer, R::FACTORY, calldata, false)
     }
 
     pub fn configure(&mut self, target: Address, mode: u64) {
-        let reentry = self.rail.settle_call(self.id, self.snapshot_id, self.cost);
+        let reentry = self.rail.settle_call(self.id, self.cost);
         self.ok(
             OWNER,
             target,
@@ -282,20 +277,11 @@ impl<R: Rail> World<R> {
     }
 }
 
-/// The quote names the trailing snapshot, a payment that names another snapshot moves
-/// nothing, and the one that names it moves exactly the converted cost into the reserve.
+/// An issuance-currency payment moves exactly the converted cost into the reserve.
 pub fn issuance_currency_payment_moves_the_converted_cost<R: Rail>(rail: R) {
     let usd_cost = World::new(rail, OWNER, true).cost;
     let mut world = World::issuance_rail(rail, OWNER);
     assert_eq!(world.cost * U256::from(2), usd_cost, "{rail:?}");
-    assert_ne!(world.snapshot_id, U256::ZERO, "{rail:?}");
-
-    let unpaid = world.balances();
-    assert!(
-        !matches!(world.settle_with(U256::ZERO).status, SubCallStatus::Success),
-        "{rail:?}"
-    );
-    assert_eq!(world.balances(), unpaid, "{rail:?}");
 
     let out = world.settle();
     world.succeeds(out);
