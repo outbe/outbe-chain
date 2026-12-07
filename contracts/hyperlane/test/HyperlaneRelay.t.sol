@@ -2,9 +2,11 @@
 pragma solidity ^0.8.30;
 
 import {Test} from "forge-std/Test.sol";
-import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {TransparentUpgradeableProxy} from "@hyperlane-xyz/core/contracts/upgrade/TransparentUpgradeableProxy.sol";
+import {InterchainGasPaymaster} from "@hyperlane-xyz/core/contracts/hooks/igp/InterchainGasPaymaster.sol";
+import {IGasOracle} from "@hyperlane-xyz/core/contracts/interfaces/IGasOracle.sol";
 import {HyperlaneRelay} from "src/HyperlaneRelay.sol";
-import {IHyperlaneRelay, IInterchainGasPaymaster, IIsm, IMailbox} from "src/interfaces/IHyperlane.sol";
+import {IHyperlaneRelay, IIsm, IMailbox} from "src/interfaces/IHyperlane.sol";
 
 /// A Mailbox that delivers a message when its first byte is not `REFUSE`. The first byte selects
 /// the behaviour of the recipient: `BURN` uses all the gas, `REENTER` calls the relay again.
@@ -45,21 +47,11 @@ contract RelayTestIsm {
     }
 }
 
-contract RelayTestIgp {
-    address payable public beneficiary;
-    uint256 public claims;
-
-    function setBeneficiary(address payable beneficiary_) external {
-        beneficiary = beneficiary_;
+/// A gas oracle with one price for each chain: 1 gas unit costs 1 gwei of the local token.
+contract RelayTestOracle is IGasOracle {
+    function getExchangeRateAndGasPrice(uint32) external pure returns (uint128, uint128) {
+        return (1e10, 1 gwei);
     }
-
-    function claim() external {
-        ++claims;
-        (bool sent,) = beneficiary.call{value: address(this).balance}("");
-        require(sent, "IGP: claim failed");
-    }
-
-    receive() external payable {}
 }
 
 contract HyperlaneRelayTest is Test {
@@ -71,7 +63,6 @@ contract HyperlaneRelayTest is Test {
     address stranger = makeAddr("stranger");
 
     RelayTestMailbox mailbox;
-    RelayTestIgp igp;
     HyperlaneRelay relay;
 
     function setUp() public {
@@ -79,15 +70,17 @@ contract HyperlaneRelayTest is Test {
         validators[0] = makeAddr("other validator");
         validators[1] = validator;
         mailbox = new RelayTestMailbox();
-        igp = new RelayTestIgp();
-        relay = new HyperlaneRelay(
-            IMailbox(address(mailbox)),
-            IIsm(address(new RelayTestIsm(validators))),
-            IInterchainGasPaymaster(address(igp)),
-            owner
+        address implementation =
+            address(new HyperlaneRelay(IMailbox(address(mailbox)), IIsm(address(new RelayTestIsm(validators)))));
+        address proxy = _predictNext();
+        relay = HyperlaneRelay(
+            payable(new TransparentUpgradeableProxy(
+                    implementation,
+                    makeAddr("proxy admin"),
+                    abi.encodeCall(InterchainGasPaymaster.initialize, (owner, proxy))
+                ))
         );
         mailbox.setRelay(relay);
-        igp.setBeneficiary(payable(address(relay)));
         vm.txGasPrice(GAS_PRICE);
         vm.fee(BASE_FEE);
     }
@@ -153,7 +146,6 @@ contract HyperlaneRelayTest is Test {
 
         assertTrue(mailbox.delivered(keccak256(messages[0])));
         assertEq(validator.balance, 0);
-        assertEq(igp.claims(), 0);
     }
 
     function test_SmallBalancePaysAllOfIt() public {
@@ -165,36 +157,36 @@ contract HyperlaneRelayTest is Test {
         assertEq(address(relay).balance, 0);
     }
 
-    function test_TakesTheIgpBalanceWhenItsOwnIsTooSmall() public {
-        vm.deal(address(igp), 1 ether);
+    function test_FeeOfAMessageThatLeavesPaysTheRefund() public {
+        InterchainGasPaymaster.GasParam[] memory params = new InterchainGasPaymaster.GasParam[](1);
+        params[0] = InterchainGasPaymaster.GasParam(7, InterchainGasPaymaster.DomainGasConfig(new RelayTestOracle(), 0));
+        vm.prank(owner);
+        relay.setDestinationGasConfigs(params);
+        uint256 fee = relay.quoteGasPayment(7, 1_000_000);
+        vm.deal(stranger, fee);
+        vm.prank(stranger);
+        relay.payForGas{value: fee}(bytes32(uint256(1)), 7, 1_000_000, stranger);
 
         _deliver(validator, _messages(hex"00aa"));
 
-        assertEq(igp.claims(), 1);
-        assertEq(address(igp).balance, 0);
         assertGt(validator.balance, 0);
-        assertEq(address(relay).balance, 1 ether - validator.balance);
+        assertEq(address(relay).balance, fee - validator.balance);
     }
 
-    function test_DoesNotCallTheIgpWhenItsBalanceIsSufficient() public {
+    function test_ClaimMovesNothing() public {
+        assertEq(relay.beneficiary(), address(relay));
         vm.deal(address(relay), 1 ether);
-        vm.deal(address(igp), 1 ether);
 
-        _deliver(validator, _messages(hex"00aa"));
+        vm.prank(stranger);
+        relay.claim();
 
-        assertEq(igp.claims(), 0);
-        assertEq(address(igp).balance, 1 ether);
+        assertEq(address(relay).balance, 1 ether);
     }
 
-    function test_IgpWithAnotherBeneficiaryDoesNotStopTheDelivery() public {
-        igp.setBeneficiary(payable(address(this)));
-        vm.deal(address(igp), 1 ether);
-
-        bytes[] memory messages = _messages(hex"00aa");
-        _deliver(validator, messages);
-
-        assertTrue(mailbox.delivered(keccak256(messages[0])));
-        assertEq(validator.balance, 0);
+    function test_ImplementationCannotBeInitialized() public {
+        HyperlaneRelay implementation = new HyperlaneRelay(IMailbox(address(mailbox)), IIsm(address(0)));
+        vm.expectRevert("Initializable: contract is already initialized");
+        implementation.initialize(stranger, stranger);
     }
 
     function test_RefundDoesNotPayThePriorityFee() public {
@@ -241,8 +233,13 @@ contract HyperlaneRelayTest is Test {
 
     function test_OnlyTheOwnerWithdraws() public {
         vm.prank(stranger);
-        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, stranger));
+        vm.expectRevert("Ownable: caller is not the owner");
         relay.withdraw(payable(stranger), 1);
+    }
+
+    /// The address of the next contract that this test creates.
+    function _predictNext() private view returns (address) {
+        return vm.computeCreateAddress(address(this), vm.getNonce(address(this)));
     }
 
     function _deliver(address relayer, bytes[] memory messages) private {

@@ -1,0 +1,33 @@
+version = 2
+
+[[dependencies]]
+name = "@openzeppelin-contracts"
+version = "4.9.6"
+url = "https://soldeer-revisions.s3.amazonaws.com/@openzeppelin-contracts/4_9_6_14-03-2024_06:11:55_contracts.zip"
+checksum = "57f2cae4b45b91b0847e58c36ea70aee0fb3212cc09b47279627f0764f87e5ee"
+integrity = "861134d6a3739362ce5ef6541538e23ca1df10ec47151f105057bea0bb710330"
+
+[[dependencies]]
+name = "@openzeppelin-contracts-upgradeable"
+version = "4.9.6"
+url = "https://soldeer-revisions.s3.amazonaws.com/@openzeppelin-contracts-upgradeable/4_9_6_14-03-2024_06:12:03_contracts-upgradeable.zip"
+checksum = "dddc8efa3da3dcd0dbda63efdc34d6006ece3ae5a8f46b0cf914870df45b9c71"
+integrity = "e67f536c763f35149aac483acfa21637c6b6b6c3f8a71860f8e717cf110138cd"
+
+[[dependencies]]
+name = "forge-std"
+version = "1.16.1"
+git = "https://github.com/foundry-rs/forge-std"
+rev = "b3bc8b154382a75d0b0ef22d7fd4a0a5f0feee0e"
+
+[[dependencies]]
+name = "hyperlane-monorepo"
+version = "12.4.0"
+git = "https://github.com/hyperlane-xyz/hyperlane-monorepo"
+rev = "e2801570c5ea3b14151c073a41577178047ffe41"
+
+[[dependencies]]
+name = "openzeppelin-contracts"
+version = "5.6.1"
+git = "https://github.com/OpenZeppelin/openzeppelin-contracts"
+rev = "5a3b28fc5bd3976da5ea38d90d88ba26f1e0a335"

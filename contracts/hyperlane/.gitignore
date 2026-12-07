@@ -1,0 +1,28 @@
+# directories
+cache
+coverage
+node_modules
+out
+
+# IDE
+.idea
+.vscode
+
+# soldeer (deps are restored from soldeer.lock; lockfile IS committed)
+/dependencies
+
+# files
+*.env
+*.env.testnet
+*.log
+.DS_Store
+lcov.info
+package-lock.json
+
+# broadcasts
+!broadcast
+broadcast/*
+broadcast/*/31337/
+
+oip
+oips

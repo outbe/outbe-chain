@@ -1,0 +1,53 @@
+# Full reference https://github.com/foundry-rs/foundry/tree/master/crates/config
+
+[profile.default]
+  bytecode_hash = "none"
+  cbor_metadata = false
+  evm_version = "Prague"
+  gas_reports = ["*"]
+  optimizer = true
+  optimizer_runs = 10_000
+  via_ir = true
+  build_info = true
+  extra_output = ["storageLayout"]
+  dynamic_test_linking = true
+  out = "out"
+  script = "script"
+  solc = "0.8.30"
+  src = "src"
+  test = "test"
+  libs = ["dependencies"]
+  remappings = [
+    "@hyperlane-xyz/core/=dependencies/hyperlane-monorepo-12.4.0/solidity/",
+    # Hyperlane core is built on OpenZeppelin 4.9. The other sources use 5.6.
+    "dependencies/hyperlane-monorepo-12.4.0/:@openzeppelin/contracts/=dependencies/@openzeppelin-contracts-4.9.6/",
+    "dependencies/hyperlane-monorepo-12.4.0/:@openzeppelin/contracts-upgradeable/=dependencies/@openzeppelin-contracts-upgradeable-4.9.6/",
+    "@openzeppelin/contracts/=dependencies/openzeppelin-contracts-5.6.1/contracts/",
+    "forge-std/=dependencies/forge-std-1.16.1/src/",
+    "@shared/=../shared/src/",
+    "@precompiles/=../precompiles/src/",
+  ]
+  # @shared and @precompiles sources live outside this project.
+  allow_paths = ["../shared/src", "../precompiles/src"]
+
+[profile.ci]
+  verbosity = 4
+
+[rpc_endpoints]
+  outbe-dev="https://eth.d.outbe.net"
+  outbe-testnet="https://rpc.testnet.outbe.net"
+
+[lint]
+exclude_lints = ["mixed-case-function", "mixed-case-variable", "pascal-case-struct", "unsafe-cheatcode", "unsafe-typecast"]
+
+[soldeer]
+# Remappings are maintained by hand in foundry.toml [profile.default];
+# do not let soldeer regenerate/overwrite them.
+remappings_generate = false
+
+[dependencies]
+hyperlane-monorepo = { version = "12.4.0", git = "https://github.com/hyperlane-xyz/hyperlane-monorepo", rev = "e2801570c5ea3b14151c073a41577178047ffe41" }
+"@openzeppelin-contracts" = "4.9.6"
+"@openzeppelin-contracts-upgradeable" = "4.9.6"
+forge-std = { version = "1.16.1", git = "https://github.com/foundry-rs/forge-std", rev = "b3bc8b154382a75d0b0ef22d7fd4a0a5f0feee0e" }
+openzeppelin-contracts = { version = "5.6.1", git = "https://github.com/OpenZeppelin/openzeppelin-contracts", rev = "5a3b28fc5bd3976da5ea38d90d88ba26f1e0a335" }
