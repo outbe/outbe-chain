@@ -5,19 +5,19 @@ import {Test} from "forge-std/Test.sol";
 import {IHyperlaneController} from "@precompiles/IHyperlaneController.sol";
 import {Create3Factory} from "@shared/Create3Factory.sol";
 import {Config, Core} from "../../script/HyperlaneCreate3.sol";
-import {InitializeController} from "../../script/InitializeController.s.sol";
+import {InitializeControllerCall} from "../../script/InitializeControllerCall.s.sol";
 
 /// @dev On Outbe the script gives the `initialize` call. It refuses each other chain.
-contract InitializeControllerTest is Test {
+contract InitializeControllerCallTest is Test {
     uint32 internal constant OUTBE = 54322345;
     uint32 internal constant REMOTE = 97;
 
-    InitializeController internal script;
+    InitializeControllerCall internal script;
     Config internal c;
     Core internal a;
 
     function setUp() public {
-        script = new InitializeController();
+        script = new InitializeControllerCall();
         c.outbe = true;
         c.domains = [OUTBE, REMOTE];
         a = script.addresses(address(new Create3Factory()), "v-test", address(script));
@@ -43,7 +43,7 @@ contract InitializeControllerTest is Test {
     function test_RefusesAChainThatIsNotOutbe() public {
         c.outbe = false;
 
-        vm.expectRevert(abi.encodeWithSelector(InitializeController.NotOutbe.selector, block.chainid));
+        vm.expectRevert(abi.encodeWithSelector(InitializeControllerCall.NotOutbe.selector, block.chainid));
         script.initializeCall(a, c);
     }
 }

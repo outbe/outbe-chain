@@ -17,7 +17,7 @@ import {Config, Core} from "./HyperlaneCreate3.sol";
 /// printed call data to the node: see the task `initialize-controller`.
 ///
 /// Env: the env of DeployAll.
-contract InitializeController is DeployAll {
+contract InitializeControllerCall is DeployAll {
     error NotOutbe(uint256 chainId);
 
     function run() public view override {
