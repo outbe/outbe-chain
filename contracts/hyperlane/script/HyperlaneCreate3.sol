@@ -19,6 +19,7 @@ library HyperlaneCreate3 {
     string internal constant PROTOCOL_FEE = "HyperlaneProtocolFee";
     string internal constant VALIDATOR_ANNOUNCE = "HyperlaneValidatorAnnounce";
     string internal constant ICA_ROUTER = "HyperlaneIcaRouter";
+    string internal constant TEST_RECIPIENT = "HyperlaneTestRecipient";
 }
 
 /// @dev The CREATE3 addresses of the Hyperlane contracts of one deployer. They are the same on every chain.
@@ -33,6 +34,7 @@ struct Core {
     address protocolFee;
     address validatorAnnounce;
     address icaRouter;
+    address testRecipient;
 }
 
 /// @dev What the deploy of one chain needs. `domains` are all the chains of the deployment, this one included.
@@ -57,7 +59,8 @@ abstract contract HyperlaneStep is Script {
             hookFactory: Create3Label.predict(factory, deployer, HyperlaneCreate3.HOOK_FACTORY, salt),
             protocolFee: Create3Label.predict(factory, deployer, HyperlaneCreate3.PROTOCOL_FEE, salt),
             validatorAnnounce: Create3Label.predict(factory, deployer, HyperlaneCreate3.VALIDATOR_ANNOUNCE, salt),
-            icaRouter: Create3Label.predict(factory, deployer, HyperlaneCreate3.ICA_ROUTER, salt)
+            icaRouter: Create3Label.predict(factory, deployer, HyperlaneCreate3.ICA_ROUTER, salt),
+            testRecipient: Create3Label.predict(factory, deployer, HyperlaneCreate3.TEST_RECIPIENT, salt)
         });
     }
 

@@ -3,9 +3,11 @@ pragma solidity 0.8.30;
 
 import {ValidatorAnnounce} from "@hyperlane-xyz/core/contracts/isms/multisig/ValidatorAnnounce.sol";
 import {InterchainAccountRouter} from "@hyperlane-xyz/core/contracts/middleware/InterchainAccountRouter.sol";
+import {TestRecipient} from "@hyperlane-xyz/core/contracts/test/TestRecipient.sol";
 import {Config, Core, HyperlaneCreate3, HyperlaneStep} from "./HyperlaneCreate3.sol";
 
-/// @dev Deploys the ValidatorAnnounce and the Interchain Account router, and enrolls the router of
+/// @dev Deploys the ValidatorAnnounce, the TestRecipient (the recipient of a test message: see the
+///      `send-test-message` task) and the Interchain Account router, and enrolls the router of
 ///      each chain of the deployment, this one included. The router has the same address on every
 ///      chain, so a chain that has no deploy yet is enrolled too. DeployAll runs it.
 contract DeployRouter is HyperlaneStep {
@@ -21,6 +23,9 @@ contract DeployRouter is HyperlaneStep {
                 HyperlaneCreate3.VALIDATOR_ANNOUNCE,
                 abi.encodePacked(type(ValidatorAnnounce).creationCode, abi.encode(a.mailbox))
             );
+        }
+        if (a.testRecipient.code.length == 0) {
+            _create3(factory, salt, HyperlaneCreate3.TEST_RECIPIENT, type(TestRecipient).creationCode);
         }
         if (a.icaRouter.code.length == 0) {
             string[] memory urls = new string[](1);

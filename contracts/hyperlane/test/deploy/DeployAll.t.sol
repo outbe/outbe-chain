@@ -85,7 +85,7 @@ contract DeployAllTest is Test {
         address factory2 = address(new Create3Factory());
         script.deployAll(factory2, SALT, address(script), c);
         Core memory destination = script.addresses(factory2, SALT, address(script));
-        TestRecipient recipient = new TestRecipient();
+        TestRecipient recipient = TestRecipient(payable(destination.testRecipient));
 
         vm.chainId(ORIGIN);
         bytes memory message = abi.encodePacked(
