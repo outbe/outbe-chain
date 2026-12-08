@@ -8,6 +8,7 @@ import {
     StaticAggregationHookFactory
 } from "@hyperlane-xyz/core/contracts/hooks/aggregation/StaticAggregationHookFactory.sol";
 import {InterchainGasPaymaster} from "@hyperlane-xyz/core/contracts/hooks/igp/InterchainGasPaymaster.sol";
+import {StorageGasOracle} from "@hyperlane-xyz/core/contracts/hooks/igp/StorageGasOracle.sol";
 import {IGasOracle} from "@hyperlane-xyz/core/contracts/interfaces/IGasOracle.sol";
 import {HYPERLANE_CONTROLLER} from "@precompiles/IHyperlaneController.sol";
 import {HyperlaneRelay} from "../src/HyperlaneRelay.sol";
@@ -21,9 +22,14 @@ import {Config, Core, HyperlaneCreate3, HyperlaneStep} from "./HyperlaneCreate3.
 ///   * default hook: a ProtocolFee with a fee of 0.
 ///
 /// The gas oracle of each other chain is the HyperlaneController on Outbe, and a StorageGasOracle
-/// on the other chains. DeployAll runs it.
+/// on the other chains. Outbe also sends messages to itself (an Intex auction on Outbe). The
+/// HyperlaneController has no gas data for Outbe, so the gas oracle of the Outbe domain on Outbe
+/// is a StorageGasOracle with fixed data. DeployAll runs it.
 contract DeployHooks is HyperlaneStep {
     uint256 constant MAX_PROTOCOL_FEE = 0.1 ether;
+    /// @dev The gas data of a message from Outbe to Outbe: the token is the same, so the rate is 1.
+    uint128 constant OUTBE_EXCHANGE_RATE = 1e10;
+    uint128 constant OUTBE_GAS_PRICE = 8;
 
     function deployHooks(address factory, string memory salt, Core memory a, Config memory c) public {
         if (a.merkleTreeHook.code.length == 0) {
@@ -58,7 +64,7 @@ contract DeployHooks is HyperlaneStep {
                 )
             );
         }
-        if (!c.outbe && a.gasOracle.code.length == 0) {
+        if (a.gasOracle.code.length == 0) {
             _create3(
                 factory,
                 salt,
@@ -75,6 +81,15 @@ contract DeployHooks is HyperlaneStep {
 
         InterchainGasPaymaster.GasParam[] memory params = _missingGasConfigs(a, c);
         if (params.length != 0) HyperlaneRelay(payable(a.relay)).setDestinationGasConfigs(params);
+
+        if (c.outbe) {
+            uint32 outbe = uint32(block.chainid);
+            (uint128 rate, uint128 price) = StorageGasOracle(a.gasOracle).remoteGasData(outbe);
+            if (rate != OUTBE_EXCHANGE_RATE || price != OUTBE_GAS_PRICE) {
+                StorageGasOracle(a.gasOracle)
+                    .setRemoteGasData(StorageGasOracle.RemoteGasDataConfig(outbe, OUTBE_EXCHANGE_RATE, OUTBE_GAS_PRICE));
+            }
+        }
     }
 
     /// @dev The aggregation hook of `a`. The factory must exist.
@@ -82,8 +97,9 @@ contract DeployHooks is HyperlaneStep {
         return StaticAggregationHookFactory(a.hookFactory).getAddress(_requiredHooks(a));
     }
 
-    function gasOracle(Core memory a, Config memory c) public pure returns (address) {
-        return c.outbe ? HYPERLANE_CONTROLLER : a.gasOracle;
+    /// @dev The gas oracle of `domain` on this chain.
+    function gasOracle(Core memory a, Config memory c, uint32 domain) public view returns (address) {
+        return c.outbe && domain != block.chainid ? HYPERLANE_CONTROLLER : a.gasOracle;
     }
 
     function _requiredHooks(Core memory a) private pure returns (address[] memory hooks) {
@@ -91,18 +107,19 @@ contract DeployHooks is HyperlaneStep {
         (hooks[0], hooks[1]) = (a.merkleTreeHook, a.relay);
     }
 
-    /// @dev The gas configs of the other chains that the HyperlaneRelay does not have.
+    /// @dev The gas configs that the HyperlaneRelay does not have: the other chains, and on Outbe
+    ///      also Outbe.
     function _missingGasConfigs(Core memory a, Config memory c)
         private
         view
         returns (InterchainGasPaymaster.GasParam[] memory params)
     {
-        IGasOracle oracle = IGasOracle(gasOracle(a, c));
         params = new InterchainGasPaymaster.GasParam[](c.domains.length);
         uint256 count;
         for (uint256 i = 0; i < c.domains.length; i++) {
             uint32 domain = c.domains[i];
-            if (domain == block.chainid) continue;
+            if (domain == block.chainid && !c.outbe) continue;
+            IGasOracle oracle = IGasOracle(gasOracle(a, c, domain));
             (IGasOracle current,) = HyperlaneRelay(payable(a.relay)).destinationGasConfigs(domain);
             if (current == oracle) continue;
             params[count++] = InterchainGasPaymaster.GasParam(domain, InterchainGasPaymaster.DomainGasConfig(oracle, 0));

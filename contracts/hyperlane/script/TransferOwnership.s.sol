@@ -50,7 +50,6 @@ contract TransferOwnership is DeployAll {
         if (ProtocolFee(a.protocolFee).owner() == c.owner) ProtocolFee(a.protocolFee).setBeneficiary(governance);
         address[6] memory owned = [a.mailbox, a.proxyAdmin, a.protocolFee, a.relay, a.icaRouter, a.gasOracle];
         for (uint256 i = 0; i < owned.length; i++) {
-            if (owned[i].code.length == 0) continue; // No StorageGasOracle on Outbe.
             if (Ownable(owned[i]).owner() == c.owner) Ownable(owned[i]).transferOwnership(governance);
         }
         Ownable2Step ism = Ownable2Step(a.ism);

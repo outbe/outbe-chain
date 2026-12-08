@@ -4,8 +4,10 @@ pragma solidity 0.8.30;
 import {Test} from "forge-std/Test.sol";
 import {Mailbox} from "@hyperlane-xyz/core/contracts/Mailbox.sol";
 import {MerkleTreeHook} from "@hyperlane-xyz/core/contracts/hooks/MerkleTreeHook.sol";
+import {IGasOracle} from "@hyperlane-xyz/core/contracts/interfaces/IGasOracle.sol";
 import {CheckpointLib} from "@hyperlane-xyz/core/contracts/libs/CheckpointLib.sol";
 import {TestRecipient} from "@hyperlane-xyz/core/contracts/test/TestRecipient.sol";
+import {HYPERLANE_CONTROLLER} from "@precompiles/IHyperlaneController.sol";
 import {Create3Factory} from "@shared/Create3Factory.sol";
 import {DeployScript} from "@shared/DeployScript.sol";
 import {DeployAll} from "../../script/DeployAll.s.sol";
@@ -57,7 +59,32 @@ contract DeployAllTest is Test {
 
         Core memory a = script.addresses(factory, SALT, address(script));
         script.checkCore(a, c);
-        assertEq(a.gasOracle.code.length, 0, "no StorageGasOracle on Outbe");
+        HyperlaneRelay relay = HyperlaneRelay(payable(a.relay));
+        (IGasOracle remote,) = relay.destinationGasConfigs(ORIGIN);
+        (IGasOracle own,) = relay.destinationGasConfigs(DESTINATION);
+        assertEq(address(remote), HYPERLANE_CONTROLLER, "another chain");
+        assertEq(address(own), a.gasOracle, "Outbe");
+    }
+
+    function test_MessageGoesFromOutbeToOutbe() public {
+        vm.chainId(DESTINATION);
+        c.outbe = true;
+        script.deployAll(factory, SALT, address(script), c);
+        Core memory a = script.addresses(factory, SALT, address(script));
+        bytes32 recipient = _toBytes32(a.testRecipient);
+
+        // 50_000 gas (the default of the IGP) at the gas price 8 and the rate 1.
+        uint256 fee = Mailbox(a.mailbox).quoteDispatch(DESTINATION, recipient, "hello");
+        assertEq(fee, 400_000);
+        bytes32 id = Mailbox(a.mailbox).dispatch{value: fee}(DESTINATION, recipient, "hello");
+        bytes memory message = abi.encodePacked(
+            uint8(3), uint32(0), DESTINATION, _toBytes32(address(this)), DESTINATION, recipient, "hello"
+        );
+
+        _deliver(a, a, DESTINATION, id, message);
+
+        assertTrue(Mailbox(a.mailbox).delivered(id));
+        assertEq(TestRecipient(payable(a.testRecipient)).lastData(), "hello");
     }
 
     function test_Deploy_SecondRunKeepsTheContracts() public {
@@ -94,15 +121,31 @@ contract DeployAllTest is Test {
         bytes32 id = Mailbox(origin.mailbox).dispatch(DESTINATION, _toBytes32(address(recipient)), "hello");
         assertEq(id, keccak256(message), "message");
 
+        vm.chainId(DESTINATION);
+        _deliver(origin, destination, ORIGIN, id, message);
+
+        assertTrue(Mailbox(destination.mailbox).delivered(id));
+        assertEq(recipient.lastData(), "hello");
+        assertGt(c.validators[0].balance, 0, "refund");
+    }
+
+    /// @dev The two validators sign the checkpoint of the first message of `origin`, and a validator
+    ///      delivers the message through the HyperlaneRelay of `destination`.
+    function _deliver(
+        Core memory origin,
+        Core memory destination,
+        uint32 originDomain,
+        bytes32 id,
+        bytes memory message
+    ) private {
         bytes32 root = MerkleTreeHook(origin.merkleTreeHook).root();
-        bytes32 digest = CheckpointLib.digest(ORIGIN, _toBytes32(origin.merkleTreeHook), root, 0, id);
+        bytes32 digest = CheckpointLib.digest(originDomain, _toBytes32(origin.merkleTreeHook), root, 0, id);
         bytes memory metadata = abi.encodePacked(_toBytes32(origin.merkleTreeHook), root, uint32(0));
         for (uint256 i = 0; i < keys.length; i++) {
             (uint8 v, bytes32 r, bytes32 s) = vm.sign(keys[i], digest);
             metadata = abi.encodePacked(metadata, r, s, v);
         }
 
-        vm.chainId(DESTINATION);
         vm.fee(4 gwei);
         vm.deal(destination.relay, 1 ether);
         bytes[] memory metadatas = new bytes[](1);
@@ -112,10 +155,6 @@ contract DeployAllTest is Test {
         emit IHyperlaneRelay.Delivered(id, c.validators[0]);
         vm.prank(c.validators[0]);
         HyperlaneRelay(payable(destination.relay)).deliver(metadatas, messages);
-
-        assertTrue(Mailbox(destination.mailbox).delivered(id));
-        assertEq(recipient.lastData(), "hello");
-        assertGt(c.validators[0].balance, 0, "refund");
     }
 
     function _toBytes32(address account) private pure returns (bytes32) {

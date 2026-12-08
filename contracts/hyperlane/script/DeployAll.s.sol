@@ -97,7 +97,7 @@ contract DeployAll is DeployScript, DeployMailbox, DeployHooks, DeployRouter {
             _check(owned[i], owned[i].code.length != 0, "code");
             _check(owned[i], Ownable(owned[i]).owner() == c.owner, "owner");
         }
-        if (!c.outbe) _check(a.gasOracle, Ownable(a.gasOracle).owner() == c.owner, "owner");
+        _check(a.gasOracle, Ownable(a.gasOracle).owner() == c.owner, "owner");
 
         Mailbox mailbox = Mailbox(a.mailbox);
         _check(a.mailbox, mailbox.localDomain() == block.chainid, "localDomain");
@@ -120,13 +120,12 @@ contract DeployAll is DeployScript, DeployMailbox, DeployHooks, DeployRouter {
 
         InterchainAccountRouter router = InterchainAccountRouter(payable(a.icaRouter));
         _check(a.icaRouter, address(router.mailbox()) == a.mailbox, "mailbox");
-        IGasOracle oracle = IGasOracle(gasOracle(a, c));
         for (uint256 i = 0; i < c.domains.length; i++) {
             uint32 domain = c.domains[i];
             _check(a.icaRouter, router.routers(domain) == bytes32(uint256(uint160(a.icaRouter))), "router");
-            if (domain == block.chainid) continue;
+            if (domain == block.chainid && !c.outbe) continue;
             (IGasOracle current,) = relay.destinationGasConfigs(domain);
-            _check(a.relay, current == oracle, "gasOracle");
+            _check(a.relay, address(current) == gasOracle(a, c, domain), "gasOracle");
         }
     }
 }
