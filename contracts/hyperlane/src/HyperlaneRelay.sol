@@ -80,8 +80,12 @@ contract HyperlaneRelay is InterchainGasPaymaster, IHyperlaneRelay, ReentrancyGu
                 gasUsed += gasBefore - gasleft() + 30_000;
                 emit Delivered(id, msg.sender);
             } catch {
-                // EIP-150: the call got 63/64 of the gas. A call that used all of it leaves 1/64.
-                require(gasleft() > gasBefore / 63, InsufficientGas());
+                // A call that fails for lack of gas leaves a small part of the gas. EIP-150: each
+                // call level keeps 1/64 of its gas, so a failure 18 call levels below this one
+                // leaves less than 1/4. A recipient that refuses the message returns the gas that
+                // it did not use. To get a Failed event, the caller gives a gas limit that is 4/3
+                // of the gas of the failed call or more.
+                require(gasleft() > gasBefore / 4, InsufficientGas());
                 emit Failed(id, msg.sender);
             }
         }

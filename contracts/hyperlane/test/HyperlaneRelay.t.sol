@@ -8,12 +8,34 @@ import {IGasOracle} from "@hyperlane-xyz/core/contracts/interfaces/IGasOracle.so
 import {HyperlaneRelay} from "src/HyperlaneRelay.sol";
 import {IHyperlaneRelay, IIsm, IMailbox} from "src/interfaces/IHyperlane.sol";
 
+/// A recipient below the Mailbox: one call level deeper than the Mailbox.
+contract RelayTestRecipient {
+    mapping(uint256 => uint256) slots;
+
+    function burn() external pure {
+        while (true) {}
+    }
+
+    /// About 220,000 gas.
+    function work() external {
+        for (uint256 i; i < 10; ++i) {
+            slots[i] = 1;
+        }
+    }
+}
+
 /// A Mailbox that delivers a message when its first byte is not `REFUSE`. The first byte selects
-/// the behaviour of the recipient: `BURN` uses all the gas, `REENTER` calls the relay again.
+/// the behaviour of the recipient: `BURN` uses all the gas, `REENTER` calls the relay again,
+/// `BURN_BELOW` uses all the gas in a call of the Mailbox, `WORK` uses about 220,000 gas in a call
+/// of the Mailbox.
 contract RelayTestMailbox {
     bytes1 constant REFUSE = 0x01;
     bytes1 constant BURN = 0x02;
     bytes1 constant REENTER = 0x03;
+    bytes1 constant BURN_BELOW = 0x04;
+    bytes1 constant WORK = 0x05;
+
+    RelayTestRecipient immutable RECIPIENT = new RelayTestRecipient();
 
     mapping(bytes32 => bool) public delivered;
     HyperlaneRelay public relay;
@@ -31,6 +53,8 @@ contract RelayTestMailbox {
             while (true) {}
         }
         if (kind == REENTER) relay.deliver(new bytes[](0), new bytes[](0));
+        if (kind == BURN_BELOW) RECIPIENT.burn();
+        if (kind == WORK) RECIPIENT.work();
         delivered[id] = true;
     }
 }
@@ -215,6 +239,28 @@ contract HyperlaneRelayTest is Test {
         vm.prank(validator);
         vm.expectRevert(HyperlaneRelay.InsufficientGas.selector);
         relay.deliver{gas: 500_000}(new bytes[](1), messages);
+    }
+
+    function test_CallBelowTheMailboxThatUsesAllTheGasReverts() public {
+        bytes[] memory messages = _messages(hex"04aa");
+
+        vm.prank(validator);
+        vm.expectRevert(HyperlaneRelay.InsufficientGas.selector);
+        relay.deliver{gas: 500_000}(new bytes[](1), messages);
+    }
+
+    function test_SmallGasLimitGivesNoFailedEvent() public {
+        bytes[] memory messages = _messages(hex"05aa");
+
+        // Less gas than the recipient uses: no Failed event, the call reverts.
+        vm.prank(validator);
+        vm.expectRevert(HyperlaneRelay.InsufficientGas.selector);
+        relay.deliver{gas: 150_000}(new bytes[](1), messages);
+
+        vm.expectEmit(address(relay));
+        emit IHyperlaneRelay.Delivered(keccak256(messages[0]), validator);
+        vm.prank(validator);
+        relay.deliver{gas: 1_000_000}(new bytes[](1), messages);
     }
 
     function test_LengthMismatchReverts() public {
