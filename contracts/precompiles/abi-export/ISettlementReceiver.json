@@ -1,7 +1,7 @@
 [
   {
     "type": "function",
-    "name": "settleWithPayNote",
+    "name": "settle",
     "inputs": [
       {
         "name": "id",
@@ -14,7 +14,7 @@
         "internalType": "address"
       },
       {
-        "name": "amount",
+        "name": "amountCapMinor",
         "type": "uint256",
         "internalType": "uint256"
       },

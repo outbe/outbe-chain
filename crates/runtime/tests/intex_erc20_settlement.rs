@@ -3,7 +3,7 @@
 mod settlement;
 
 use alloy_primitives::{Address, Bytes, FixedBytes, U256};
-use alloy_sol_types::{sol, SolCall, SolEvent, SolValue};
+use alloy_sol_types::{sol, SolEvent, SolValue};
 use outbe_core_common::addresses::INTEX_NFT1155_ADDRESS;
 use outbe_intex::precompile::IIntex;
 use outbe_intex::{CreateSeriesParams, IntexCallTrigger, SeriesId};
@@ -85,19 +85,7 @@ impl Rail for Intex {
         }
     }
 
-    fn settle_call(self, _id: U256, cost: U256) -> Bytes {
-        IIntexFactory::settleIntexCall {
-            intexId: outbe_intex::intex_id(SeriesId::from(FixedBytes(SERIES))),
-            owner: OWNER,
-            units: U256::from(UNITS),
-            asset: ASSET,
-            amountCapMinor: cost,
-        }
-        .abi_encode()
-        .into()
-    }
-
-    fn paynote_target(self, _id: U256) -> (U256, Bytes) {
+    fn target(self, _id: U256) -> (U256, Bytes) {
         (
             outbe_intex::intex_id(SeriesId::from(FixedBytes(SERIES))),
             (OWNER, U256::from(UNITS)).abi_encode_params().into(),
@@ -155,8 +143,13 @@ fn payment_failures_restore_balances_allowances_and_logs() {
 }
 
 #[test]
-fn a_payer_that_approved_only_the_factory_fails() {
-    settlement::a_payer_that_approved_only_the_factory_fails(Intex);
+fn a_cap_above_the_cost_takes_only_the_cost() {
+    settlement::a_cap_above_the_cost_takes_only_the_cost(Intex);
+}
+
+#[test]
+fn a_payer_that_approved_only_the_vault_router_fails() {
+    settlement::a_payer_that_approved_only_the_vault_router_fails(Intex);
 }
 
 #[test]

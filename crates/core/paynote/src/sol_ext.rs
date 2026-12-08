@@ -8,7 +8,7 @@ use alloy_sol_types::sol;
 
 sol!("../../../contracts/tokens/src/interfaces/IERC20.sol");
 
-pub(crate) use outbe_vaultrouter::settlement::IPayNoteSettlementReceiver;
+pub(crate) use outbe_vaultrouter::settlement::ISettlementReceiver;
 
 sol! {
     interface IERC165 {

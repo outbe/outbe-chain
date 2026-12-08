@@ -208,14 +208,8 @@ impl World {
             )),
         );
         self.set_asset_decimals(asset, 6);
-        let cap = Bytes::from(AMOUNT_CAP.to_be_bytes::<32>().to_vec());
-        self.provider.stub_sub_call_at_selector(
-            asset,
-            IERC20::balanceOfCall::SELECTOR,
-            cap.clone(),
-        );
-        self.provider
-            .stub_sub_call_at_selector(asset, IERC20::allowanceCall::SELECTOR, cap);
+        // The factory reads its own balance around the payment it takes.
+        self.provider.track_erc20(asset);
     }
 
     fn register_reference_currency_assets(&mut self, assets: Vec<Address>) {

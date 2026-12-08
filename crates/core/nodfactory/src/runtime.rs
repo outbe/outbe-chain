@@ -166,13 +166,18 @@ pub fn settle_nod(
         currencies(item.body()),
         &settlement_cost(item.body())?,
     )?;
-    settlement::require_funds(storage, payer, asset, amount_cap_minor)?;
     quote.require_within_cap(amount_cap_minor)?;
     storage.clone().with_checkpoint(|| {
         // Publish the transition before external payment calls so callbacks cannot
         // settle the same Nod twice. A failed payment rolls the transition back.
         nod_api::record_settled(storage, item, group)?;
-        settlement::collect(storage, payer, asset, quote.payment_minor)?;
+        settlement::collect(
+            storage,
+            NOD_FACTORY_ADDRESS,
+            payer,
+            asset,
+            quote.payment_minor,
+        )?;
         outbe_nod::NodContract::new(storage.clone()).emit(INod::NodSettled {
             nodId: nod_id,
             owner,
@@ -180,38 +185,6 @@ pub fn settle_nod(
             referenceCurrency: reference_currency,
             asset,
             amountMinor: quote.payment_minor,
-        })
-    })
-}
-
-/// `settleWithPayNote`: pays an uncalled or called Nod with `amount` of `asset` that `payer`
-/// approved to this factory. `amount` must be exactly the cost, and `data` must be empty.
-/// The PayNote pool is the usual `payer`, and any caller may be one. The factory takes
-/// the amount and deposits it into the reserve vault.
-pub fn settle_with_paynote(
-    storage: &StorageHandle<'_>,
-    payer: Address,
-    nod_id: U256,
-    (asset, amount): (Address, U256),
-    data: &[u8],
-) -> Result<()> {
-    settlement::require_no_data(data)?;
-    let (item, group) = load_settleable(storage, nod_id)?;
-    let owner = item.body().owner;
-    let currencies = currencies(item.body());
-    let cost = settlement_cost(item.body())?;
-    settlement::quote(storage, asset, currencies, &cost)?.require_exact(amount)?;
-    storage.clone().with_checkpoint(|| {
-        // Publish the transition before the payment, as `settle_nod` does.
-        nod_api::record_settled(storage, item, group)?;
-        settlement::collect_approved(storage, NOD_FACTORY_ADDRESS, payer, asset, amount)?;
-        outbe_nod::NodContract::new(storage.clone()).emit(INod::NodSettled {
-            nodId: nod_id,
-            owner,
-            issuanceCurrency: currencies.issuance,
-            referenceCurrency: currencies.reference,
-            asset,
-            amountMinor: amount,
         })
     })
 }

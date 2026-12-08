@@ -3,12 +3,11 @@ use super::*;
 #[test]
 fn dispatch_rejects_value() {
     with_factory(|s| {
-        let data = IIntexFactory::settleIntexCall {
-            intexId: outbe_intex::intex_id(sid(7)),
-            owner: owner(),
-            units: U256::from(1),
+        let data = IIntexFactory::settleCall {
+            id: outbe_intex::intex_id(sid(7)),
             asset: Address::ZERO,
             amountCapMinor: U256::ZERO,
+            data: Default::default(),
         }
         .abi_encode();
         assert!(precompile::dispatch(s.clone(), &data, owner(), U256::from(1)).is_err());

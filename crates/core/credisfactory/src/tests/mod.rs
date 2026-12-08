@@ -287,6 +287,8 @@ pub fn open_at(storage: &StorageHandle<'_>, who: Address, at: Placement) -> U256
 }
 
 pub fn stub_asset(provider: &mut HashMapStorageProvider, asset: Address, iso: u16) {
+    // The factory reads its own balance around the payment it takes.
+    provider.track_erc20(asset);
     provider.stub_sub_call_at(asset, iso_word(iso));
     provider.stub_sub_call_at_selector(
         asset,

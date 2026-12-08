@@ -166,12 +166,8 @@ pub enum SettlementError {
     OracleUnavailable,
     #[error("settlement token moved an unexpected amount")]
     AmountMismatch,
-    #[error("payer allowance or balance is below the amount cap")]
-    InsufficientFunds,
     #[error("settlement cost is above the amount cap")]
     CostAboveCap,
-    #[error("payment of {paid} is not the settlement cost of {required}")]
-    CostMismatch { paid: U256, required: U256 },
     #[error("settlement takes no extra data")]
     UnexpectedData,
 }
@@ -194,11 +190,7 @@ impl From<SettlementError> for PrecompileError {
             }),
             SettlementError::OracleUnavailable => revert_with(I::OracleUnavailable {}),
             SettlementError::AmountMismatch => revert_with(I::AmountMismatch {}),
-            SettlementError::InsufficientFunds => revert_with(I::InsufficientFunds {}),
             SettlementError::CostAboveCap => revert_with(I::CostAboveCap {}),
-            SettlementError::CostMismatch { paid, required } => {
-                revert_with(I::CostMismatch { paid, required })
-            }
             SettlementError::UnexpectedData => revert_with(I::UnexpectedSettlementData {}),
         }
     }

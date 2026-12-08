@@ -1,8 +1,7 @@
 //! Settlement pricing that Nod, Gem and Intex share, and the payment Credis collects too.
 //! The asset must have a vault and carry one of the right's two currencies. The cost is
-//! floored once into the asset's minor units. The vault router takes the payment directly
-//! from the payer into the reserve vault. A `settleWithPayNote` payment goes through the
-//! factory instead: the payer approves the factory, not the vault router.
+//! floored once into the asset's minor units. The payer approves the factory, which takes
+//! the payment and deposits it into the reserve vault.
 
 use alloy_primitives::{Address, U256};
 use alloy_sol_types::SolCall;
@@ -16,21 +15,19 @@ pub use outbe_core_common::settlement::{SettlementCost, SettlementPayment};
 
 pub use crate::errors::SettlementError;
 
-use crate::errors::VaultRouterError;
 use crate::precompile::IVaultRouter;
 use crate::runtime::calls::{erc20_approve, erc20_balance_of, erc20_transfer_from};
 use crate::sol_ext::{IReferenceCurrency, IERC20};
 
-pub use crate::sol_ext::IPayNoteSettlementReceiver;
+pub use crate::sol_ext::ISettlementReceiver;
 
-/// ERC-165 id of `IPayNoteSettlementReceiver`: the selector of its one function.
-pub const PAYNOTE_SETTLEMENT_RECEIVER_INTERFACE_ID: [u8; 4] =
-    IPayNoteSettlementReceiver::settleWithPayNoteCall::SELECTOR;
+/// ERC-165 id of `ISettlementReceiver`: the selector of its one function.
+pub const SETTLEMENT_RECEIVER_INTERFACE_ID: [u8; 4] = ISettlementReceiver::settleCall::SELECTOR;
 
 /// The `supportsInterface` answer of a factory that the PayNote pool can settle.
 pub fn supports_settlement_interface(interface_id: [u8; 4]) -> bool {
     interface_id == outbe_core_common::erc::ERC165_INTERFACE_ID
-        || interface_id == PAYNOTE_SETTLEMENT_RECEIVER_INTERFACE_ID
+        || interface_id == SETTLEMENT_RECEIVER_INTERFACE_ID
 }
 
 /// The two currencies of a right: what its values are stated in, and what gates it.
@@ -62,23 +59,9 @@ impl Quote {
         }
         Ok(())
     }
-
-    /// Rejects a payment that is not exactly the cost. A `settleWithPayNote` payer
-    /// offers a fixed amount, and the factory takes all of it.
-    pub fn require_exact(&self, paid: U256) -> Result<()> {
-        require_exact(paid, self.payment_minor)
-    }
 }
 
-/// Rejects a fixed payment of `paid` for a settlement that costs `required`.
-pub fn require_exact(paid: U256, required: U256) -> Result<()> {
-    if paid != required {
-        return Err(SettlementError::CostMismatch { paid, required }.into());
-    }
-    Ok(())
-}
-
-/// Rejects the extra data of a `settleWithPayNote` call that takes none.
+/// Rejects the extra data of a `settle` call that takes none.
 pub fn require_no_data(data: &[u8]) -> Result<()> {
     if !data.is_empty() {
         return Err(SettlementError::UnexpectedData.into());
@@ -118,43 +101,11 @@ pub fn quote(
     })
 }
 
-/// Rejects a payer whose allowance to the vault router or balance is below `cap`.
-pub fn require_funds(
-    storage: &StorageHandle<'_>,
-    payer: Address,
-    asset: Address,
-    cap: U256,
-) -> Result<()> {
-    if allowance(storage, asset, payer, VAULT_ROUTER_ADDRESS)? < cap
-        || balance_of(storage, asset, payer)? < cap
-    {
-        return Err(SettlementError::InsufficientFunds.into());
-    }
-    Ok(())
-}
-
-/// Asks the vault router to take exactly `amount` of `asset` directly from `payer` and to
-/// deposit it into the reserve vault. The calling factory must be a registered stablecoin
-/// source, and `payer` must approve the vault router. A factory names only its own caller
-/// as `payer`. A zero `amount` moves nothing and emits nothing.
-pub fn collect(
-    storage: &StorageHandle<'_>,
-    payer: Address,
-    asset: Address,
-    amount: U256,
-) -> Result<()> {
-    if amount.is_zero() {
-        return Ok(());
-    }
-    crate::api::deposit_from(storage, payer, asset, amount).map(|_| ())
-}
-
 /// Takes exactly `amount` of `asset` from `payer` into `factory`, the calling factory, and
-/// deposits it from there into the reserve vault. `payer` must approve `factory`: this is the
-/// payment of `settleWithPayNote`, where the factory names only its own caller as `payer`.
-/// The factory keeps nothing. It must be a registered stablecoin source. A zero `amount`
-/// moves nothing and emits nothing.
-pub fn collect_approved(
+/// deposits it from there into the reserve vault. `payer` must approve `factory`. A factory
+/// names only its own caller as `payer`. The factory keeps nothing. It must be a registered
+/// stablecoin source. A zero `amount` moves nothing and emits nothing.
+pub fn collect(
     storage: &StorageHandle<'_>,
     factory: Address,
     payer: Address,
@@ -213,24 +164,4 @@ fn decimals(storage: &StorageHandle<'_>, asset: Address) -> Result<u8> {
     let ret = storage.staticcall(asset, IERC20::decimalsCall {}.abi_encode().into())?;
     IERC20::decimalsCall::abi_decode_returns(&ret)
         .map_err(|_| SettlementError::AssetDecimals.into())
-}
-
-fn allowance(
-    storage: &StorageHandle<'_>,
-    asset: Address,
-    owner: Address,
-    spender: Address,
-) -> Result<U256> {
-    let ret = storage.staticcall(
-        asset,
-        IERC20::allowanceCall { owner, spender }.abi_encode().into(),
-    )?;
-    IERC20::allowanceCall::abi_decode_returns(&ret)
-        .map_err(|_| VaultRouterError::TokenOperationFailed.into())
-}
-
-fn balance_of(storage: &StorageHandle<'_>, asset: Address, account: Address) -> Result<U256> {
-    let ret = storage.staticcall(asset, IERC20::balanceOfCall { account }.abi_encode().into())?;
-    IERC20::balanceOfCall::abi_decode_returns(&ret)
-        .map_err(|_| VaultRouterError::TokenOperationFailed.into())
 }

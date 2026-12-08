@@ -77,20 +77,26 @@ interface IPayNote {
     /// completed with `completePayNoteTransfer` first. A native note cannot settle.
     /// The pool:
     /// - requires `receiver` to answer ERC-165 `supportsInterface` with true for
-    ///   `type(IPayNoteSettlementReceiver).interfaceId`
+    ///   `type(ISettlementReceiver).interfaceId`
     /// - verifies the proof, nullifies the note and appends the change note, if
     ///   there is one
     /// - approves `receiver` for `spendAmountMinor` of the note's asset and calls
-    ///   `receiver.settleWithPayNote(id, asset, spendAmountMinor, data)`
+    ///   `receiver.settle(id, asset, spendAmountMinor, data)`, with the spent amount as
+    ///   the cap of the payment
     /// - requires that the call took exactly `spendAmountMinor` from the pool, and
     ///   clears the allowance
     /// A revert of the receiver reverts the whole call with the receiver's revert
     /// data, and the note stays unspent.
     ///
+    /// The receiver takes only what the settlement costs, so the note must spend
+    /// exactly the cost. A cost in the issuance currency of an entity moves with the
+    /// VWAP snapshot. Pay in the reference currency, where the cost has no
+    /// conversion, to keep a proof valid until it is included.
+    ///
     /// The proof must carry the settlement context: the canonical BN254 element of
     /// `keccak256(0x07 || bytes32(receiver) || bytes32(id) || keccak256(data))`. A
     /// proof bound to another receiver, id or data, or to a withdrawal, reverts.
-    /// @param receiver Contract that implements `IPayNoteSettlementReceiver`. Must
+    /// @param receiver Contract that implements `ISettlementReceiver`. Must
     /// not be zero or this pool.
     /// @param id Entity to settle inside `receiver`.
     /// @param data Extra arguments for `receiver`. Can be empty.

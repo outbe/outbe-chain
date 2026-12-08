@@ -97,28 +97,10 @@ pub fn dispatch(
                         })
                     },
                 ),
-                settleCredis(c) => mutate(&storage, c, caller, |sender, c| {
-                    let (amount, fee) = runtime::settle_credis(
-                        storage.clone(),
-                        sender,
-                        c.credisId,
-                        c.asset,
-                        c.amountCapMinor,
-                    )?;
-                    Ok(ICredisFactory::settleCredisReturn {
-                        settledAmountMinor: amount,
-                        settledFeeMinor: fee,
-                    })
-                }),
-                settleWithPayNote(c) => mutate_void(&storage, c, caller, |sender, c| {
-                    runtime::settle_with_paynote(
-                        storage.clone(),
-                        sender,
-                        c.id,
-                        (c.asset, c.amount),
-                        &c.data,
-                    )
-                    .map(|_| ())
+                settle(c) => mutate_void(&storage, c, caller, |sender, c| {
+                    outbe_vaultrouter::settlement::require_no_data(&c.data)?;
+                    runtime::settle_credis(storage.clone(), sender, c.id, c.asset, c.amountCapMinor)
+                        .map(|_| ())
                 }),
                 quoteSettlement(c) => view(c, |c| {
                     let quote = runtime::quote_settlement(&storage, c.credisId)?;

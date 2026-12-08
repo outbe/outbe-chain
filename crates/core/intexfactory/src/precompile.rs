@@ -45,34 +45,22 @@ pub fn dispatch(
         |call| {
             use IIntexFactory::IIntexFactoryCalls::*;
             match call {
-                settleIntex(c) => mutate_void(&storage, c, caller, |sender, c| {
+                settle(c) => mutate_void(&storage, c, caller, |sender, c| {
+                    // `data` names whose units to settle, and how many.
+                    let (owner, units) = <(Address, U256)>::abi_decode_params_validate(&c.data)
+                        .map_err(|_| IntexFactoryError::UndecodableSettlementData)?;
                     runtime::settle_intex(
                         &storage,
                         runtime::OwnerUnits {
-                            series_id: series_of(&storage, c.intexId)?,
-                            owner: c.owner,
-                            units: c.units,
+                            series_id: series_of(&storage, c.id)?,
+                            owner,
+                            units,
                         },
                         SettlementPayment {
                             payer: sender,
                             asset: c.asset,
                         },
                         c.amountCapMinor,
-                    )
-                }),
-                settleWithPayNote(c) => mutate_void(&storage, c, caller, |sender, c| {
-                    // `data` names whose units to settle, and how many.
-                    let (owner, units) = <(Address, U256)>::abi_decode_params_validate(&c.data)
-                        .map_err(|_| IntexFactoryError::UndecodableSettlementData)?;
-                    runtime::settle_with_paynote(
-                        &storage,
-                        sender,
-                        runtime::OwnerUnits {
-                            series_id: series_of(&storage, c.id)?,
-                            owner,
-                            units,
-                        },
-                        (c.asset, c.amount),
                     )
                 }),
                 supportsInterface(c) => view(c, |c| {

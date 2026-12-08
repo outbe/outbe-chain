@@ -90,6 +90,8 @@ pub struct HashMapStorageProvider {
     /// ahead of the fixed stubs. Models a view whose answer changes between
     /// calls, such as a balance around a transfer.
     sub_call_selector_sequences: HashMap<(Address, [u8; 4]), VecDeque<Bytes>>,
+    /// The ERC-20 tokens registered via [`Self::track_erc20`].
+    erc20: super::erc20_stub::Erc20Stub,
     /// Every sub-call input in dispatch order, so tests can decode what was sent.
     sub_call_inputs: Vec<SubCallInput>,
     scoped_mutation_entitlements: MutationEntitlements,
@@ -153,6 +155,7 @@ impl HashMapStorageProvider {
             sub_call_revert_stubs: HashMap::new(),
             sub_call_selector_stubs: HashMap::new(),
             sub_call_selector_sequences: HashMap::new(),
+            erc20: Default::default(),
             sub_call_inputs: Vec::new(),
             scoped_mutation_entitlements: MutationEntitlements::NONE,
             scoped_mutation_active: None,
@@ -254,6 +257,15 @@ impl HashMapStorageProvider {
     ) {
         self.sub_call_selector_sequences
             .insert((address, selector), returndata.into_iter().collect());
+    }
+
+    /// Makes `token` a minimal ERC-20: `balanceOf` reflects the `transferFrom` calls it
+    /// received, and `transferFrom`, `transfer` and `approve` return `true`. Every account
+    /// starts at zero and no call checks a balance or an allowance: a `transferFrom`
+    /// credits the receiver in full and takes from the sender what it holds. A selector
+    /// stub of one of these functions takes priority over the answer here.
+    pub fn track_erc20(&mut self, token: Address) {
+        self.erc20.track(token);
     }
 
     /// Returns every sub-call input in dispatch order, including calls that failed.
@@ -828,6 +840,7 @@ impl PrecompileStorageProvider for HashMapStorageProvider {
                 gas_refunded: 0,
             });
         }
+        self.erc20.book_transfer(&input);
         if let Some(selector) = input
             .calldata
             .get(..4)
@@ -850,7 +863,11 @@ impl PrecompileStorageProvider for HashMapStorageProvider {
                 });
             }
         }
-        if let Some(returndata) = self.sub_call_stubs.get(&input.target).cloned() {
+        if let Some(returndata) = self
+            .erc20
+            .answer(&input)
+            .or_else(|| self.sub_call_stubs.get(&input.target).cloned())
+        {
             return Ok(SubCallOutput {
                 status: SubCallStatus::Success,
                 returndata,

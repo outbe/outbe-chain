@@ -51,26 +51,18 @@ interface IGemFactory {
         uint16 referenceCurrency
     ) external returns (uint256 gemId);
 
-    /// @notice Settle a gem paying its cost in `asset`. Any caller may pay. The
-    ///         gem stays with its owner.
-    /// @dev Approve the VaultRouter for `amountCapMinor` before calling.
-    ///      Payment is deposited into the Reserve through VaultRouter.
-    /// @param asset Settlement asset the gem accepts.
-    /// @param amountCapMinor The most the payer pays, in `asset` units. A payer whose
-    ///        allowance or balance is below it reverts `InsufficientFunds`; a cost above
-    ///        it reverts `CostAboveCap`. The call takes only the cost.
-    function settleGem(uint256 gemId, address asset, uint256 amountCapMinor) external;
-    /// @notice `IPayNoteSettlementReceiver`: settle a gem with `amount` of `asset` that
-    ///         the caller approved to this factory. The PayNote pool calls it from
+    /// @notice `ISettlementReceiver`: settle a gem paying its cost in `asset`. Any
+    ///         caller may pay, and the PayNote pool pays with a note through
     ///         `IPayNote.settle`. The gem stays with its owner.
-    /// @dev The factory takes `amount` from the caller and deposits it into the
-    ///      reserve vault of the asset.
+    /// @dev Approve this factory for `amountCapMinor` before calling. The factory takes
+    ///      the cost from the caller and deposits it into the reserve vault of the asset.
     /// @param id The gem.
-    /// @param asset A settlement asset the gem accepts.
-    /// @param amount Must be exactly the cost; any other amount reverts `CostMismatch`.
+    /// @param asset Settlement asset the gem accepts.
+    /// @param amountCapMinor The most the payer pays, in `asset` units. A cost above
+    ///        it reverts `CostAboveCap`. The call takes only the cost.
     /// @param data Must be empty.
-    function settleWithPayNote(uint256 id, address asset, uint256 amount, bytes calldata data) external;
-    /// @notice ERC-165. True for ERC-165 itself and for `IPayNoteSettlementReceiver`.
+    function settle(uint256 id, address asset, uint256 amountCapMinor, bytes calldata data) external;
+    /// @notice ERC-165. True for ERC-165 itself and for `ISettlementReceiver`.
     function supportsInterface(bytes4 interfaceId) external view returns (bool);
     /// @notice Burn a settled gem and mint confidential Promis to its owner,
     ///         gated by off-chain proof of work. Any caller may submit. The owner's Promis

@@ -427,9 +427,9 @@ fn partial_spend_appends_exactly_the_circuit_derived_change() {
 
 #[test]
 fn a_settlement_lets_the_receiver_pull_exactly_the_spent_amount() {
-    use crate::sol_ext::{IPayNoteSettlementReceiver, IERC165, IERC20};
+    use crate::sol_ext::{ISettlementReceiver, IERC165, IERC20};
     use outbe_system_common::addresses::PAYNOTE_ADDRESS;
-    use outbe_vaultrouter::settlement::PAYNOTE_SETTLEMENT_RECEIVER_INTERFACE_ID;
+    use outbe_vaultrouter::settlement::SETTLEMENT_RECEIVER_INTERFACE_ID;
 
     let mut provider = HashMapStorageProvider::new(CHAIN_ID);
     let (proof, _, tree) = prove_spend(CHAIN_ID, USDC, 100, 40);
@@ -446,7 +446,7 @@ fn a_settlement_lets_the_receiver_pull_exactly_the_spent_amount() {
         .map(|input| (input.target, input.calldata.clone()))
         .collect();
     let probe = IERC165::supportsInterfaceCall {
-        interfaceId: PAYNOTE_SETTLEMENT_RECEIVER_INTERFACE_ID.into(),
+        interfaceId: SETTLEMENT_RECEIVER_INTERFACE_ID.into(),
     };
     let balance = IERC20::balanceOfCall {
         account: PAYNOTE_ADDRESS,
@@ -455,10 +455,10 @@ fn a_settlement_lets_the_receiver_pull_exactly_the_spent_amount() {
         spender: RECEIVER,
         amount: U256::from(amount),
     };
-    let settle = IPayNoteSettlementReceiver::settleWithPayNoteCall {
+    let settle = ISettlementReceiver::settleCall {
         id: ENTITY_ID,
         asset: USDC,
-        amount: U256::from(40),
+        amountCapMinor: U256::from(40),
         data: Default::default(),
     };
     assert_eq!(

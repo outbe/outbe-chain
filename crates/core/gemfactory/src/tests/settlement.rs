@@ -1,4 +1,5 @@
 use super::*;
+use outbe_system_common::addresses::GEM_FACTORY_ADDRESS;
 use outbe_vaultrouter::settlement::SettlementPayment;
 
 #[test]
@@ -20,7 +21,7 @@ fn settlement_takes_the_rail_the_asset_matched() {
 /// The factory asks the router to take the quoted cost directly from its own caller. The
 /// router does not run here, so the gem stays unsettled.
 #[test]
-fn erc20_settle_asks_the_router_to_take_the_cost_from_the_caller() {
+fn erc20_settle_takes_the_cost_from_the_caller_and_deposits_it() {
     let rate = U256::from(2u64) * six_decimal_unit();
     let mut provider = test_storage(Some(rate));
     let quoted = StorageHandle::enter(&mut provider, |storage| {
@@ -34,10 +35,11 @@ fn erc20_settle_asks_the_router_to_take_the_cost_from_the_caller() {
         .unwrap();
         let (_, quoted, _) = runtime::quote_settlement(&storage, gem_id, SETTLEMENT_ASSET).unwrap();
 
-        let call = crate::precompile::IGemFactory::settleGemCall {
-            gemId: gem_id,
+        let call = crate::precompile::IGemFactory::settleCall {
+            id: gem_id,
             asset: SETTLEMENT_ASSET,
             amountCapMinor: amount_cap(),
+            data: Default::default(),
         };
         let res = crate::precompile::dispatch(storage.clone(), &call.abi_encode(), BOB, U256::ZERO);
         assert_eq!(
@@ -53,16 +55,18 @@ fn erc20_settle_asks_the_router_to_take_the_cost_from_the_caller() {
     let pull = outbe_vaultrouter::test_support::last_deposit_from(&provider).unwrap();
     assert_eq!(
         (pull.payer, pull.asset, pull.assetsMinor),
-        (BOB, SETTLEMENT_ASSET, quoted)
+        (GEM_FACTORY_ADDRESS, SETTLEMENT_ASSET, quoted)
     );
-    // The factory neither takes nor approves the asset itself.
-    assert!(!provider.sub_call_inputs().iter().any(|input| {
-        input.target == SETTLEMENT_ASSET
-            && (input
-                .calldata
-                .starts_with(&IERC20::transferFromCall::SELECTOR)
-                || input.calldata.starts_with(&IERC20::approveCall::SELECTOR))
-    }));
+    // The factory took the cost from the caller, who approved it.
+    let taken = IERC20::transferFromCall {
+        from: BOB,
+        to: GEM_FACTORY_ADDRESS,
+        amount: quoted,
+    };
+    assert!(provider
+        .sub_call_inputs()
+        .iter()
+        .any(|input| { input.target == SETTLEMENT_ASSET && input.calldata == taken.abi_encode() }));
 }
 
 #[test]
@@ -510,7 +514,10 @@ fn an_issuance_payment_quoted_in_the_previous_hour_pays_the_current_cost() {
         );
     });
     let deposit = outbe_vaultrouter::test_support::last_deposit_from(&provider).unwrap();
-    assert_eq!((deposit.payer, deposit.assetsMinor), (ALICE, amount));
+    assert_eq!(
+        (deposit.payer, deposit.assetsMinor),
+        (GEM_FACTORY_ADDRESS, amount)
+    );
 }
 
 #[test]
@@ -721,34 +728,6 @@ fn settlement_error(error: outbe_vaultrouter::settlement::SettlementError) -> St
 }
 
 #[test]
-fn settle_gem_checks_the_funds_before_the_cost() {
-    let unit = six_decimal_unit();
-    for short in [
-        IERC20::balanceOfCall::SELECTOR,
-        IERC20::allowanceCall::SELECTOR,
-    ] {
-        let mut provider = test_storage(Some(U256::from(2u64) * unit));
-        provider.stub_sub_call_at_selector(SETTLEMENT_ASSET, short, word(1));
-        StorageHandle::enter(&mut provider, |storage| {
-            let storage = &storage;
-            let gem_id =
-                issue_at_live_rate(storage, ALICE, U256::from(10u64) * unit, 840, 840).unwrap();
-            let (_, cost, _) =
-                runtime::quote_settlement(storage, gem_id, SETTLEMENT_ASSET).unwrap();
-            for cap in [U256::from(2u64), cost + U256::ONE] {
-                assert_eq!(
-                    settle_capped(storage, gem_id, cap),
-                    settlement_error(
-                        outbe_vaultrouter::settlement::SettlementError::InsufficientFunds
-                    )
-                );
-            }
-            assert_eq!(gem_view(storage, gem_id).item.state, GemState::Issued as u8);
-        });
-    }
-}
-
-#[test]
 fn settle_gem_takes_only_the_cost_within_the_cap() {
     let unit = six_decimal_unit();
     let mut provider = test_storage(Some(U256::from(2u64) * unit));
@@ -770,5 +749,8 @@ fn settle_gem_takes_only_the_cost_within_the_cap() {
         cost
     });
     let deposit = outbe_vaultrouter::test_support::last_deposit_from(&provider).unwrap();
-    assert_eq!((deposit.payer, deposit.assetsMinor), (BOB, cost));
+    assert_eq!(
+        (deposit.payer, deposit.assetsMinor),
+        (GEM_FACTORY_ADDRESS, cost)
+    );
 }

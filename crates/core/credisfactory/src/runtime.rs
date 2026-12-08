@@ -206,40 +206,14 @@ pub fn settle_credis(
         amount,
         |before, paid_asset, repayment| {
             let payment = payment_in(&storage, before, paid_asset, repayment.amount_minor)?;
-            settlement::collect(&storage, caller, paid_asset, payment)?;
+            settlement::collect(
+                &storage,
+                CREDIS_FACTORY_ADDRESS,
+                caller,
+                paid_asset,
+                payment,
+            )?;
             Ok(())
-        },
-    )
-}
-
-/// `settleWithPayNote`: settle a Credis with `amount` of `asset` that `payer` approved to
-/// this factory. `asset` must be the asset of the Credis, and `data` must be empty. `amount`
-/// must be exactly what the settlement takes: the accrued fee plus a part of the outstanding
-/// amount, or all of it. The PayNote pool is the usual `payer`, and any caller may be one.
-/// The factory takes the amount and deposits it into the reserve vault.
-///
-/// NB: `settle_credis` accepts another asset while the asset of the Credis has no vault.
-/// This path does not.
-pub fn settle_with_paynote(
-    storage: StorageHandle<'_>,
-    payer: Address,
-    credis_id: U256,
-    (asset, amount): (Address, U256),
-    data: &[u8],
-) -> Result<(U256, U256)> {
-    settlement::require_no_data(data)?;
-    settle_with(
-        &storage,
-        credis_id,
-        asset,
-        amount,
-        |before, asset, repayment| {
-            if asset != before.asset {
-                return Err(CredisFactoryError::SettlementAssetNotAllowed.into());
-            }
-            // The payer offers a fixed amount, and none of it can go back.
-            settlement::require_exact(amount, repayment.amount_minor)?;
-            settlement::collect_approved(&storage, CREDIS_FACTORY_ADDRESS, payer, asset, amount)
         },
     )
 }

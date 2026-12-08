@@ -62,21 +62,18 @@ pub fn dispatch(
                     },
                 )
             }),
-            settleNod(c) => mutate(&storage, c, caller, |sender, c| {
+            settle(c) => mutate(&storage, c, caller, |sender, c| {
+                outbe_vaultrouter::settlement::require_no_data(&c.data)?;
                 runtime::settle_nod(
                     &storage,
-                    c.nodId,
+                    c.id,
                     SettlementPayment {
                         payer: sender,
                         asset: c.asset,
                     },
                     c.amountCapMinor,
                 )?;
-                Ok(INodFactory::settleNodReturn {})
-            }),
-            settleWithPayNote(c) => mutate(&storage, c, caller, |sender, c| {
-                runtime::settle_with_paynote(&storage, sender, c.id, (c.asset, c.amount), &c.data)?;
-                Ok(INodFactory::settleWithPayNoteReturn {})
+                Ok(INodFactory::settleReturn {})
             }),
             supportsInterface(c) => view(c, |c| {
                 Ok(outbe_vaultrouter::settlement::supports_settlement_interface(c.interfaceId.0))

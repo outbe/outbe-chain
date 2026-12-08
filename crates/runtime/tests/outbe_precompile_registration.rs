@@ -149,7 +149,7 @@ fn sponsored_whitelist_includes_gemfactory_cashout_entrypoint() {
 
     assert!(
         SPONSORED_TARGET_WHITELIST.contains(&GEM_FACTORY_ADDRESS),
-        "zero-balance Gem owners need sponsored settleGem and minePromis"
+        "zero-balance Gem owners need sponsored settle and minePromis"
     );
 }
 

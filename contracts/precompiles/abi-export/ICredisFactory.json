@@ -315,41 +315,7 @@
   },
   {
     "type": "function",
-    "name": "settleCredis",
-    "inputs": [
-      {
-        "name": "credisId",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "asset",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "amountCapMinor",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "settledAmountMinor",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "settledFeeMinor",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "settleWithPayNote",
+    "name": "settle",
     "inputs": [
       {
         "name": "id",
@@ -362,7 +328,7 @@
         "internalType": "address"
       },
       {
-        "name": "amount",
+        "name": "amountCapMinor",
         "type": "uint256",
         "internalType": "uint256"
       },
