@@ -3,25 +3,18 @@ pragma solidity 0.8.30;
 
 import {console2} from "forge-std/console2.sol";
 import {HYPERLANE_CONTROLLER, IHyperlaneController} from "@precompiles/IHyperlaneController.sol";
-import {CROSSCHAIN_BRIDGE} from "@shared/DeployScript.sol";
 import {DeployAll} from "./DeployAll.s.sol";
 import {Config, Core} from "./HyperlaneCreate3.sol";
-
-/// @dev The top-up of the CrosschainBridge precompile.
-interface ICrosschainBridgeFund {
-    function fund() external payable;
-}
 
 /// @dev Initializes the HyperlaneController with the Hyperlane contracts of every chain. Run it on
 ///      Outbe only, one time, after TransferOwnership on every chain.
 ///
 /// The HyperlaneController accepts the ownership of the ISM of each chain: on the other chains
-/// through the Interchain Account. The CrosschainBridge pays those messages, so the script first
-/// sends it `CROSSCHAIN_BRIDGE_FUND` wei.
+/// through the Interchain Account. Those messages pay no fee: see ZeroFeeIcaHook.
 ///
-/// A script cannot run a precompile: the two calls are raw calls, and the node runs them.
+/// A script cannot run a precompile: the call is a raw call, and the node runs it.
 ///
-/// Env: the env of DeployAll, and `CROSSCHAIN_BRIDGE_FUND` (optional).
+/// Env: the env of DeployAll.
 contract InitializeController is DeployAll {
     error NotOutbe(uint256 chainId);
 
@@ -32,18 +25,15 @@ contract InitializeController is DeployAll {
         Core memory a = addresses(create3Factory(), saltVersion(), deployer);
 
         vm.startBroadcast(deployerPk);
-        initializeController(a, c, vm.envOr("CROSSCHAIN_BRIDGE_FUND", uint256(0)));
+        initializeController(a, c);
         vm.stopBroadcast();
         console2.log("=== InitializeController complete ===");
     }
 
     /// @dev Requires an active broadcast from the deployer of the HyperlaneController.
-    function initializeController(Core memory a, Config memory c, uint256 fund) public {
+    function initializeController(Core memory a, Config memory c) public {
         if (!c.outbe) revert NotOutbe(block.chainid);
-        bool sent = true;
-        if (fund != 0) (sent,) = CROSSCHAIN_BRIDGE.call{value: fund}(abi.encodeCall(ICrosschainBridgeFund.fund, ()));
-        _check(CROSSCHAIN_BRIDGE, sent, "fund");
-        (sent,) = HYPERLANE_CONTROLLER.call(initializeCall(a, c));
+        (bool sent,) = HYPERLANE_CONTROLLER.call(initializeCall(a, c));
         _check(HYPERLANE_CONTROLLER, sent, "initialize");
     }
 

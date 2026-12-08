@@ -29,9 +29,6 @@ pub enum CrosschainBridgeError {
     #[error("gas limit must be non-zero")]
     InvalidGasLimit,
 
-    #[error("fund requires a non-zero value")]
-    ZeroFund,
-
     #[error("owner balance {available} is below the required {required}")]
     InsufficientBalance { required: U256, available: U256 },
 
@@ -58,7 +55,6 @@ impl From<CrosschainBridgeError> for PrecompileError {
             CrosschainBridgeError::InvalidGasLimit => {
                 ICrosschainBridge::InvalidGasLimit {}.abi_encode()
             }
-            CrosschainBridgeError::ZeroFund => ICrosschainBridge::ZeroFund {}.abi_encode(),
             CrosschainBridgeError::InsufficientBalance {
                 required,
                 available,

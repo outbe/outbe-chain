@@ -49,7 +49,7 @@ contract DeployHooks is HyperlaneStep {
                 factory,
                 salt,
                 HyperlaneCreate3.RELAY,
-                address(new HyperlaneRelay(IMailbox(a.mailbox), IIsm(a.ism))),
+                address(new HyperlaneRelay(IMailbox(a.mailbox), IIsm(a.ism), freeSender(a, c))),
                 a.proxyAdmin,
                 // The beneficiary is the HyperlaneRelay: see the contract.
                 abi.encodeCall(InterchainGasPaymaster.initialize, (c.owner, a.relay))
@@ -102,6 +102,13 @@ contract DeployHooks is HyperlaneStep {
     }
 
     /// @dev The gas oracle of `domain` on this chain.
+    /// @dev The sender whose messages pay no fee to the HyperlaneRelay: on Outbe the Interchain
+    ///      Account router, which takes messages from CrosschainBridge only. No sender on the
+    ///      other chains.
+    function freeSender(Core memory a, Config memory c) public pure returns (address) {
+        return c.outbe ? a.icaRouter : address(0);
+    }
+
     function gasOracle(Core memory a, Config memory c, uint32 domain) public view returns (address) {
         return c.outbe && domain != block.chainid ? HYPERLANE_CONTROLLER : a.gasOracle;
     }
