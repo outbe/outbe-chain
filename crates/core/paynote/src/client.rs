@@ -1,8 +1,9 @@
 //! Off-chain side of the PayNote pool: notes, membership witnesses, proofs and
 //! transfer announcements.
 //!
-//! Feed ordered `PayNoteCreated` commitments into the shared [`PayNoteTree`]. Callers validate
-//! event indexes and compare its root with the pool before using a witness.
+//! Feed ordered `PayNoteCreated` commitments into the shared [`PayNoteTree`].
+//! Callers validate event indexes and compare the tree root with the pool root
+//! before they use a witness.
 //!
 //! A sender seals the details of a locked note with [`seal_announcement`]. A
 //! recipient scans `PayNoteTransferred` events with [`open_announcement`].
@@ -53,7 +54,7 @@ pub struct ReceiverBundle {
     pub chain_id: u64,
     /// The `note_sn` of a key the recipient holds. A transfer lock names it.
     pub recipient_pk: Field,
-    /// Grumpkin public key that the note details are encrypted to.
+    /// Grumpkin public key to which the payer encrypts the note details.
     pub view_key: Affine,
 }
 
@@ -111,8 +112,8 @@ pub struct TransferDetails {
     pub sender_serial: Field,
     /// The sender's nonce. It blinds the lock and keys the nullifier.
     pub rho: Field,
-    /// The sender's [`crate::hash::kyc_commitment`], or zero without KYC. It
-    /// is published in the clear, after the encrypted details.
+    /// The sender's [`crate::hash::kyc_commitment`], or zero without KYC. The
+    /// announcement publishes it in the clear, after the encrypted details.
     pub kyc_commitment: Field,
 }
 
@@ -128,7 +129,8 @@ pub struct Announcement {
 
 const VIEW_TAG_INFO: &[u8] = b"outbe/paynote/announcement/tag/v1";
 const MEMO_KEY_INFO: &[u8] = b"outbe/paynote/announcement/key/v1";
-/// The memo key is derived per locked note and used once, so the nonce is fixed.
+/// Both parties derive the memo key for one locked note and use it once, so
+/// the nonce is fixed.
 const MEMO_NONCE: [u8; 12] = [0; 12];
 
 /// The view tag and the memo key that both parties derive from the shared
@@ -384,7 +386,7 @@ fn word(field: &Field) -> Result<B256, PayNoteError> {
 }
 
 /// Everything the pool and the prover need about one ordinary note. `key` is
-/// the secret; the holder must store it durably before funding the note.
+/// the secret. The holder must store it durably before they fund the note.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Note {
     pub key: Field,
@@ -420,8 +422,9 @@ impl Note {
     /// behind. `None` for a full spend, which the circuits represent with the
     /// zero commitment.
     ///
-    /// The change key is derived from this note's key and nullifier, so the
-    /// owner can rebuild the change note from what they already hold.
+    /// The client derives the change key from the key and the nullifier of
+    /// this note. Thus the owner can rebuild the change note from what they
+    /// already hold.
     pub fn change(&self, chain_id: u64, spend_amount: U256) -> Result<Option<Self>, PayNoteError> {
         match self.amount.checked_sub(spend_amount) {
             Some(remaining) if !remaining.is_zero() => {
@@ -497,12 +500,13 @@ impl LockedNote {
 }
 
 /// Prove `C` in-process. A witness that does not satisfy the circuit fails
-/// here, before anything is sent.
+/// here, before the client sends anything.
 fn prove<C: Circuit + CircuitId>(
     witness: &C::Witness,
     public: &C::PublicInputs,
 ) -> Result<Vec<Vec<u8>>, PayNoteError> {
-    // The node initializes Barretenberg at launch; a client does it before its first proof.
+    // The node initializes Barretenberg at launch. A client initializes it
+    // before its first proof.
     BarretenbergHandler::init()
         .map_err(|error| PayNoteError::VerifierUnavailable(error.to_string()))?;
     ProofGenerator::<C>::generate(&Barretenberg::default(), witness, public)
@@ -621,7 +625,7 @@ pub fn transfer_proof(
 
 /// Prove that the holder of `auth_key` resolves `locked`, at `leaf_index` of
 /// `tree`, into an ordinary note under `output_serial`. The recipient may act
-/// at any time, the sender once `locked.deadline <= not_before`.
+/// at any time. The sender may act once `locked.deadline <= not_before`.
 pub fn transfer_complete_proof(
     chain_id: u64,
     tree: &PayNoteTree,

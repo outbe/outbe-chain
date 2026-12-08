@@ -1,8 +1,8 @@
 //! Outbe `DispatchFn` adapter for the PayNote precompile, the payable-selector
 //! policy, and the selector-sensitive base gas.
 //!
-//! Deposits, proof-authorized merges, settlements, withdrawals and transfers, and
-//! views are public.
+//! Every method is public: deposits, proof-authorized merges, settlements,
+//! withdrawals, transfers and views.
 
 use alloy_primitives::{Address, Bytes, U256};
 use alloy_sol_types::{sol, SolCall, SolInterface};
@@ -21,9 +21,10 @@ use crate::schema::PayNoteContract;
 /// address to `ValuePolicy::Payable`.
 pub const PAYABLE_SELECTORS: &[[u8; 4]] = &[IPayNote::depositCall::SELECTOR];
 
-/// Base gas for `deposit`: chain-ID absorption, the in-memory depth-32 zero
-/// ladder, commitment derivation, one depth-32 append, and the ERC20 and
-/// receiver sub-calls (which meter their own execution on top).
+/// Base gas for `deposit`. It covers chain-ID absorption, the in-memory
+/// depth-32 zero ladder, commitment derivation and one depth-32 append. It also
+/// covers the ERC20 and receiver sub-calls, which meter their own execution in
+/// addition.
 pub const PAYNOTE_DEPOSIT_BASE_GAS: u64 = 850_000;
 
 /// One merge verification plus the existing conservative tree-work allowance.
@@ -31,7 +32,7 @@ pub const PAYNOTE_DEPOSIT_BASE_GAS: u64 = 850_000;
 pub const PAYNOTE_MERGE_BASE_GAS: u64 =
     PAYNOTE_DEPOSIT_BASE_GAS + outbe_primitives::storage::gas::ZK_VERIFY_GAS;
 
-/// Base gas for the read-only views: a handful of storage reads, plus the
+/// Base gas for the read-only views: a few storage reads, plus the
 /// root-window scan for `isKnownRoot`.
 pub const PAYNOTE_VIEW_BASE_GAS: u64 = 30_000;
 
@@ -120,7 +121,7 @@ pub fn dispatch(
                 runtime::withdraw(&storage, &c.proof, c.recipient)
             }),
             transferPayNote(c) => mutate_void(&storage, c, caller, |_, c| {
-                // TODO: verify `c.kycProof`. It is ignored for now.
+                // TODO: verify `c.kycProof`. The pool ignores it for now.
                 runtime::transfer(&storage, &c.proof, &c.ephemeralPubKey, &c.metadata)
             }),
             completePayNoteTransfer(c) => mutate_void(&storage, c, caller, |_, c| {
@@ -151,8 +152,8 @@ pub fn dispatch(
     })
 }
 
-/// Base gas charged by the registry before invoking [`dispatch`]:
-/// selector-sensitive, mirroring the methods' fixed costs.
+/// Base gas that the registry charges before it invokes [`dispatch`]. The value
+/// depends on the selector and mirrors the fixed cost of each method.
 pub fn base_gas(input: &[u8]) -> u64 {
     match input.first_chunk::<4>() {
         Some(&IPayNote::depositCall::SELECTOR) => PAYNOTE_DEPOSIT_BASE_GAS,

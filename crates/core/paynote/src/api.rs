@@ -4,8 +4,7 @@
 //! read-only state of the pool. A spend itself goes through `IPayNote.settle` or
 //! `IPayNote.withdraw`.
 //!
-//! Callers depend on this module, not on [`crate::runtime`] or
-//! [`crate::state`]-level internals.
+//! Callers depend on this module, not on the internals of [`crate::runtime`].
 
 use alloy_primitives::B256;
 use outbe_primitives::error::Result;
@@ -15,14 +14,14 @@ use crate::schema::PayNoteContract;
 
 pub use crate::context::{settle_context, transfer_context, withdraw_context};
 
-/// Whether `root` is inside the acceptance window. Useful for pre-flighting a
-/// spend before committing to the gas of full verification.
+/// Whether `root` is inside the acceptance window. A caller can check a spend
+/// with it before the caller pays the gas of full verification.
 pub fn is_known_root(storage: &StorageHandle<'_>, root: B256) -> Result<bool> {
     let paynote: PayNoteContract<'_> = storage.contract();
     Ok(paynote.recent_roots.read_all()?.contains(&root))
 }
 
-/// Whether `nullifier` has already been spent.
+/// Whether `nullifier` is spent.
 pub fn is_spent(storage: &StorageHandle<'_>, nullifier: B256) -> Result<bool> {
     let paynote: PayNoteContract<'_> = storage.contract();
     paynote.spent_nullifiers.read(&nullifier)

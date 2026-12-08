@@ -1,9 +1,9 @@
 //! Unit and dispatch tests for the PayNote precompile.
 //!
-//! The round-trip tests are the load-bearing ones: they prove a real
+//! The round-trip tests are the most important ones. They prove a real
 //! `outbe.paynote` statement from **Rust-computed** public inputs and
 //! verify it through the production decoder. If `hash.rs` drifted from the
-//! frozen circuit's `paynote.nr`, the Rust root/nullifier would disagree with
+//! frozen noir library `outbe-paynote-lib`, the Rust root/nullifier would disagree with
 //! the in-circuit ones and proving would fail. That failure is what pins the
 //! mirror.
 //!
@@ -86,7 +86,7 @@ use crate::test_support::{
 };
 
 /// Prove a spend of `spend_amount` out of a single-leaf tree holding `amount`
-/// of `asset`, returning the combined proof and the statement it carries.
+/// of `asset`. Return the combined proof and the statement it carries.
 fn prove_spend(
     chain_id: u64,
     asset: Address,
@@ -133,8 +133,8 @@ fn unknown_selector_is_priced_out_of_gas() {
 
 #[test]
 fn asset_separates_otherwise_identical_notes() {
-    // The whole reason the commitment binds the asset: a note funded in one
-    // token must not be spendable as another.
+    // The commitment binds the asset for this reason: a note funded in one
+    // token must not be spendable as another token.
     let usdc = note(CHAIN_ID, 17, USDC, U256::from(100));
     let wbtc = note(CHAIN_ID, 17, WBTC, U256::from(100));
     assert_eq!(usdc.serial, wbtc.serial, "serial is asset-independent");
@@ -144,8 +144,8 @@ fn asset_separates_otherwise_identical_notes() {
 
 #[test]
 fn one_serial_two_amounts_stay_independently_spendable() {
-    // The nullifier binds the commitment, not the serial, so two notes sharing
-    // a serial do not alias onto one nullifier and lock each other out.
+    // The nullifier binds the commitment, not the serial. Thus two notes that
+    // share a serial do not alias onto one nullifier and block each other.
     let a = note(CHAIN_ID, 17, USDC, U256::from(40));
     let b = note(CHAIN_ID, 17, USDC, U256::from(60));
     assert_eq!(a.serial, b.serial);
@@ -417,7 +417,7 @@ fn partial_spend_appends_exactly_the_circuit_derived_change() {
             "the appended leaf is the circuit-derived change commitment"
         );
 
-        // And the resulting root must match a recompute over both leaves.
+        // The resulting root must also match a recomputation over both leaves.
         let mut reference = new_tree(CHAIN_ID).unwrap();
         reference.append(tree.leaves()[0]).unwrap();
         reference.append(public.change_commitment).unwrap();
@@ -437,9 +437,9 @@ fn a_settlement_lets_the_receiver_pull_exactly_the_spent_amount() {
     stub_pull(&mut provider, 40);
     provider.enter(|storage| redeem(&storage, &proof).unwrap());
 
-    // The pool probes the receiver, approves it for only the spent amount, calls
-    // it, checks its own balance around the call and clears the allowance. The
-    // change of 60 stays in the pool.
+    // The pool probes the receiver and approves it for only the spent amount.
+    // Then it calls the receiver, checks its own balance around the call and
+    // clears the allowance. The change of 60 stays in the pool.
     let calls: Vec<_> = provider
         .sub_call_inputs()
         .iter()
@@ -773,8 +773,8 @@ fn a_substituted_change_commitment_fails_verification() {
 
 #[test]
 fn a_note_cannot_be_spent_as_a_different_asset() {
-    // Bind the proof to USDC, then seed a pool whose leaf was built for WBTC:
-    // membership fails, so the spend is rejected.
+    // Bind the proof to USDC, then seed a pool with a leaf built for WBTC.
+    // Membership fails, so the pool rejects the spend.
     let mut provider = HashMapStorageProvider::new(CHAIN_ID);
     let (proof, _, _) = prove_spend(CHAIN_ID, USDC, 100, 100);
     seed_pool(
