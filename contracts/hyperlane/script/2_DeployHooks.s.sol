@@ -24,10 +24,14 @@ import {Config, Core, HyperlaneCreate3, HyperlaneStep} from "./HyperlaneCreate3.
 /// The gas oracle of each other chain is the HyperlaneController on Outbe, and a StorageGasOracle
 /// on the other chains. Outbe also sends messages to itself (an Intex auction on Outbe). The
 /// HyperlaneController has no gas data for Outbe, so the gas oracle of the Outbe domain on Outbe
-/// is a StorageGasOracle with fixed data. DeployAll runs it.
+/// is a StorageGasOracle too.
+///
+/// The StorageGasOracle of each chain gets the default gas data of Outbe, so the fee of a message
+/// to Outbe is not 0 after the deploy. On the other chains a vote replaces the gas price
+/// (`SetOutbeGasData`). DeployAll runs it.
 contract DeployHooks is HyperlaneStep {
     uint256 constant MAX_PROTOCOL_FEE = 0.1 ether;
-    /// @dev The gas data of a message from Outbe to Outbe: the token is the same, so the rate is 1.
+    /// @dev The default gas data of Outbe: the rate 1, as the HyperlaneController sets it.
     uint128 constant OUTBE_EXCHANGE_RATE = 1e10;
     uint128 constant OUTBE_GAS_PRICE = 8;
 
@@ -82,13 +86,13 @@ contract DeployHooks is HyperlaneStep {
         InterchainGasPaymaster.GasParam[] memory params = _missingGasConfigs(a, c);
         if (params.length != 0) HyperlaneRelay(payable(a.relay)).setDestinationGasConfigs(params);
 
-        if (c.outbe) {
-            uint32 outbe = uint32(block.chainid);
-            (uint128 rate, uint128 price) = StorageGasOracle(a.gasOracle).remoteGasData(outbe);
-            if (rate != OUTBE_EXCHANGE_RATE || price != OUTBE_GAS_PRICE) {
-                StorageGasOracle(a.gasOracle)
-                    .setRemoteGasData(StorageGasOracle.RemoteGasDataConfig(outbe, OUTBE_EXCHANGE_RATE, OUTBE_GAS_PRICE));
-            }
+        // The first domain of the config is Outbe. A rate of 0 means no gas data: a later run does
+        // not replace the gas price of a vote.
+        uint32 outbe = c.domains[0];
+        (uint128 rate,) = StorageGasOracle(a.gasOracle).remoteGasData(outbe);
+        if (rate == 0) {
+            StorageGasOracle(a.gasOracle)
+                .setRemoteGasData(StorageGasOracle.RemoteGasDataConfig(outbe, OUTBE_EXCHANGE_RATE, OUTBE_GAS_PRICE));
         }
     }
 

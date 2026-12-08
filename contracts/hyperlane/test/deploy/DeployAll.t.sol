@@ -118,7 +118,10 @@ contract DeployAllTest is Test {
         bytes memory message = abi.encodePacked(
             uint8(3), uint32(0), ORIGIN, _toBytes32(address(this)), DESTINATION, _toBytes32(address(recipient)), "hello"
         );
-        bytes32 id = Mailbox(origin.mailbox).dispatch(DESTINATION, _toBytes32(address(recipient)), "hello");
+        // The default gas data of Outbe: 50_000 gas at the gas price 8.
+        uint256 fee = Mailbox(origin.mailbox).quoteDispatch(DESTINATION, _toBytes32(address(recipient)), "hello");
+        assertEq(fee, 400_000);
+        bytes32 id = Mailbox(origin.mailbox).dispatch{value: fee}(DESTINATION, _toBytes32(address(recipient)), "hello");
         assertEq(id, keccak256(message), "message");
 
         vm.chainId(DESTINATION);
