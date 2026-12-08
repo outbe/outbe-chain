@@ -28,9 +28,11 @@ remappings = [
     "@shared/=../shared/src/",
     # The precompile interfaces, as in contracts/tokens.
     "@precompiles/=../precompiles/src/",
+    # The Hyperlane interfaces.
+    "@hyperlane/=../hyperlane/src/",
 ]
-# @shared sources live outside this project.
-allow_paths = ["../shared/src", "../precompiles/src"]
+# @shared, @precompiles and @hyperlane sources live outside this project.
+allow_paths = ["../shared/src", "../precompiles/src", "../hyperlane/src"]
 
 gas_reports = ["*"]
 fs_permissions = [{ access = "read-write", path = "./" }]

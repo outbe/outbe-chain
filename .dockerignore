@@ -10,6 +10,8 @@ data
 contracts/*
 !contracts/crosschain
 !contracts/crosschain/**
+!contracts/hyperlane
+!contracts/hyperlane/**
 !contracts/intex
 !contracts/intex/**
 !contracts/precompiles
