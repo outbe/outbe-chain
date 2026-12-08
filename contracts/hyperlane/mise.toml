@@ -63,29 +63,3 @@ run = '''
 set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
 forge script script/InitializeController.s.sol:InitializeController --rpc-url "$NETWORK" --broadcast --slow --legacy -vvv --skip-simulation
 '''
-
-# Test message (require NETWORK, DEPLOYER_PK, HYPERLANE_MAILBOX and HYPERLANE_TEST_RECIPIENT_ADDRESS in $ENV_FILE).
-# These are cast calls, not a forge script: on Outbe the fee comes from the HyperlaneController precompile, and
-# a forge script cannot run a precompile.
-
-[tasks.send-test-message]
-description = "Send a test message from this chain to the TestRecipient of DESTINATION_CHAIN_ID; prints MESSAGE_ID"
-run = '''
-set -eu
-set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
-: "${DESTINATION_CHAIN_ID:?set DESTINATION_CHAIN_ID}"
-recipient=$(cast to-uint256 "$HYPERLANE_TEST_RECIPIENT_ADDRESS")
-body=$(cast from-utf8 "${TEST_MESSAGE:-test}")
-fee=$(cast call "$HYPERLANE_MAILBOX" 'quoteDispatch(uint32,bytes32,bytes)(uint256)' "$DESTINATION_CHAIN_ID" "$recipient" "$body" --rpc-url "$NETWORK" | cut -d' ' -f1)
-cast send "$HYPERLANE_MAILBOX" 'dispatch(uint32,bytes32,bytes)' "$DESTINATION_CHAIN_ID" "$recipient" "$body" --value "$fee" --private-key "$DEPLOYER_PK" --rpc-url "$NETWORK" >/dev/null
-# The id of the last message of the Mailbox. Another sender in the same seconds gives another id.
-echo "MESSAGE_ID=$(cast call "$HYPERLANE_MAILBOX" 'latestDispatchedId()(bytes32)' --rpc-url "$NETWORK")"
-'''
-
-[tasks.check-test-message]
-description = "On the destination chain: print true when the Mailbox delivered MESSAGE_ID"
-run = '''
-set -eu
-set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
-cast call "$HYPERLANE_MAILBOX" 'delivered(bytes32)(bool)' "${MESSAGE_ID:?set MESSAGE_ID}" --rpc-url "$NETWORK"
-'''

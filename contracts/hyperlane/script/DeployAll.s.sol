@@ -20,7 +20,7 @@ import {Config, Core} from "./HyperlaneCreate3.sol";
 ///      link and owner back. A contract that already exists is kept, and a re-run only checks.
 ///   1. ProxyAdmin, multisig ISM, Mailbox
 ///   2. MerkleTreeHook, HyperlaneRelay (the IGP), gas oracle, the required hook and the default hook
-///   3. ValidatorAnnounce, TestRecipient, Interchain Account router
+///   3. ValidatorAnnounce, Interchain Account router
 ///
 /// The owner is the deployer: governance has no account before the HyperlaneController is
 /// initialized. TransferOwnership gives the contracts to governance.
@@ -87,7 +87,6 @@ contract DeployAll is DeployScript, DeployMailbox, DeployHooks, DeployRouter {
         _logAddress("HYPERLANE_PROTOCOL_FEE_ADDRESS", a.protocolFee);
         _logAddress("HYPERLANE_VALIDATOR_ANNOUNCE_ADDRESS", a.validatorAnnounce);
         _logAddress("HYPERLANE_ICA_ROUTER_ADDRESS", a.icaRouter);
-        _logAddress("HYPERLANE_TEST_RECIPIENT_ADDRESS", a.testRecipient);
     }
 
     /// @dev Reverts unless every contract of `a` holds the links and the owner that `c` asks for.
@@ -115,8 +114,6 @@ contract DeployAll is DeployScript, DeployMailbox, DeployHooks, DeployRouter {
         _check(a.relay, relay.beneficiary() == a.relay, "beneficiary");
         _check(a.merkleTreeHook, address(MerkleTreeHook(a.merkleTreeHook).mailbox()) == a.mailbox, "mailbox");
         _check(a.validatorAnnounce, address(ValidatorAnnounce(a.validatorAnnounce).mailbox()) == a.mailbox, "mailbox");
-
-        _check(a.testRecipient, a.testRecipient.code.length != 0, "code");
 
         InterchainAccountRouter router = InterchainAccountRouter(payable(a.icaRouter));
         _check(a.icaRouter, address(router.mailbox()) == a.mailbox, "mailbox");

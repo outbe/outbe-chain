@@ -71,7 +71,8 @@ contract DeployAllTest is Test {
         c.outbe = true;
         script.deployAll(factory, SALT, address(script), c);
         Core memory a = script.addresses(factory, SALT, address(script));
-        bytes32 recipient = _toBytes32(a.testRecipient);
+        TestRecipient target = new TestRecipient();
+        bytes32 recipient = _toBytes32(address(target));
 
         // 50_000 gas (the default of the IGP) at the gas price 8 and the rate 1.
         uint256 fee = Mailbox(a.mailbox).quoteDispatch(DESTINATION, recipient, "hello");
@@ -84,7 +85,7 @@ contract DeployAllTest is Test {
         _deliver(a, a, DESTINATION, id, message);
 
         assertTrue(Mailbox(a.mailbox).delivered(id));
-        assertEq(TestRecipient(payable(a.testRecipient)).lastData(), "hello");
+        assertEq(target.lastData(), "hello");
     }
 
     function test_Deploy_SecondRunKeepsTheContracts() public {
@@ -112,7 +113,7 @@ contract DeployAllTest is Test {
         address factory2 = address(new Create3Factory());
         script.deployAll(factory2, SALT, address(script), c);
         Core memory destination = script.addresses(factory2, SALT, address(script));
-        TestRecipient recipient = TestRecipient(payable(destination.testRecipient));
+        TestRecipient recipient = new TestRecipient();
 
         vm.chainId(ORIGIN);
         bytes memory message = abi.encodePacked(
