@@ -6,12 +6,15 @@ import {Mailbox} from "@hyperlane-xyz/core/contracts/Mailbox.sol";
 import {MerkleTreeHook} from "@hyperlane-xyz/core/contracts/hooks/MerkleTreeHook.sol";
 import {IGasOracle} from "@hyperlane-xyz/core/contracts/interfaces/IGasOracle.sol";
 import {CheckpointLib} from "@hyperlane-xyz/core/contracts/libs/CheckpointLib.sol";
+import {InterchainAccountRouter} from "@hyperlane-xyz/core/contracts/middleware/InterchainAccountRouter.sol";
+import {CallLib} from "@hyperlane-xyz/core/contracts/middleware/libs/Call.sol";
 import {TestRecipient} from "@hyperlane-xyz/core/contracts/test/TestRecipient.sol";
 import {HYPERLANE_CONTROLLER} from "@precompiles/IHyperlaneController.sol";
 import {Create3Factory} from "@shared/Create3Factory.sol";
-import {DeployScript} from "@shared/DeployScript.sol";
+import {CROSSCHAIN_BRIDGE, DeployScript} from "@shared/DeployScript.sol";
 import {DeployAll} from "../../script/DeployAll.s.sol";
 import {Config, Core} from "../../script/HyperlaneCreate3.sol";
+import {ZeroFeeIcaHook} from "../../src/ZeroFeeIcaHook.sol";
 import {HyperlaneRelay} from "../../src/HyperlaneRelay.sol";
 import {IHyperlaneRelay} from "../../src/interfaces/IHyperlane.sol";
 
@@ -64,6 +67,39 @@ contract DeployAllTest is Test {
         (IGasOracle own,) = relay.destinationGasConfigs(DESTINATION);
         assertEq(address(remote), HYPERLANE_CONTROLLER, "another chain");
         assertEq(address(own), a.gasOracle, "Outbe");
+    }
+
+    function test_OnOutbeOnlyCrosschainBridgeSendsThroughTheRouter_AndPaysNoFee() public {
+        vm.chainId(DESTINATION);
+        c.outbe = true;
+        script.deployAll(factory, SALT, address(script), c);
+        Core memory a = script.addresses(factory, SALT, address(script));
+        script.checkCore(a, c);
+        InterchainAccountRouter router = InterchainAccountRouter(payable(a.icaRouter));
+
+        // The gas oracle of the other chain is the HyperlaneController. A test has no precompile,
+        // so a call of the gas oracle reverts: the quote and the dispatch do not call it.
+        assertEq(router.quoteGasPayment(ORIGIN), 0);
+        uint32 count = Mailbox(a.mailbox).nonce();
+        vm.prank(CROSSCHAIN_BRIDGE);
+        router.callRemote(ORIGIN, _calls());
+        assertEq(Mailbox(a.mailbox).nonce(), count + 1);
+
+        vm.expectRevert(ZeroFeeIcaHook.NotCrosschainBridge.selector);
+        router.callRemote(ORIGIN, _calls());
+    }
+
+    function test_OnAnotherChainTheRouterIsOpenAndItsMessagesPay() public {
+        script.deployAll(factory, SALT, address(script), c);
+        Core memory a = script.addresses(factory, SALT, address(script));
+        InterchainAccountRouter router = InterchainAccountRouter(payable(a.icaRouter));
+        assertEq(a.zeroFeeIcaHook.code.length, 0, "no hook");
+
+        uint256 fee = router.quoteGasPayment(DESTINATION);
+        assertGt(fee, 0);
+        vm.expectRevert("StaticAggregationHook: insufficient value");
+        router.callRemote(DESTINATION, _calls());
+        router.callRemote{value: fee}(DESTINATION, _calls());
     }
 
     function test_MessageGoesFromOutbeToOutbe() public {
@@ -159,6 +195,12 @@ contract DeployAllTest is Test {
         emit IHyperlaneRelay.Delivered(id, c.validators[0]);
         vm.prank(c.validators[0]);
         HyperlaneRelay(payable(destination.relay)).deliver(metadatas, messages);
+    }
+
+    /// @dev One call of an Interchain Account.
+    function _calls() private view returns (CallLib.Call[] memory calls) {
+        calls = new CallLib.Call[](1);
+        calls[0] = CallLib.Call(_toBytes32(address(this)), 0, "");
     }
 
     function _toBytes32(address account) private pure returns (bytes32) {

@@ -61,5 +61,10 @@ forge script script/TransferOwnership.s.sol:TransferOwnership --rpc-url "$NETWOR
 description = "Outbe only, one time: initialize HyperlaneController with the contracts of every chain"
 run = '''
 set -a; f="${ENV_FILE:-.env}"; [ -f "$f" ] && . "$f"; set +a
-forge script script/InitializeController.s.sol:InitializeController --rpc-url "$NETWORK" --broadcast --slow --legacy -vvv --skip-simulation
+# forge cannot run a precompile, so the script only prints the call. cast sends it to the node.
+out=$(forge script script/InitializeControllerCall.s.sol:InitializeControllerCall --rpc-url "$NETWORK" -vvv) || { echo "$out"; exit 1; }
+echo "$out"
+call=$(echo "$out" | sed -nE 's/^[[:space:]]*HYPERLANE_CONTROLLER_INITIALIZE_CALL=(0x[0-9a-fA-F]+)[[:space:]]*$/\1/p' | tail -n 1)
+[ -n "$call" ] || { echo "The script printed no HYPERLANE_CONTROLLER_INITIALIZE_CALL" >&2; exit 1; }
+cast send 0x000000000000000000000000000000000000EE14 "$call" --rpc-url "$NETWORK" --private-key "$DEPLOYER_PK" --legacy
 '''

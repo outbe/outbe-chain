@@ -12,10 +12,10 @@ import {Config, Core} from "./HyperlaneCreate3.sol";
 
 /// @dev Gives the Hyperlane contracts of one chain to governance: the CrosschainBridge precompile on
 ///      Outbe, its Interchain Account on each other chain. Run it on every chain after DeployAll,
-///      and before InitializeController.
+///      and before the task `initialize-controller`.
 ///
 /// The ISM has an ownership of two steps: this script names governance, and the
-/// HyperlaneController accepts in InitializeController.
+/// HyperlaneController accepts in the task `initialize-controller`.
 ///
 /// A contract that the deployer does not own is passed, so a re-run sends only what is missing.
 ///
