@@ -9,7 +9,7 @@ import {IntexAuctionTargetRouter} from "@contracts/target/IntexAuctionTargetRout
 import {IIntexAuctionTargetRouter} from "@contracts/target/interfaces/IIntexAuctionTargetRouter.sol";
 import {IIntexAuction} from "@contracts/target/interfaces/IIntexAuction.sol";
 import {IGatewayQuote} from "@crosschain/interfaces/IGatewayQuote.sol";
-import {IMailbox} from "@crosschain/interfaces/IHyperlane.sol";
+import {IMailbox} from "@hyperlane/interfaces/IHyperlane.sol";
 import {IntexGas} from "@contracts/shared/libs/IntexGas.sol";
 import {BridgeMsgCodec} from "@contracts/shared/libs/BridgeMsgCodec.sol";
 import {DeployProxy} from "../utils/DeployProxy.sol";

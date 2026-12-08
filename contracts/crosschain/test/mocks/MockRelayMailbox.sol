@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.30;
 
-import {IMessageRecipient} from "src/interfaces/IHyperlane.sol";
+import {IMessageRecipient} from "@hyperlane/interfaces/IHyperlane.sol";
 
 /// @dev A Hyperlane Mailbox mock that spans two real chains. NOT for production.
 ///
