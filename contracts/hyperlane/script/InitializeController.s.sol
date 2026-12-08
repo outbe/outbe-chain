@@ -6,39 +6,32 @@ import {HYPERLANE_CONTROLLER, IHyperlaneController} from "@precompiles/IHyperlan
 import {DeployAll} from "./DeployAll.s.sol";
 import {Config, Core} from "./HyperlaneCreate3.sol";
 
-/// @dev Initializes the HyperlaneController with the Hyperlane contracts of every chain. Run it on
-///      Outbe only, one time, after TransferOwnership on every chain.
+/// @dev Prints the call that initializes the HyperlaneController with the Hyperlane contracts of
+///      every chain. Send the call on Outbe only, one time, after TransferOwnership on every chain.
 ///
 /// The HyperlaneController accepts the ownership of the ISM of each chain: on the other chains
 /// through the Interchain Account. Those messages pay no fee: see ZeroFeeIcaHook.
 ///
-/// A script cannot run a precompile: the call is a raw call, and the node runs it.
+/// The script does not send the call. forge runs a script on its own EVM first, and that EVM
+/// cannot run a precompile: the call fails there, and forge sends nothing. `cast send` sends the
+/// printed call data to the node: see the task `initialize-controller`.
 ///
 /// Env: the env of DeployAll.
 contract InitializeController is DeployAll {
     error NotOutbe(uint256 chainId);
 
-    function run() public override {
-        uint256 deployerPk = vm.envUint("DEPLOYER_PK");
-        address deployer = vm.addr(deployerPk);
+    function run() public view override {
+        address deployer = vm.addr(vm.envUint("DEPLOYER_PK"));
         Config memory c = config(deployer);
         Core memory a = addresses(create3Factory(), saltVersion(), deployer);
 
-        vm.startBroadcast(deployerPk);
-        initializeController(a, c);
-        vm.stopBroadcast();
-        console2.log("=== InitializeController complete ===");
+        _logAddress("HYPERLANE_CONTROLLER_ADDRESS", HYPERLANE_CONTROLLER);
+        console2.log("HYPERLANE_CONTROLLER_INITIALIZE_CALL=%s", vm.toString(initializeCall(a, c)));
     }
 
-    /// @dev Requires an active broadcast from the deployer of the HyperlaneController.
-    function initializeController(Core memory a, Config memory c) public {
+    /// @dev The call data of `initialize`. Each chain has the same contracts at the same addresses.
+    function initializeCall(Core memory a, Config memory c) public view returns (bytes memory) {
         if (!c.outbe) revert NotOutbe(block.chainid);
-        (bool sent,) = HYPERLANE_CONTROLLER.call(initializeCall(a, c));
-        _check(HYPERLANE_CONTROLLER, sent, "initialize");
-    }
-
-    /// @dev Each chain has the same contracts at the same addresses.
-    function initializeCall(Core memory a, Config memory c) public pure returns (bytes memory) {
         uint256 count = c.domains.length;
         address[] memory isms = new address[](count);
         address[] memory hooks = new address[](count);
