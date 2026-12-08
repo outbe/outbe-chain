@@ -1,10 +1,10 @@
 //! PayNote transition core — the state machine shared by dispatch, the
 //! cross-module API, and tests.
 //!
-//! Every mutating path runs under [`StorageHandle::with_checkpoint`], making
-//! tree, replay, token, and event effects one rollback unit. All guards precede
-//! mutation. Guard failures convert from [`PayNoteError`] (which fixes the
-//! revert texts and the fatal/revert split) via `From`.
+//! Every mutating path runs under [`StorageHandle::with_checkpoint`]. Thus
+//! tree, replay, token, and event effects are one rollback unit. All guards
+//! precede mutation. Guard failures convert from [`PayNoteError`] through
+//! `From`. [`PayNoteError`] fixes the revert texts and the fatal/revert split.
 //! Canonical field words are exactly 32 big-endian bytes.
 
 use alloy_primitives::{Address, Bytes, B256, U256};
@@ -53,9 +53,9 @@ pub struct PayNoteClaim {
     pub nullifier: B256,
 }
 
-/// The circuit capacity fits u32 (currently four). The conversion is checked so
-/// that ABI and generated witness changes cannot silently truncate the
-/// published bound.
+/// The circuit capacity fits u32 (currently four). The function checks the
+/// conversion so that ABI and generated witness changes cannot silently
+/// truncate the published bound.
 pub(crate) fn max_merge_inputs() -> Result<u32> {
     u32::try_from(MAX_MERGE_INPUTS)
         .map_err(|_| PrecompileError::Fatal("PayNote merge capacity exceeds u32".into()))
@@ -159,7 +159,7 @@ pub(crate) fn merge_pay_notes(storage: &StorageHandle<'_>, proof: &[u8]) -> Resu
     })
 }
 
-/// How long the recipient of a transfer has before the sender may take it back.
+/// How long the recipient of a transfer has before the sender may reclaim it.
 pub const PAYNOTE_TRANSFER_TIMELOCK_SECS: u64 = 30 * 24 * 60 * 60;
 
 /// Rejects a `deadline` that leaves the recipient less than the timelock.
@@ -177,10 +177,10 @@ fn check_transfer_deadline(storage: &StorageHandle<'_>, deadline: u64) -> Result
     Ok(())
 }
 
-/// `transfer(proof, ephemeralPubKey, metadata, kycProof)` — spend an ordinary note into
-/// a locked transfer note and an optional change note. The recipient can accept
-/// or decline the locked note at once. The sender can take it back from `deadline`
-/// on, which must leave the recipient at least
+/// `transferPayNote(proof, ephemeralPubKey, metadata, kycProof)` — spend an
+/// ordinary note into a locked transfer note and an optional change note. The
+/// recipient can accept or decline the locked note at once. The sender can
+/// reclaim it from `deadline` on. `deadline` must leave the recipient at least
 /// [`PAYNOTE_TRANSFER_TIMELOCK_SECS`]. No funds move.
 ///
 /// The pool publishes the announcement and never opens it. The proof binds it
@@ -232,10 +232,10 @@ pub(crate) fn transfer(
     )
 }
 
-/// `completePayNoteTransfer(proof)` — turn a locked transfer note into an ordinary
-/// note. The circuit lets the recipient do it at any time, and the sender only
-/// when the deadline is not after `not_before`. Thus the runtime only requires
-/// that `not_before` is not in the future.
+/// `completePayNoteTransfer(proof)` — turn a locked transfer note into an
+/// ordinary note. The circuit lets the recipient do it at any time. It lets the
+/// sender do it only when the deadline is not after `not_before`. Thus the
+/// runtime only requires that `not_before` is not in the future.
 pub(crate) fn complete_pay_note_transfer(storage: &StorageHandle<'_>, proof: &[u8]) -> Result<()> {
     let claim: paynote_transfer_complete::alloy::PublicInputs =
         paynote_transfer_complete::decode_public_inputs(proof)
@@ -259,9 +259,10 @@ pub(crate) fn complete_pay_note_transfer(storage: &StorageHandle<'_>, proof: &[u
     )
 }
 
-/// The transition `transfer` and `complete_pay_note_transfer` share: verify a `C` proof,
-/// nullify one note and append `outputs`, whose values are private. All guards
-/// run before the proof is verified, and all effects are one rollback unit.
+/// The transition that `transfer` and `complete_pay_note_transfer` share. It
+/// verifies a `C` proof, nullifies one note and appends `outputs`, whose values
+/// are private. All guards run before the function verifies the proof, and all
+/// effects are one rollback unit.
 fn replace_note<C: Circuit + CircuitId>(
     storage: &StorageHandle<'_>,
     proof: &[u8],
@@ -387,10 +388,10 @@ pub(crate) fn append(
 }
 
 /// `deposit(asset, amount, noteSn)` — move the asset into the pool and append
-/// the derived note commitment. An ERC20 is pulled from the caller and stays in
-/// the pool until a settlement receiver or a withdrawal takes it.
+/// the derived note commitment. The pool pulls an ERC20 from the caller and
+/// keeps it until a settlement receiver or a withdrawal takes it.
 /// `asset == 0` is native COEN: the payable route has already credited
-/// `msg.value` to the pool, so it must equal `amount`.
+/// `msg.value` to the pool, so `msg.value` must equal `amount`.
 pub(crate) fn deposit(
     storage: StorageHandle<'_>,
     caller: Address,
@@ -507,7 +508,7 @@ const ERC165_PROBE_GAS: u64 = 30_000;
 /// Notes are bearer instruments: spend authority is knowledge of the spend
 /// key, not an address. Thus there is deliberately no caller check. Any address
 /// may relay a proof. The proof binds `receiver`, `id` and `data` through
-/// [`settle_context`], so a relayer cannot redirect the settlement, and a
+/// [`settle_context`]. Thus a relayer cannot redirect the settlement, and a
 /// withdrawal proof is not a settlement proof. The nullifier does not include
 /// `context`, so every statement for one note shares one use.
 pub(crate) fn settle(
@@ -545,11 +546,11 @@ fn supports_settlement(storage: &StorageHandle<'_>, receiver: Address) -> Result
 }
 
 /// `withdraw(proof, recipient)` — spend a note and pay `spend_amount` of its
-/// asset from the pool to `recipient`: an ERC20 transfer, or a native COEN
-/// balance move for a note with the zero asset.
+/// asset from the pool to `recipient`. The payment is an ERC20 transfer, or a
+/// native COEN balance move for a note with the zero asset.
 ///
 /// Any address may relay the proof. The proof binds the recipient through
-/// [`withdraw_context`], so a relayer cannot redirect the funds, and a
+/// [`withdraw_context`]. Thus a relayer cannot redirect the funds, and a
 /// settlement proof is not a withdrawal proof.
 pub(crate) fn withdraw(
     storage: &StorageHandle<'_>,
@@ -566,7 +567,8 @@ pub(crate) fn withdraw(
 }
 
 /// The spend transition that settlement and withdrawal share. All guards run
-/// before the proof is verified, and all effects are one rollback unit.
+/// before the function verifies the proof, and all effects are one rollback
+/// unit.
 fn spend(storage: &StorageHandle<'_>, proof: &[u8], payout: Payout) -> Result<PayNoteClaim> {
     // Framing must decode before the function touches any state.
     let malformed = |error: outbe_zk::Error| {
@@ -652,8 +654,8 @@ fn spend(storage: &StorageHandle<'_>, proof: &[u8], payout: Payout) -> Result<Pa
         }
         // Anyone who knows the current key can pre-create the deterministic
         // change. The resulting duplicate reverts atomically. This is an
-        // accepted DoS exposure. There is never a fallback to spending without
-        // recording change.
+        // accepted DoS exposure. The pool never spends without recording the
+        // change.
         if paynote.commitments.read(&change_word)? {
             return Err(PayNoteError::CommitmentExists.into());
         }
@@ -811,7 +813,7 @@ pub fn set_pay_note_receiver(
         return Err(PayNoteError::NotHandleOwner.into());
     }
     // One change per call, so 2^64 changes of one handle cannot happen. The
-    // check keeps a replayable nonce impossible instead of unlikely.
+    // check makes a replayable nonce impossible, not only unlikely.
     let nonce = entry
         .nonce
         .checked_add(1)

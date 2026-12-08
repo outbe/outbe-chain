@@ -20,18 +20,19 @@ pub const PAYNOTE_TREE_DEPTH: usize = 32;
 
 /// Tree capacity: `2^32` leaves.
 ///
-/// Held as `u64` on purpose. The circuit's `leaf_index` is a `u32`, so the last
+/// The type is `u64` on purpose. The circuit's `leaf_index` is a `u32`, so the last
 /// valid index is `2^32 - 1` and the capacity itself does **not** fit in `u32`.
 /// A `u32` counter would wrap on the final append instead of reporting a full
 /// tree. [`PayNoteContract::leaf_count`] is therefore `u64`, and every append
-/// guards against this bound before incrementing.
+/// guards against this bound before it increments.
 pub const PAYNOTE_TREE_CAPACITY: u64 = 1 << PAYNOTE_TREE_DEPTH;
 
 /// Number of accepted roots retained for spend proofs (the root window).
 ///
-/// A proof is built against whatever root was current when its witness was
-/// assembled. Deposits that land before the proof is consumed would otherwise
-/// invalidate it. Accepting the last 32 roots absorbs that race.
+/// A prover builds a proof against the root that was current when the prover
+/// assembled the witness. Without the window, a deposit that lands before the
+/// pool consumes the proof would invalidate the proof. The pool accepts the
+/// last 32 roots, which absorbs that race.
 pub const PAYNOTE_ROOT_WINDOW: u32 = 32;
 
 /// EVM storage layout for the chain's PayNote pool (V1).
@@ -64,7 +65,7 @@ pub struct PayNoteContract {
     #[attribute(order = 5)]
     pub spent_nullifiers: outbe_primitives::storage::dsl::Map<B256, bool>,
 
-    // The handle registry. Every map is keyed on `keccak256(handle)`. An entry
+    // The handle registry. The key of every map is `keccak256(handle)`. An entry
     // exists exactly when its owner is non-zero. Zero keys with an owner mean
     // the owner revoked the entry.
     #[attribute(order = 6)]

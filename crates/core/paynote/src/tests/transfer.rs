@@ -46,9 +46,9 @@ fn the_transfer_circuits_are_pinned() {
 }
 
 /// Alice locks 40 of a 100 note to Bob. The pool checks the deadline against
-/// its clock, books the locked note and the change, and Bob's accept turns the
-/// locked note into an ordinary one. The clock guards and replay are checked
-/// on the way.
+/// its clock and books the locked note and the change. Then Bob accepts, which
+/// turns the locked note into an ordinary one. The test also checks the clock
+/// guards and replay.
 #[test]
 fn a_transfer_locks_a_note_that_only_a_timely_proof_resolves() {
     let source = note(CHAIN_ID, 17, USDC, U256::from(100));
@@ -95,7 +95,8 @@ fn a_transfer_locks_a_note_that_only_a_timely_proof_resolves() {
             );
         };
         mismatch(forged);
-        // Nor the KYC commitment, which is the last word of the metadata.
+        // A relayer cannot swap the KYC commitment either. It is the last word
+        // of the metadata.
         let mut other_kyc = sealed.metadata.clone();
         other_kyc[144] ^= 1;
         mismatch(other_kyc);

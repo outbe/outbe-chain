@@ -40,8 +40,8 @@ pub fn stub_receiver(provider: &mut HashMapStorageProvider) {
     );
 }
 
-/// Makes the next settlement see the receiver pull exactly `amount` of `asset`:
-/// the pool reads its balance as `amount` before the call and as zero after it.
+/// Makes the next settlement see the receiver pull exactly `amount` of `asset`.
+/// The pool reads its balance as `amount` before the call and as zero after it.
 pub fn stub_settlement_pull(provider: &mut HashMapStorageProvider, asset: Address, amount: U256) {
     provider.stub_sub_call_sequence_at_selector(
         asset,
@@ -158,8 +158,8 @@ pub fn transfer_complete_proof(
 }
 
 /// Seed an initialized pool holding exactly `leaves`, mirroring what a
-/// sequence of deposits would have produced. Bypasses `deposit` because its
-/// ERC20/VaultRouter sub-calls cannot be served in-memory.
+/// sequence of deposits would have produced. The function bypasses `deposit`
+/// because the in-memory storage cannot serve its ERC20/VaultRouter sub-calls.
 ///
 /// It also stubs the sub-calls of a settlement at [`RECEIVER`], which answers
 /// the ERC-165 probe with `true`. Every other call succeeds and returns empty
@@ -183,8 +183,9 @@ pub fn seed_pool(provider: &mut HashMapStorageProvider, chain_id: u64, leaves: &
     });
 }
 
-/// One deposited note plus a spend proof over it: everything a consuming
-/// module needs to exercise a spend without knowing how notes are built.
+/// One deposited note plus a spend proof over it. This is everything a
+/// consuming module needs to exercise a spend. The module does not need to know
+/// how to build notes.
 pub struct SpendFixture {
     /// The leaf to seed into the pool via [`seed_pool`] before spending.
     pub commitment: Field,
@@ -192,7 +193,7 @@ pub struct SpendFixture {
     pub proof: Vec<u8>,
     /// The statement the proof carries.
     pub public: PublicInputs,
-    /// The tree the membership path was taken from.
+    /// The tree that gives the membership path.
     pub tree: PayNoteTree,
 }
 

@@ -1,5 +1,6 @@
-//! Rules of the PayNote handle registry that the pool and its clients share:
-//! the handle format, the receiver key checks and the signed message.
+//! Rules of the PayNote handle registry that the pool and its clients share.
+//! The rules cover the handle format, the receiver key checks and the signed
+//! message.
 //!
 //! The state transition lives in [`crate::runtime::set_pay_note_receiver`].
 
@@ -38,8 +39,8 @@ fn invalid(message: &str) -> PayNoteError {
 
 /// The storage key of `handle`, or an error if the handle is malformed.
 ///
-/// Only lowercase ASCII letters, digits, `.`, `-` and `_` are allowed. Thus two
-/// handles that look the same are the same bytes.
+/// A handle may contain only lowercase ASCII letters, digits, `.`, `-` and `_`.
+/// Thus two handles that look the same are the same bytes.
 pub fn handle_key(handle: &str) -> Result<B256, PayNoteError> {
     let allowed = |byte: &u8| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-' | b'_');
     if !(HANDLE_MIN_LEN..=HANDLE_MAX_LEN).contains(&handle.len())

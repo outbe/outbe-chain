@@ -3,9 +3,10 @@
 //!
 //! The circuits treat `context` as an opaque non-zero field. This module is the
 //! only place that defines what that field means. For a spend, the field is the
-//! canonical BN254 element of `keccak256(domain || target || units || snapshot)`:
-//! see [`settle_context`] and [`withdraw_context`] for what the three words hold.
-//! For a transfer, it is that of `keccak256(domain || ephemeral key || metadata)`.
+//! canonical BN254 element of `keccak256(domain || target || units || snapshot)`.
+//! See [`settle_context`] and [`withdraw_context`] for what the three words hold.
+//! For a transfer, the field is the canonical BN254 element of
+//! `keccak256(domain || ephemeral key || metadata)`.
 
 use alloy_primitives::{keccak256, Address, B256, U256};
 use ark_ff::Zero;
@@ -23,9 +24,13 @@ const WITHDRAW_DOMAIN: u8 = 4;
 const SETTLE_DOMAIN: u8 = 7;
 
 /// Canonical context word for the settlement of entity `id` at `receiver` with
-/// the extra arguments `data`: domain 7, the receiver left-padded to 32 bytes as
-/// the target, `id` as the units and `keccak256(data)` as the snapshot. The proof
-/// already binds the asset and the amount as public inputs.
+/// the extra arguments `data`. The preimage holds:
+/// - domain 7.
+/// - the receiver, left-padded to 32 bytes, as the target.
+/// - `id` as the units.
+/// - `keccak256(data)` as the snapshot.
+///
+/// The proof already binds the asset and the amount as public inputs.
 ///
 /// A reduction that lands on zero is a prove-time error. The circuit rejects it,
 /// so a caller must not attempt to bind that statement.
@@ -38,9 +43,10 @@ pub fn settle_context(receiver: Address, id: U256, data: &[u8]) -> Result<B256> 
     )
 }
 
-/// Canonical context word for a withdrawal to `recipient`: domain 4, the
-/// recipient left-padded to 32 bytes as the target, zero units and snapshot.
-/// The proof already binds the asset and the amount as public inputs.
+/// Canonical context word for a withdrawal to `recipient`. The preimage holds
+/// domain 4, the recipient left-padded to 32 bytes as the target, and zero for
+/// the units and the snapshot. The proof already binds the asset and the amount
+/// as public inputs.
 pub fn withdraw_context(recipient: Address) -> Result<B256> {
     context_word(
         WITHDRAW_DOMAIN,
@@ -59,9 +65,9 @@ pub const ANNOUNCEMENT_KEY_LEN: usize = 64;
 /// Length of the KYC commitment that ends the metadata of an announcement.
 pub const ANNOUNCEMENT_KYC_LEN: usize = 32;
 
-/// Length of the metadata of an announcement: the view tag, the 96-byte
-/// encrypted note details, the 16-byte authentication tag and the KYC
-/// commitment in the clear.
+/// Length of the metadata of an announcement. The metadata holds the view tag,
+/// the 96-byte encrypted note details, the 16-byte authentication tag and the
+/// KYC commitment in the clear.
 pub const ANNOUNCEMENT_METADATA_LEN: usize = 1 + 96 + 16 + ANNOUNCEMENT_KYC_LEN;
 
 /// Canonical context word for a transfer that publishes this announcement.
@@ -73,10 +79,10 @@ pub const ANNOUNCEMENT_METADATA_LEN: usize = 1 + 96 + 16 + ANNOUNCEMENT_KYC_LEN;
 /// proof binds it and nobody can replace it.
 ///
 /// TODO: the pool does not verify a non-zero commitment yet, and it ignores
-/// the `kycProof` argument of `transfer`. Once the KYC circuit exists, a
-/// non-zero commitment must require a proof there. That proof will expose the same
-/// commitment and bind the transfer's public nullifier, which shows that the
-/// holder of the registered identity is the one who spends the note.
+/// the `kycProof` argument of `transferPayNote`. Once the KYC circuit exists, a
+/// non-zero commitment must require a proof there. That proof will expose the
+/// same commitment and bind the public nullifier of the transfer. This shows
+/// that the holder of the registered identity spends the note.
 pub fn transfer_context(ephemeral_pub_key: &[u8], metadata: &[u8]) -> Result<B256> {
     if ephemeral_pub_key.len() != ANNOUNCEMENT_KEY_LEN
         || metadata.len() != ANNOUNCEMENT_METADATA_LEN
@@ -135,7 +141,8 @@ mod tests {
         assert_eq!(word, reduce(keccak256(preimage)).unwrap());
         assert!(field_from_b256(&word).is_ok());
 
-        // Each bound value changes the word, and a withdrawal to the receiver is another.
+        // Each bound value changes the word. A withdrawal to the receiver gives
+        // a different word too.
         for other in [
             settle_context(Address::repeat_byte(0x12), U256::from(5u64), b"data"),
             settle_context(receiver, U256::from(6u64), b"data"),

@@ -5,9 +5,9 @@
 //! field word, map to [`PrecompileError::Fatal`]. They never appear as "invalid
 //! proof".
 //!
-//! Verification-phase backend errors occur on caller-supplied proof bytes. At
-//! the backend seam, they cannot be distinguished from rejected input. Thus
-//! they revert rather than turning fatal (see [`crate::runtime::settle`]).
+//! Verification-phase backend errors occur on caller-supplied proof bytes. The
+//! backend seam cannot distinguish them from rejected input. Thus they revert
+//! and do not become fatal (see [`crate::runtime::settle`]).
 //! Promoting them would let any caller trigger a consensus-visible fatal error
 //! with a malformed proof tail.
 
@@ -65,8 +65,8 @@ pub enum PayNoteError {
     /// word. Anything else is storage corruption.
     #[error("PayNote filled-subtree slot is not a canonical field")]
     CorruptFrontier,
-    /// Fatal: Barretenberg CRS initialization failure, never a user proof
-    /// verdict.
+    /// Fatal: Barretenberg CRS initialization failed. This is never a verdict
+    /// on a user proof.
     #[error("ZK verifier unavailable: {0}")]
     VerifierUnavailable(String),
 }
