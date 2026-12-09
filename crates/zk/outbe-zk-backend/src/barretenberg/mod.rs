@@ -1,17 +1,15 @@
 //! This Barretenberg backend generates and verifies UltraHonkKeccak proofs for the canonical circuits.
-//! It uses the `barretenberg-rs` foreign function interface (FFI) with `libbb-external`.
+//! It is the only proof backend. It uses the `barretenberg-rs` foreign function interface (FFI) with `libbb-external`.
 //! It executes on the device without a `bb` subprocess.
 //!
-//! Like the reference `outbe-zk-circuit-noir` backend, this backend uses the keccak oracle hash for on-chain EVM verification.
-//! Its optional low-memory mode stores polynomials in files.
-//! This mode uses much less RAM but takes approximately twice as long to generate proofs.
+//! The backend uses the keccak oracle hash for on-chain EVM verification.
 //! The committed bytecode and the output from `WitnessStack::serialize()` use gzip compression.
 //! The native API requires uncompressed msgpack bytecode and witness data.
 //!
 //! [`witness::solved_witness`] solves the witness with ACVM.
-//! This backend sends the solved witness, committed bytecode, and verification key (VK) to `circuit_prove`.
+//! [`prove`] sends the solved witness, committed bytecode, and verification key (VK) to `circuit_prove`.
 //! [`CircuitId`] supplies the bytecode and VK.
-//! For verification, this backend derives the public inputs from the claim and calls `circuit_verify`.
+//! [`verify_combined`] reads the public inputs from the combined proof and calls `circuit_verify`.
 //! The pinned `barretenberg-rs` version is `6.0.0`.
 //! This version matches the `bb` version that writes the committed VKs with `-t evm-no-zk`.
 
@@ -21,7 +19,7 @@ use flate2::read::GzDecoder;
 use std::io::Read;
 
 use outbe_zk::error::Error;
-use outbe_zk::protocol::zk::{Circuit, CircuitId, ProofGenerator, ProofVerifier};
+use outbe_zk::protocol::zk::{Circuit, CircuitId};
 
 use crate::errors::BackendProofError;
 use crate::witness;
@@ -44,48 +42,24 @@ pub use srs::set_srs_path;
 /// Emit mint and Paynote spend use a `2^14` domain. PayNote merge uses a `2^15` domain.
 pub const CANONICAL_SRS_POINTS: u32 = (1 << 16) + 1;
 
-/// Verify a decoded combined proof against its compile-time circuit identity.
-///
-/// The protocol decoder must validate the public words before this backend call.
-pub fn verify_circuit<C: CircuitId>(combined_proof: &[u8]) -> Result<bool, Error> {
-    Barretenberg::default().verify_combined(C::VK_BYTES, combined_proof)
-}
-
-/// An UltraHonkKeccak proof in the native field encoding (`Vec<Vec<u8>>`).
-/// This type does not contain public inputs. Verification derives them from the claim.
-#[derive(Clone, Debug)]
-pub struct Proof {
-    /// The proof fields.
-    pub proof: Vec<Vec<u8>>,
-}
-
 /// Return UltraHonk settings with the keccak oracle hash for on-chain EVM verification.
 /// These settings match the committed VKs from `bb write_vk -t evm-no-zk`.
-fn settings_ultra_honk_keccak(disable_zk: bool) -> ProofSystemSettings {
+///
+/// Zero-knowledge blinding stays enabled: Ownership and Demo offer witnesses contain a secret key.
+fn settings_ultra_honk_keccak() -> ProofSystemSettings {
     ProofSystemSettings {
         ipa_accumulation: false,
         oracle_hash_type: "keccak".to_string(),
-        disable_zk,
+        disable_zk: false,
         optimized_solidity_verifier: false,
     }
 }
 
-/// Configure low-memory mode, which stores polynomials in files.
-/// This mode uses much less RAM but takes approximately twice as long to generate proofs.
-/// Set `BB_SLOW_LOW_MEMORY` before native proof or VK operations.
-/// Set `BB_STORAGE_BUDGET` if the caller supplies a budget.
-fn configure_memory(enabled: bool, max_storage_usage: Option<u64>) {
-    std::env::set_var("BB_SLOW_LOW_MEMORY", if enabled { "1" } else { "0" });
-    if let Some(budget) = max_storage_usage {
-        std::env::set_var("BB_STORAGE_BUDGET", budget.to_string());
-    }
-}
-
-/// Decode the circuit's committed bytecode from base64.
+/// Decode committed bytecode ([`CircuitId::BYTECODE_B64`]) from base64.
 /// Decompress the gzip data to produce the raw ACIR buffer for the native API.
-fn acir_buffer_uncompressed<C: CircuitId>() -> Result<Vec<u8>, Error> {
+pub fn acir_bytes(bytecode_b64: &str) -> Result<Vec<u8>, Error> {
     let compressed = base64::engine::general_purpose::STANDARD
-        .decode(C::BYTECODE_B64)
+        .decode(bytecode_b64)
         .map_err(BackendProofError::AcirBytecodeBase64)?;
     let mut raw = Vec::new();
     GzDecoder::new(compressed.as_slice())
@@ -94,161 +68,91 @@ fn acir_buffer_uncompressed<C: CircuitId>() -> Result<Vec<u8>, Error> {
     Ok(raw)
 }
 
-/// Settings for Barretenberg proof generation and verification on the device.
-/// Like the reference backend, this type supports `disable_zk`, `low_memory`, and an optional storage budget.
-/// The default for `disable_zk` is `false` to protect witnesses that contain secrets.
-/// This type stores settings. It does not own a native engine.
-/// All native operations use the same process-wide [`BarretenbergHandler`] and block the caller.
-#[derive(Clone, Copy, Debug)]
-pub struct Barretenberg {
-    /// Disable zero-knowledge blinding. The default is `false`.
-    /// This option is faster but does not provide zero knowledge.
-    /// Use it only for statements that contain public inputs and no secrets.
-    pub disable_zk: bool,
-    /// Store polynomials in files to reduce RAM use.
-    /// Proof generation takes approximately twice as long.
-    pub low_memory: bool,
-    /// Optional storage budget (bytes) for low-memory mode.
-    pub max_storage_usage: Option<u64>,
-}
-
-#[allow(clippy::derivable_impls)] // manual impl documents the security-critical disable_zk = false default
-impl Default for Barretenberg {
-    fn default() -> Self {
-        // Ownership and Demo offer witnesses contain a secret key.
-        // Keep zero knowledge enabled to protect this key.
-        // `disable_zk = true` is faster but does not provide zero knowledge.
-        // Use it only for statements that contain public inputs and no secrets.
-        Self {
-            disable_zk: false,
-            low_memory: false,
-            max_storage_usage: None,
-        }
-    }
-}
-
-impl<C> ProofGenerator<C> for Barretenberg
+/// Generate an UltraHonkKeccak proof for circuit `C` in the native field encoding.
+/// The result does not contain public inputs.
+///
+/// `witness` is the private inputs. `public` is the claim that the proof attests.
+/// A witness that does not satisfy the circuit returns `Err`.
+/// Call [`BarretenbergHandler::init`] before this call.
+pub fn prove<C>(witness: &C::Witness, public: &C::PublicInputs) -> Result<Vec<Vec<u8>>, Error>
 where
     C: Circuit + CircuitId,
 {
-    type Proof = Proof;
-
-    fn generate(
-        &self,
-        witness: &C::Witness,
-        public: &C::PublicInputs,
-    ) -> Result<Self::Proof, Error> {
-        // Solve the witness and decode ACIR before acquiring the native API mutex.
-        let solved = witness::solved_witness::<C>(witness, public)?;
-        let acir = acir_buffer_uncompressed::<C>()?;
-        let circuit = CircuitInput {
-            name: C::LABEL.to_string(),
-            bytecode: acir,
-            verification_key: C::VK_BYTES.to_vec(),
-        };
-        Ok(Proof {
-            proof: BarretenbergHandler::global().prove(circuit, solved, *self)?,
-        })
-    }
+    // Solve the witness and decode ACIR before acquiring the native API mutex.
+    let solved = witness::solved_witness::<C>(witness, public)?;
+    let circuit = CircuitInput {
+        name: C::LABEL.to_string(),
+        bytecode: acir_bytes(C::BYTECODE_B64)?,
+        verification_key: C::VK_BYTES.to_vec(),
+    };
+    Ok(BarretenbergHandler::global().prove(circuit, solved)?)
 }
 
-impl<C> ProofVerifier<C> for Barretenberg
-where
-    C: Circuit + CircuitId,
-{
-    type Proof = Proof;
-
-    fn verify(&self, public: &C::PublicInputs, proof: &Self::Proof) -> Result<bool, Error> {
-        let public_inputs = witness::public_inputs::<C>(public);
-        let settings = settings_ultra_honk_keccak(self.disable_zk);
-
-        Ok(BarretenbergHandler::global().verify(
-            C::VK_BYTES.to_vec(),
-            public_inputs,
-            proof.proof.clone(),
-            false,
-            settings,
-        )?)
-    }
+/// Verify a decoded combined proof against its compile-time circuit identity.
+///
+/// The protocol decoder must validate the public words before this backend call.
+pub fn verify_circuit<C: CircuitId>(combined_proof: &[u8]) -> Result<bool, Error> {
+    verify_combined(C::VK_BYTES, combined_proof)
 }
 
-/// Verify an UltraHonkKeccak proof against a raw verification key without a compile-time [`Circuit`] type.
+/// Verify the self-describing EVM "combined" proof against a raw verification key.
 ///
-/// [`ProofVerifier`] requires a concrete circuit type `C`.
-/// That type supplies `C::VK_BYTES` and defines how to convert `C::PublicInputs` to field words.
-/// This interface instead accepts the verification key and proof as opaque bytes.
-///
-/// The chain's `zk_verify` precompile uses this interface without a concrete circuit type.
-/// The precompile obtains `vk_bytes` from the canonical registry at runtime and accepts the caller's proof.
+/// The chain's `zk_verify` precompile obtains `vk_bytes` from the canonical registry at runtime.
 /// It does not need each circuit's public-input layout.
-pub trait RawVerifier {
-    /// Verify the self-describing EVM "combined" proof against `vk_bytes`.
-    ///
-    /// `combined_proof` is the byte layout the on-chain verifier consumes:
-    ///
-    /// ```text
-    /// [4B BE num_public_inputs][32B × num_public_inputs][proof fields …]
-    /// ```
-    ///
-    /// The buffer contains these sections in order:
-    /// - A big-endian `u32` count of public inputs.
-    /// - That number of 32-byte public-input words.
-    /// - The proof as consecutive 32-byte field elements.
-    ///
-    /// The header identifies the section boundaries. The parser does not inspect the VK.
-    ///
-    /// Call [`BarretenbergHandler::init`] during launch before this call.
-    /// This method never initializes or downloads CRS data.
-    /// It returns `Ok(false)` for a correctly formatted but invalid proof.
-    /// It returns `Err` for malformed data or a backend failure.
-    fn verify_combined(&self, vk_bytes: &[u8], combined_proof: &[u8]) -> Result<bool, Error>;
+/// `combined_proof` is the byte layout the on-chain verifier consumes:
+///
+/// ```text
+/// [4B BE num_public_inputs][32B × num_public_inputs][proof fields …]
+/// ```
+///
+/// The buffer contains these sections in order:
+/// - A big-endian `u32` count of public inputs.
+/// - That number of 32-byte public-input words.
+/// - The proof as consecutive 32-byte field elements.
+///
+/// The header identifies the section boundaries. The parser does not inspect the VK.
+///
+/// Call [`BarretenbergHandler::init`] during launch before this call.
+/// This function never initializes or downloads CRS data.
+/// It returns `Ok(false)` for a correctly formatted but invalid proof.
+/// It returns `Err` for malformed data or a backend failure.
+pub fn verify_combined(vk_bytes: &[u8], combined_proof: &[u8]) -> Result<bool, Error> {
+    // Header: big-endian u32 public-input count.
+    let header = combined_proof
+        .get(..4)
+        .ok_or(BackendProofError::CombinedProofHeaderTooShort)?;
+    let num_public = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
+
+    // [4 .. 4 + 32·N] public-input words.
+    let pub_end = num_public
+        .checked_mul(32)
+        .and_then(|n| n.checked_add(4))
+        .ok_or(BackendProofError::CombinedProofTruncatedPublicInputs)?;
+    let pub_bytes = combined_proof
+        .get(4..pub_end)
+        .ok_or(BackendProofError::CombinedProofTruncatedPublicInputs)?;
+
+    // Remainder is the proof, as 32-byte field words.
+    let proof_bytes = &combined_proof[pub_end..];
+    if !proof_bytes.len().is_multiple_of(32) {
+        return Err(BackendProofError::CombinedProofMisalignedProofSection.into());
+    }
+
+    Ok(BarretenbergHandler::global().verify(
+        vk_bytes.to_vec(),
+        words(pub_bytes),
+        words(proof_bytes),
+    )?)
 }
 
-impl RawVerifier for Barretenberg {
-    fn verify_combined(&self, vk_bytes: &[u8], combined_proof: &[u8]) -> Result<bool, Error> {
-        // Header: big-endian u32 public-input count.
-        let header = combined_proof
-            .get(..4)
-            .ok_or(BackendProofError::CombinedProofHeaderTooShort)?;
-        let num_public = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
-
-        // [4 .. 4 + 32·N] public-input words.
-        let pub_end = num_public
-            .checked_mul(32)
-            .and_then(|n| n.checked_add(4))
-            .ok_or(BackendProofError::CombinedProofTruncatedPublicInputs)?;
-        let pub_bytes = combined_proof
-            .get(4..pub_end)
-            .ok_or(BackendProofError::CombinedProofTruncatedPublicInputs)?;
-        let public_inputs: Vec<Vec<u8>> = pub_bytes
-            .as_chunks::<32>()
-            .0
-            .iter()
-            .map(|c| c.to_vec())
-            .collect();
-
-        // Remainder is the proof, as 32-byte field words.
-        let proof_bytes = &combined_proof[pub_end..];
-        if !proof_bytes.len().is_multiple_of(32) {
-            return Err(BackendProofError::CombinedProofMisalignedProofSection.into());
-        }
-        let proof: Vec<Vec<u8>> = proof_bytes
-            .as_chunks::<32>()
-            .0
-            .iter()
-            .map(|c| c.to_vec())
-            .collect();
-
-        let settings = settings_ultra_honk_keccak(self.disable_zk);
-
-        Ok(BarretenbergHandler::global().verify(
-            vk_bytes.to_vec(),
-            public_inputs,
-            proof,
-            true,
-            settings,
-        )?)
-    }
+/// Split a buffer into 32-byte field words.
+fn words(bytes: &[u8]) -> Vec<Vec<u8>> {
+    bytes
+        .as_chunks::<32>()
+        .0
+        .iter()
+        .map(|c| c.to_vec())
+        .collect()
 }
 
 #[cfg(test)]
@@ -262,9 +166,7 @@ mod raw_verifier_tests {
 
     #[test]
     fn rejects_header_shorter_than_4_bytes() {
-        assert!(Barretenberg::default()
-            .verify_combined(b"vk", &[0u8; 3])
-            .is_err());
+        assert!(verify_combined(b"vk", &[0u8; 3]).is_err());
     }
 
     #[test]
@@ -272,9 +174,7 @@ mod raw_verifier_tests {
         // Header claims 2 public inputs (needs 64 bytes) but only 10 follow.
         let mut blob = 2u32.to_be_bytes().to_vec();
         blob.extend_from_slice(&[0u8; 10]);
-        assert!(Barretenberg::default()
-            .verify_combined(b"vk", &blob)
-            .is_err());
+        assert!(verify_combined(b"vk", &blob).is_err());
     }
 
     #[test]
@@ -282,8 +182,6 @@ mod raw_verifier_tests {
         // Zero public inputs, then a 33-byte proof section.
         let mut blob = 0u32.to_be_bytes().to_vec();
         blob.extend_from_slice(&[0u8; 33]);
-        assert!(Barretenberg::default()
-            .verify_combined(b"vk", &blob)
-            .is_err());
+        assert!(verify_combined(b"vk", &blob).is_err());
     }
 }

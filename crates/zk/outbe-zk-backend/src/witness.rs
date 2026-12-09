@@ -1,6 +1,6 @@
 //! ACVM witness core: lower a circuit's typed witness into the noir
 //! [`WitnessMap`] and ACVM-solve the committed bytecode into the full witness a
-//! prover consumes. Shared by every backend in this crate.
+//! prover consumes.
 //!
 //! This is the acir/acvm half of the "exact mapping". The witness-index layout
 //! comes from [`Circuit::witness_inputs`] (fixed by the ABI, impl'd in the
@@ -13,7 +13,6 @@ use acir::circuit::Program;
 use acir::native_types::{Witness, WitnessMap, WitnessStack};
 use acir::FieldElement;
 use acvm::pwg::{ACVMStatus, ACVM};
-use ark_ff::{BigInteger, PrimeField};
 use base64::Engine;
 use bn254_blackbox_solver::Bn254BlackBoxSolver;
 use flate2::read::GzDecoder;
@@ -33,7 +32,7 @@ fn to_field(f: &Fr) -> FieldElement {
 /// Lower a circuit's typed `(witness, public)` into the ACVM initial
 /// [`WitnessMap`]: every ABI input flattened in witness-index order
 /// ([`Circuit::witness_inputs`]), each at its `Witness(i)` slot.
-pub fn witness_map<C>(witness: &C::Witness, public: &C::PublicInputs) -> WitnessMap<FieldElement>
+fn witness_map<C>(witness: &C::Witness, public: &C::PublicInputs) -> WitnessMap<FieldElement>
 where
     C: Circuit,
 {
@@ -93,25 +92,4 @@ where
         .read_to_end(&mut raw)
         .map_err(BackendProofError::WitnessDecompress)?;
     Ok(raw)
-}
-
-/// The public inputs as canonical 32-byte big-endian buffers, in circuit order
-/// — the verify-side values ([`Circuit::public_inputs`]) a prover backend
-/// checks the proof against, in the `Vec<Vec<u8>>` shape barretenberg consumes.
-///
-/// One materialization per field (field → padded 32-byte `Vec`); `to_bytes_be`
-/// is minimal-length, so each is left-padded to 32.
-pub fn public_inputs<C>(public: &C::PublicInputs) -> Vec<Vec<u8>>
-where
-    C: Circuit,
-{
-    C::public_inputs(public)
-        .iter()
-        .map(|f| {
-            let be = f.into_bigint().to_bytes_be();
-            let mut out = vec![0u8; 32];
-            out[32 - be.len()..].copy_from_slice(&be);
-            out
-        })
-        .collect()
 }

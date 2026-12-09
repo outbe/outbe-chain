@@ -1,18 +1,12 @@
-//! ZK proof backend seams, bound to a [`Circuit`].
+//! ZK circuit descriptions.
 //!
 //! A [`Circuit`] is the type-level structure of a statement: it binds the
 //! private *witness* to its *public inputs* (the claim) — the field
-//! elements committed into the proof. The concrete
-//! proving artifacts — the compiled circuit and the verifying key, plus
-//! its hash — live with the backend in the zk crates (e.g.
-//! `outbe-circuits-canonical`); a circuit type here is the contract those
-//! backends and the protocol agree on.
-//!
-//! [`ProofGenerator`]/[`ProofVerifier`] are the backend seams,
-//! parameterized by the circuit so a prover and a verifier for the *same*
-//! `C` necessarily agree on the witness and public-input types.
+//! elements committed into the proof. [`CircuitId`] carries the concrete
+//! proving artifacts: the compiled circuit and the verifying key, plus
+//! its hash. The Barretenberg prover and verifier in `outbe-zk-backend`
+//! are generic over these traits.
 
-use crate::error::Error;
 use crate::Fr;
 
 /// A circuit / statement: the binding between a *witness* (the private
@@ -60,28 +54,4 @@ pub trait CircuitId {
     const VK_BYTES: &'static [u8];
     /// Pre-computed `keccak256(VK_BYTES)`.
     const VK_HASH: [u8; 32];
-}
-
-/// A proof-generation backend for a specific [`Circuit`] — implemented by
-/// the proof crate (e.g. `outbe-circuits` for noir).
-pub trait ProofGenerator<C: Circuit> {
-    /// The proof representation this backend produces (bytes, a noir
-    /// proof, …).
-    type Proof;
-    /// Generate a proof: `witness` is the private inputs, `public` the
-    /// claim (public inputs) the proof must attest.
-    fn generate(
-        &self,
-        witness: &C::Witness,
-        public: &C::PublicInputs,
-    ) -> Result<Self::Proof, Error>;
-}
-
-/// A proof-verification backend for a specific [`Circuit`] — implemented
-/// next to the verifier.
-pub trait ProofVerifier<C: Circuit> {
-    /// The proof representation this backend verifies.
-    type Proof;
-    /// Verify `proof` against `public`.
-    fn verify(&self, public: &C::PublicInputs, proof: &Self::Proof) -> Result<bool, Error>;
 }

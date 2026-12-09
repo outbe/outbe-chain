@@ -15,7 +15,7 @@ use outbe_primitives::storage::StorageHandle;
 use outbe_system_common::stablecoin::validate_currency_code;
 use outbe_system_common::time::{next_date_key, WorldwideDay};
 use outbe_zk::wire::{decode_public_words, read_u64_be_padded};
-use outbe_zk_backend::barretenberg::{Barretenberg, RawVerifier};
+use outbe_zk_backend::barretenberg::verify_combined;
 use thiserror::Error;
 
 use crate::precompile::INodFactory;
@@ -527,8 +527,7 @@ fn validate_zk_result(
         }
         .into());
     }
-    let verified = Barretenberg::default()
-        .verify_combined(verification_key, zk_proof)
+    let verified = verify_combined(verification_key, zk_proof)
         .map_err(|err| OfferError::ZkVerifierUnavailable(err.to_string()))?;
     if !verified {
         return Err(OfferError::InvalidZkProof.into());

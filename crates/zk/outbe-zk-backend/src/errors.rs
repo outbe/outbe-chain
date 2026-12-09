@@ -129,9 +129,6 @@ pub enum BackendProofError {
     /// Barretenberg circuit_verify call failed.
     #[error("bb verify: {0}")]
     BbVerify(String),
-    /// Barretenberg raw circuit_verify call failed.
-    #[error("bb raw verify: {0}")]
-    BbRawVerify(String),
     /// Combined proof blob is shorter than the 4-byte public-input count header.
     #[error("combined proof shorter than 4-byte header")]
     CombinedProofHeaderTooShort,

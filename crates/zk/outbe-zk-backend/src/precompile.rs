@@ -9,7 +9,7 @@ use outbe_primitives::storage::StorageHandle;
 use outbe_zk::wire::decode_verify_call;
 use tracing::trace;
 
-use crate::barretenberg::{Barretenberg, RawVerifier};
+use crate::barretenberg::verify_combined;
 
 pub use outbe_primitives::storage::gas::ZK_VERIFY_GAS;
 
@@ -81,8 +81,7 @@ fn verify_known_circuit(
     descriptor: &outbe_zk::L2CircuitVersion,
     combined_proof: &[u8],
 ) -> Result<[u8; 32]> {
-    let verified = Barretenberg::default()
-        .verify_combined(descriptor.vk_bytes, combined_proof)
+    let verified = verify_combined(descriptor.vk_bytes, combined_proof)
         .map_err(ZkPrecompileError::backend_failed)?;
     trace!(circuit = descriptor.label, verified, "zk_verify");
     Ok(verification_word(verified))

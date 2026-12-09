@@ -13,10 +13,10 @@ use outbe_zk::primitive::{hash, signature};
 use outbe_zk::protocol::entity::{Entity, Owned};
 use outbe_zk::protocol::imt::Imt;
 use outbe_zk::protocol::key::{NftSecret, Signer};
-use outbe_zk::protocol::zk::{ProofGenerator, ProofVerifier};
+use outbe_zk::CircuitId;
 use outbe_zk::Fr;
 use outbe_zk::INCLUSION_DEPTH;
-use outbe_zk_backend::barretenberg::{verify_circuit, Barretenberg, BarretenbergHandler};
+use outbe_zk_backend::barretenberg::{acir_bytes, prove, verify_circuit, BarretenbergHandler};
 
 struct TestNft {
     id: Fr,
@@ -62,62 +62,28 @@ fn demo_offer_prove_verify_round_trip() {
         .derive_demo_offer_witness(&mut rng, &signer, binding, &path)
         .unwrap();
 
-    let proof = ProofGenerator::<DemoOffer>::generate(&Barretenberg::default(), &witness, &public)
-        .expect("bb prove");
+    let proof = prove::<DemoOffer>(&witness, &public).expect("bb prove");
+    let combined = demo_offer::encode_combined_proof(public.clone(), proof).unwrap();
     assert!(
-        ProofVerifier::<DemoOffer>::verify(&Barretenberg::default(), &public, &proof).unwrap(),
+        verify_circuit::<DemoOffer>(&combined).unwrap(),
         "valid demo offer proof must verify"
     );
 
     // Call native verification and statistics concurrently through the same handler.
-    let acir = {
-        use base64::Engine;
-        use outbe_zk::CircuitId;
-        use std::io::Read;
-        let compressed = base64::engine::general_purpose::STANDARD
-            .decode(DemoOffer::BYTECODE_B64)
-            .unwrap();
-        let mut raw = Vec::new();
-        flate2::read::GzDecoder::new(compressed.as_slice())
-            .read_to_end(&mut raw)
-            .unwrap();
-        raw
-    };
+    let acir = acir_bytes(DemoOffer::BYTECODE_B64).unwrap();
     std::thread::scope(|scope| {
         let verify = scope.spawn(|| {
             for _ in 0..2 {
-                assert!(ProofVerifier::<DemoOffer>::verify(
-                    &Barretenberg::default(),
-                    &public,
-                    &proof
-                )
-                .unwrap());
+                assert!(verify_circuit::<DemoOffer>(&combined).unwrap());
             }
         });
         let stats = scope.spawn(|| {
-            let info = BarretenbergHandler::global()
-                .circuit_stats(
-                    barretenberg_rs::generated_types::CircuitInput {
-                        name: String::new(),
-                        bytecode: acir,
-                        verification_key: Vec::new(),
-                    },
-                    false,
-                    barretenberg_rs::generated_types::ProofSystemSettings {
-                        ipa_accumulation: false,
-                        oracle_hash_type: "keccak".into(),
-                        disable_zk: false,
-                        optimized_solidity_verifier: false,
-                    },
-                )
-                .unwrap();
+            let info = BarretenbergHandler::global().circuit_stats(acir).unwrap();
             assert!(info.num_gates_dyadic > 0);
         });
         verify.join().unwrap();
         stats.join().unwrap();
     });
-    let combined = demo_offer::encode_combined_proof(public.clone(), proof.proof).unwrap();
-    assert!(verify_circuit::<DemoOffer>(&combined).unwrap());
     let mut tampered = combined.clone();
     tampered[4..36].fill(0);
     assert!(!verify_circuit::<DemoOffer>(&tampered).unwrap());

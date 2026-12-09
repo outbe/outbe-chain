@@ -23,8 +23,8 @@ use outbe_zk::paynote_merge::{
 };
 use outbe_zk::primitive::curve::{coords, mul_generator, Affine, Scalar};
 use outbe_zk::primitive::exchange::shared;
-use outbe_zk::protocol::zk::{Circuit, CircuitId, ProofGenerator};
-use outbe_zk_backend::barretenberg::{Barretenberg, BarretenbergHandler};
+use outbe_zk::protocol::zk::{Circuit, CircuitId};
+use outbe_zk_backend::barretenberg::{self, BarretenbergHandler};
 
 use crate::Field;
 use crate::{
@@ -509,8 +509,7 @@ fn prove<C: Circuit + CircuitId>(
     // before its first proof.
     BarretenbergHandler::init()
         .map_err(|error| PayNoteError::VerifierUnavailable(error.to_string()))?;
-    ProofGenerator::<C>::generate(&Barretenberg::default(), witness, public)
-        .map(|proof| proof.proof)
+    barretenberg::prove::<C>(witness, public)
         .map_err(|error| invalid(format!("proof generation failed: {error}")))
 }
 
