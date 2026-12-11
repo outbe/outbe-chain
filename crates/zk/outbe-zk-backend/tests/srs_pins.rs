@@ -12,41 +12,17 @@
 //! 2. Copy the printed `(points, [..])` rows.
 //! 3. Insert the rows into `PINNED_G1_SHA256`.
 
-use std::io::Read;
-
-use barretenberg_rs::generated_types::{CircuitInput, ProofSystemSettings};
-use base64::Engine;
-use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
 
 use outbe_zk::noir::demo_offer::DemoOffer;
 use outbe_zk::noir::niflheim_offer::NiflheimOffer;
 use outbe_zk::CircuitId;
-use outbe_zk_backend::barretenberg::BarretenbergHandler;
+use outbe_zk_backend::barretenberg::{acir_bytes, BarretenbergHandler};
 
 const G1_POINT_SIZE: usize = 64;
 
-/// Return UltraHonk settings with the keccak oracle hash and zero knowledge enabled.
-/// These settings match `Barretenberg::default()` and the prover.
-/// Thus, the gate count and point count match the requirements for proof generation.
-fn keccak_settings() -> ProofSystemSettings {
-    ProofSystemSettings {
-        ipa_accumulation: false,
-        oracle_hash_type: "keccak".to_string(),
-        disable_zk: false,
-        optimized_solidity_verifier: false,
-    }
-}
-
 fn acir(b64: &str) -> Vec<u8> {
-    let compressed = base64::engine::general_purpose::STANDARD
-        .decode(b64)
-        .unwrap();
-    let mut raw = Vec::new();
-    GzDecoder::new(compressed.as_slice())
-        .read_to_end(&mut raw)
-        .unwrap();
-    raw
+    acir_bytes(b64).unwrap()
 }
 
 fn next_pow2(n: u32) -> u32 {
@@ -61,14 +37,7 @@ fn cache_path() -> std::path::PathBuf {
 }
 
 fn num_points(handler: &BarretenbergHandler, acir: &[u8]) -> u32 {
-    let circuit = CircuitInput {
-        name: String::new(),
-        bytecode: acir.to_vec(),
-        verification_key: Vec::new(),
-    };
-    let info = handler
-        .circuit_stats(circuit, false, keccak_settings())
-        .unwrap();
+    let info = handler.circuit_stats(acir.to_vec()).unwrap();
     info.num_gates_dyadic.max(next_pow2(info.num_gates)) + 1
 }
 
@@ -106,14 +75,7 @@ fn print_srs_pins() {
 }
 
 fn gate_counts(handler: &BarretenbergHandler, acir: &[u8]) -> (u32, u32) {
-    let circuit = CircuitInput {
-        name: String::new(),
-        bytecode: acir.to_vec(),
-        verification_key: Vec::new(),
-    };
-    let info = handler
-        .circuit_stats(circuit, false, keccak_settings())
-        .unwrap();
+    let info = handler.circuit_stats(acir.to_vec()).unwrap();
     (info.num_gates, info.num_gates_dyadic)
 }
 

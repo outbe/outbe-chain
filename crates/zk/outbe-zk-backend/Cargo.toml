@@ -10,7 +10,6 @@ description = "Noir ACVM witness solver and Barretenberg UltraHonkKeccak verifie
 outbe-primitives = { workspace = true }
 outbe-zk = { path = "../outbe-zk" }
 alloy-primitives.workspace = true
-ark-ff.workspace = true
 base64.workspace = true
 flate2 = "1"
 sha2.workspace = true
@@ -34,6 +33,7 @@ default = ["with-network-srs"]
 with-network-srs = ["dep:reqwest"]
 
 [dev-dependencies]
+ark-ff.workspace = true
 ark-std = { version = "0.6", features = ["parallel"] }
 outbe-zk = { path = "../outbe-zk", features = ["alloy"] }
 

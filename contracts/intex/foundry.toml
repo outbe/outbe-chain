@@ -14,8 +14,8 @@ via_ir = true
 build_info = true
 extra_output = ['storageLayout']
 libs = ['dependencies']
-# @shared, @precompiles, @tokens and @crosschain sources live outside this project.
-allow_paths = ['../shared/src', '../precompiles/src', '../tokens/src', '../crosschain/src']
+# @shared, @precompiles, @tokens, @crosschain and @hyperlane sources live outside this project.
+allow_paths = ['../shared/src', '../precompiles/src', '../tokens/src', '../crosschain/src', '../hyperlane/src']
 # Genesis predeploy runtime code, etched by the refund gas measurement.
 fs_permissions = [{ access = 'read', path = '../predeploys' }]
 
@@ -27,6 +27,7 @@ remappings = [
     '@shared/=../shared/src/',
     '@tokens/=../tokens/src/',
     '@crosschain/=../crosschain/src/',
+    '@hyperlane/=../hyperlane/src/',
     'forge-std/=dependencies/forge-std-1.16.1/src/',
     '@openzeppelin/contracts/=dependencies/openzeppelin-contracts-5.6.1/contracts/',
     '@openzeppelin/contracts-upgradeable/=dependencies/@openzeppelin-contracts-upgradeable-5.6.1/',

@@ -24,7 +24,6 @@ use crate::primitive::hash;
 use crate::protocol::entity::{Entity, Owned};
 use crate::protocol::imt::InclusionPath;
 use crate::protocol::key::NftSigner;
-use crate::protocol::zk::ProofGenerator;
 use crate::Fr;
 
 #[cfg(feature = "alloy")]
@@ -34,7 +33,7 @@ pub use crate::noir::demo_offer::{
     PUBLIC_INPUT_COUNT,
 };
 
-use crate::noir::demo_offer::{DemoOffer, Witness};
+use crate::noir::demo_offer::Witness;
 use crate::noir::EmbeddedCurvePoint;
 use crate::INCLUSION_DEPTH;
 
@@ -123,24 +122,6 @@ pub trait DemoOfferProvable: Entity + Owned {
             merkle_root,
         };
         Ok((witness, public))
-    }
-
-    /// Build the Demo offer witness and hand it to a ZK proof-generation backend.
-    fn generate_demo_offer_proof<R, K, G>(
-        &self,
-        rng: &mut R,
-        signer: &K,
-        binding: Fr,
-        path: &InclusionPath,
-        generator: &G,
-    ) -> Result<G::Proof, Error>
-    where
-        R: Rng,
-        K: NftSigner,
-        G: ProofGenerator<DemoOffer>,
-    {
-        let (witness, public) = self.derive_demo_offer_witness(rng, signer, binding, path)?;
-        generator.generate(&witness, &public)
     }
 }
 

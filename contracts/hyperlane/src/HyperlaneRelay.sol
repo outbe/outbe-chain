@@ -2,36 +2,37 @@
 
 pragma solidity ^0.8.30;
 
-import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {InterchainGasPaymaster} from "@hyperlane-xyz/core/contracts/hooks/igp/InterchainGasPaymaster.sol";
 import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
-import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
-import {IHyperlaneRelay, IInterchainGasPaymaster, IIsm, IMailbox} from "./interfaces/IHyperlane.sol";
+import {IHyperlaneRelay, IIsm, IMailbox} from "./interfaces/IHyperlane.sol";
 
 /**
- * @dev The delivery contract of the Hyperlane relayers of Outbe.
+ * @dev The InterchainGasPaymaster of Hyperlane and the delivery contract of the Hyperlane relayers
+ * of Outbe, in one contract.
  *
- * Each validator runs a relayer. The relayers send every delivery through this contract, and not
+ * It is the IGP hook of the local Mailbox: a message that leaves this chain pays its fee to this
+ * contract. Each validator runs a relayer. The relayers send every delivery through this contract, and not
  * to the Mailbox. The contract:
  *
  * * delivers more than one message in one transaction,
  * * emits {Delivered} or {Failed} for each message, with the address of the relayer,
- * * pays the gas of the delivered messages back to a relayer that is a validator of the ISM,
- * * is the beneficiary of the IGP, and takes the balance of the IGP when its own is too small.
+ * * pays the gas of the delivered messages back to a relayer that is a validator of the ISM. The
+ *   payment comes from the fees of the IGP: they are the balance of this contract.
  *
  * The delivery check of the Hyperlane liveness reads the two events.
  *
- * The Mailbox, the ISM and the IGP are immutable. The contract is not upgradeable: a new version
- * is a new deploy and a new address in the HyperlaneController.
+ * The beneficiary of the IGP is this contract, so `claim` moves nothing. The owner takes the
+ * balance with {withdraw}.
+ *
+ * The Mailbox and the ISM are immutable. The contract is deployed behind a proxy, as the IGP of
+ * Hyperlane is. It adds no storage to the IGP.
  */
-contract HyperlaneRelay is IHyperlaneRelay, Ownable, ReentrancyGuardTransient {
+contract HyperlaneRelay is InterchainGasPaymaster, IHyperlaneRelay, ReentrancyGuardTransient {
     /// @dev The local Hyperlane Mailbox.
     IMailbox public immutable MAILBOX;
 
     /// @dev The multisig ISM of the HyperlaneController on this chain. Its validators get a refund.
     IIsm public immutable ISM;
-
-    /// @dev The IGP of the local Mailbox. This contract is its beneficiary.
-    IInterchainGasPaymaster public immutable IGP;
 
     /// @dev `metadata` and `messages` do not have the same length.
     error LengthMismatch();
@@ -42,13 +43,13 @@ contract HyperlaneRelay is IHyperlaneRelay, Ownable, ReentrancyGuardTransient {
     /// @dev The transfer of {withdraw} failed.
     error WithdrawFailed();
 
-    constructor(IMailbox mailbox, IIsm ism, IInterchainGasPaymaster igp, address owner_) Ownable(owner_) {
+    constructor(IMailbox mailbox, IIsm ism) {
         MAILBOX = mailbox;
         ISM = ism;
-        IGP = igp;
+        _disableInitializers();
     }
 
-    /// @dev Takes the balance of the IGP and the transfers of the owner.
+    /// @dev Takes a transfer from each account, and the transfer of `claim` from this contract.
     receive() external payable {}
 
     /**
@@ -79,8 +80,12 @@ contract HyperlaneRelay is IHyperlaneRelay, Ownable, ReentrancyGuardTransient {
                 gasUsed += gasBefore - gasleft() + 30_000;
                 emit Delivered(id, msg.sender);
             } catch {
-                // EIP-150: the call got 63/64 of the gas. A call that used all of it leaves 1/64.
-                require(gasleft() > gasBefore / 63, InsufficientGas());
+                // A call that fails for lack of gas leaves a small part of the gas. EIP-150: each
+                // call level keeps 1/64 of its gas, so a failure 18 call levels below this one
+                // leaves less than 1/4. A recipient that refuses the message returns the gas that
+                // it did not use. To get a Failed event, the caller gives a gas limit that is 4/3
+                // of the gas of the failed call or more.
+                require(gasleft() > gasBefore / 4, InsufficientGas());
                 emit Failed(id, msg.sender);
             }
         }
@@ -99,18 +104,13 @@ contract HyperlaneRelay is IHyperlaneRelay, Ownable, ReentrancyGuardTransient {
      *
      * The price of one gas unit is the base fee of the block. The caller pays the priority fee:
      * a caller that makes blocks cannot set a large priority fee and take it from the contract.
-     * When the balance is too small and the IGP has a balance, the contract takes the balance of
-     * the IGP first. The payment is at most the balance: with no balance the caller
-     * gets nothing, and the delivery stays.
+     * The payment is at most the balance: with no balance the caller gets nothing, and the
+     * delivery stays.
      */
     function _refund(uint256 gasUsed) private {
         if (!_isValidator(msg.sender)) return;
         uint256 amount = gasUsed * block.basefee;
-        if (address(this).balance < amount && address(IGP).balance != 0) {
-            // An IGP with another beneficiary, or one that reverts, must not stop a delivery.
-            try IGP.claim() {} catch {}
-        }
-        amount = Math.min(amount, address(this).balance);
+        if (amount > address(this).balance) amount = address(this).balance;
         if (amount == 0) return;
         // A caller that does not take the payment gets none. The delivery stays.
         (bool sent,) = msg.sender.call{value: amount}("");

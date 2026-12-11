@@ -6,4 +6,4 @@
 
 use alloy_sol_types::sol;
 
-sol!("../../../contracts/crosschain/src/interfaces/IHyperlaneCore.sol");
+sol!("../../../contracts/hyperlane/src/interfaces/IHyperlaneCore.sol");

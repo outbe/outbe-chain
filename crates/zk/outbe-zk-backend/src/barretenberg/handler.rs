@@ -5,12 +5,12 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Mutex, OnceLock};
 
-use super::{configure_memory, srs, Barretenberg};
+use super::{settings_ultra_honk_keccak, srs};
 use crate::barretenberg::srs::load_srs;
 use crate::errors::{BackendProofError, CrsError, HandlerError};
 use barretenberg_rs::api::BarretenbergApi;
 use barretenberg_rs::backends::FfiBackend;
-use barretenberg_rs::generated_types::{CircuitInfoResponse, CircuitInput, ProofSystemSettings};
+use barretenberg_rs::generated_types::{CircuitInfoResponse, CircuitInput};
 use outbe_zk::error::Error;
 
 #[cfg(test)]
@@ -91,17 +91,17 @@ impl BarretenbergHandler {
         })
     }
 
-    /// Calculate native circuit statistics on the calling thread.
+    /// Calculate native statistics for an uncompressed ACIR buffer on the calling thread.
     /// This method blocks. It requires successful CRS initialization, including for diagnostic calls.
-    pub fn circuit_stats(
-        &self,
-        circuit: CircuitInput,
-        include_gates: bool,
-        settings: ProofSystemSettings,
-    ) -> Result<CircuitInfoResponse, HandlerError> {
+    pub fn circuit_stats(&self, acir: Vec<u8>) -> Result<CircuitInfoResponse, HandlerError> {
+        let circuit = CircuitInput {
+            name: String::new(),
+            bytecode: acir,
+            verification_key: Vec::new(),
+        };
         execute(&self.api, |api| {
             Ok(api
-                .circuit_stats(circuit, include_gates, settings)
+                .circuit_stats(circuit, false, settings_ultra_honk_keccak())
                 .map_err(|error| BackendProofError::BbCircuitStats(error.to_string()))?)
         })
     }
@@ -110,11 +110,9 @@ impl BarretenbergHandler {
         &self,
         circuit: CircuitInput,
         witness: Vec<u8>,
-        options: Barretenberg,
     ) -> Result<Vec<Vec<u8>>, HandlerError> {
         execute(&self.api, |api| {
-            configure_memory(options.low_memory, options.max_storage_usage);
-            let settings = super::settings_ultra_honk_keccak(options.disable_zk);
+            let settings = settings_ultra_honk_keccak();
             self.crs
                 .validate_circuit(api, &circuit.bytecode, &settings)?;
             let result = api
@@ -129,19 +127,11 @@ impl BarretenbergHandler {
         vk: Vec<u8>,
         public: Vec<Vec<u8>>,
         proof: Vec<Vec<u8>>,
-        raw: bool,
-        settings: ProofSystemSettings,
     ) -> Result<bool, HandlerError> {
         execute(&self.api, |api| {
             let result = api
-                .circuit_verify(&vk, public, proof, settings)
-                .map_err(|error| {
-                    if raw {
-                        BackendProofError::BbRawVerify(error.to_string())
-                    } else {
-                        BackendProofError::BbVerify(error.to_string())
-                    }
-                })?;
+                .circuit_verify(&vk, public, proof, settings_ultra_honk_keccak())
+                .map_err(|error| BackendProofError::BbVerify(error.to_string()))?;
             Ok(result.verified)
         })
     }

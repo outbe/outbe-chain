@@ -2,7 +2,7 @@
 pragma solidity ^0.8.30;
 
 import {Test} from "forge-std/Test.sol";
-import {IMessageRecipient} from "src/interfaces/IHyperlane.sol";
+import {IMessageRecipient} from "@hyperlane/interfaces/IHyperlane.sol";
 import {MockRelayMailbox} from "./mocks/MockRelayMailbox.sol";
 
 contract RecordingRecipient is IMessageRecipient {
