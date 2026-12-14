@@ -24,6 +24,10 @@ import {IHyperlaneRelay, IIsm, IMailbox} from "./interfaces/IHyperlane.sol";
  * The beneficiary of the IGP is this contract, so `claim` moves nothing. The owner takes the
  * balance with {withdraw}.
  *
+ * A message of {FREE_SENDER} pays no fee. On Outbe that sender is the Interchain Account router:
+ * only the CrosschainBridge precompile sends through it (see ZeroFeeIcaHook), so the
+ * messages of the protocol need no balance.
+ *
  * The Mailbox and the ISM are immutable. The contract is deployed behind a proxy, as the IGP of
  * Hyperlane is. It adds no storage to the IGP.
  */
@@ -34,6 +38,9 @@ contract HyperlaneRelay is InterchainGasPaymaster, IHyperlaneRelay, ReentrancyGu
     /// @dev The multisig ISM of the HyperlaneController on this chain. Its validators get a refund.
     IIsm public immutable ISM;
 
+    /// @dev The sender whose messages pay no fee. The zero address: each sender pays.
+    address public immutable FREE_SENDER;
+
     /// @dev `metadata` and `messages` do not have the same length.
     error LengthMismatch();
 
@@ -43,9 +50,10 @@ contract HyperlaneRelay is InterchainGasPaymaster, IHyperlaneRelay, ReentrancyGu
     /// @dev The transfer of {withdraw} failed.
     error WithdrawFailed();
 
-    constructor(IMailbox mailbox, IIsm ism) {
+    constructor(IMailbox mailbox, IIsm ism, address freeSender) {
         MAILBOX = mailbox;
         ISM = ism;
+        FREE_SENDER = freeSender;
         _disableInitializers();
     }
 
@@ -91,6 +99,18 @@ contract HyperlaneRelay is InterchainGasPaymaster, IHyperlaneRelay, ReentrancyGu
         }
         // 60,000 gas: the base gas of a transaction, the first call of the Mailbox and the refund.
         if (gasUsed != 0) _refund(gasUsed + 60_000);
+    }
+
+    /// @dev The fee of a message: 0 for {FREE_SENDER}. The quote and the payment use it. It does
+    ///      not read the gas oracle for {FREE_SENDER}.
+    function _quoteGasPayment(address feeToken, uint32 destinationDomain, uint256 gasLimit, address sender)
+        internal
+        view
+        override
+        returns (uint256)
+    {
+        if (sender == FREE_SENDER && sender != address(0)) return 0;
+        return super._quoteGasPayment(feeToken, destinationDomain, gasLimit, sender);
     }
 
     /// @dev Sends `amount` of the balance to `to`.
