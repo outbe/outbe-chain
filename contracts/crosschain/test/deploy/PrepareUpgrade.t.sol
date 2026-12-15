@@ -8,6 +8,7 @@ import {Create3Factory} from "@shared/Create3Factory.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
 import {UpgradeProposal} from "@shared/UpgradeProposal.sol";
 import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
+import {OutbeLoopbackAdapter} from "src/adapters/OutbeLoopbackAdapter.sol";
 import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
 import {PrepareUpgrade} from "../../script/PrepareUpgrade.s.sol";
 import {MockHyperlaneMailbox} from "../mocks/MockHyperlaneMailbox.sol";
@@ -90,10 +91,27 @@ contract PrepareUpgradeTest is Test {
             _deploy(
                 "ERC7786Bridge",
                 address(new ERC7786Bridge()),
-                abi.encodeCall(ERC7786Bridge.initialize, (deployer, address(adapter), new bytes[](0)))
+                abi.encodeCall(ERC7786Bridge.initialize, (deployer, address(adapter), new bytes[](0), address(0)))
             )
         );
         vm.stopPrank();
+    }
+
+    function test_LoopbackUpgradePreservesHubAndOwner() public {
+        vm.startPrank(deployer);
+        address local = _deploy(
+            "OutbeLoopbackAdapter",
+            address(new OutbeLoopbackAdapter(address(hub))),
+            abi.encodeCall(OutbeLoopbackAdapter.initialize, (deployer))
+        );
+        hub.setGateway(block.chainid, local);
+        vm.stopPrank();
+        address beforeUpgrade = _implementation(local);
+        script.prepareChain(PK);
+        assertNotEq(_implementation(local), beforeUpgrade);
+        assertEq(OutbeLoopbackAdapter(local).HUB(), address(hub));
+        assertEq(OutbeLoopbackAdapter(local).owner(), deployer);
+        assertEq(hub.getGateway(block.chainid), local);
     }
 
     function test_DeployerOwned_UpgradesWithTheKey() public {

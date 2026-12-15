@@ -6,5 +6,6 @@ pragma solidity ^0.8.30;
 library CrosschainCreate3 {
     string internal constant BRIDGE = "ERC7786Bridge";
     string internal constant HYPERLANE_ADAPTER = "HyperlaneGatewayAdapter";
+    string internal constant LOOPBACK_ADAPTER = "OutbeLoopbackAdapter";
     string internal constant LAYER_ZERO_ADAPTER = "LayerZeroGatewayAdapter";
 }

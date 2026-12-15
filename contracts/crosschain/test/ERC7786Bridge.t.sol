@@ -107,9 +107,16 @@ contract LoopbackRecipient is IERC7786Recipient {
 }
 
 contract ERC7786BridgeTest is Test {
+    function _wireLoopback() internal {
+        OutbeLoopbackAdapter adapter = Proxies.loopback(address(bridge), owner);
+        vm.startPrank(owner);
+        bridge.setRemoteBridge(_interop(address(bridge)));
+        bridge.setGateway(block.chainid, address(adapter));
+        vm.stopPrank();
+    }
+
     function test_LoopbackDeliversSynchronouslyAndRollsBackFailedSends() public {
-        vm.prank(owner);
-        bridge.enableOutbeLoopback();
+        _wireLoopback();
         LoopbackRecipient target = new LoopbackRecipient();
         bytes memory recipient = _interop(address(target));
         assertEq(bridge.getGateway(block.chainid + 1), gw);
@@ -133,10 +140,7 @@ contract ERC7786BridgeTest is Test {
     }
 
     function test_LoopbackOnlyAcceptsLocalHubAndZeroFee() public {
-        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, address(this)));
-        bridge.enableOutbeLoopback();
-        vm.prank(owner);
-        bridge.enableOutbeLoopback();
+        _wireLoopback();
         OutbeLoopbackAdapter adapter = OutbeLoopbackAdapter(bridge.getGateway(block.chainid));
         vm.expectRevert(OutbeLoopbackAdapter.OnlyHub.selector);
         adapter.sendMessage(_interop(address(bridge)), "", _noAttrs());

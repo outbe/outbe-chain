@@ -62,7 +62,7 @@ contract AddRemoteChainTest is Test {
                 factory,
                 "ERC7786Bridge",
                 address(new ERC7786Bridge()),
-                abi.encodeCall(ERC7786Bridge.initialize, (GOVERNANCE, address(adapter), new bytes[](0)))
+                abi.encodeCall(ERC7786Bridge.initialize, (GOVERNANCE, address(adapter), new bytes[](0), address(0)))
             )
         );
         vm.stopPrank();

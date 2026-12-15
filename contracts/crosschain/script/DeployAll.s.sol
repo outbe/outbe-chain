@@ -20,7 +20,7 @@ interface IEndpointDelegates {
 }
 
 /// @dev Deploys the hub on one chain, then reads every owner and remote back:
-///   1. Adapters - each deployed only when its endpoint env is set (`LZ_ENDPOINT` / `HYPERLANE_MAILBOX`),
+///   1. Loopback on Outbe and external adapters for configured endpoints,
 ///      with the adapters of the chains of `REMOTE_CHAIN_IDS`, this one included (Outbe is its own target)
 ///   2. Bridge, with the active gateway and the hubs of the same chains
 /// The owner of each contract, and the LayerZero OApp delegate, is governance (see DeployScript), or the
@@ -52,6 +52,7 @@ contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
         address bridge;
         address lz;
         address hl;
+        address loopback;
         address gateway;
     }
 
@@ -98,14 +99,16 @@ contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
         if (c.mailbox != address(0)) {
             hub.hl = deployHyperlaneAdapter(factory, salt, deployer, c.owner, c.mailbox, c.remoteChainIds);
         }
+        if (c.loopback) hub.loopback = deployLoopbackAdapter(factory, salt, deployer, c.owner);
         hub.gateway = _pickGateway(c.active, hub.lz, hub.hl);
-        hub.bridge = deployBridge(factory, salt, deployer, c.owner, hub.gateway, c.remoteChainIds, c.loopback);
+        hub.bridge = deployBridge(factory, salt, deployer, c.owner, hub.gateway, c.remoteChainIds, hub.loopback);
         console2.log("active gateway:", hub.gateway);
     }
 
     /// @dev Every proxy of the hub at its CREATE3 address, deployed or not; the gateway is unknown.
     function addresses(address factory, string memory salt, address deployer) public view returns (Hub memory hub) {
         hub.bridge = Create3Label.predict(factory, deployer, CrosschainCreate3.BRIDGE, salt);
+        hub.loopback = Create3Label.predict(factory, deployer, CrosschainCreate3.LOOPBACK_ADAPTER, salt);
         hub.hl = Create3Label.predict(factory, deployer, CrosschainCreate3.HYPERLANE_ADAPTER, salt);
         hub.lz = Create3Label.predict(factory, deployer, CrosschainCreate3.LAYER_ZERO_ADAPTER, salt);
     }
@@ -113,6 +116,7 @@ contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
     /// @dev Prints the bridge and each adapter that `hub` holds.
     function logAddresses(Hub memory hub) public pure {
         _logAddress("BRIDGE_ADDRESS", hub.bridge);
+        if (hub.loopback != address(0)) _logAddress("OUTBE_LOOPBACK_ADAPTER_ADDRESS", hub.loopback);
         if (hub.hl != address(0)) _logAddress("HYPERLANE_GATEWAY_ADAPTER_ADDRESS", hub.hl);
         if (hub.lz != address(0)) _logAddress("LAYER_ZERO_GATEWAY_ADAPTER_ADDRESS", hub.lz);
     }
@@ -123,8 +127,11 @@ contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
         _check(hub.bridge, bridge.owner() == c.owner, "owner");
         _check(hub.bridge, bridge.getGateway() == hub.gateway, "gateway");
         if (c.loopback) {
-            address local = bridge.getGateway(block.chainid);
-            _check(hub.bridge, local != hub.gateway && OutbeLoopbackAdapter(local).HUB() == hub.bridge, "loopback");
+            _check(hub.bridge, bridge.getGateway(block.chainid) == hub.loopback, "loopback");
+            _check(hub.loopback, OutbeLoopbackAdapter(hub.loopback).HUB() == hub.bridge, "HUB");
+            _check(hub.loopback, Ownable(hub.loopback).owner() == c.owner, "owner");
+            bytes memory local = InteroperableAddress.formatEvmV1(block.chainid, hub.bridge);
+            _check(hub.bridge, keccak256(bridge.remoteBridge(local)) == keccak256(local), "local hub");
         }
         if (hub.lz != address(0)) {
             _check(hub.lz, Ownable(hub.lz).owner() == c.owner, "owner");

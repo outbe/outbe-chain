@@ -22,28 +22,33 @@ contract DeployBridge is DeployScript {
         address owner,
         address gateway,
         uint256[] memory remoteChainIds,
-        bool loopback
+        address localGateway
     ) public returns (address bridge) {
         bridge = Create3Label.predict(factory, deployer, CrosschainCreate3.BRIDGE, salt);
         if (bridge.code.length != 0) return bridge;
-        bytes[] memory remotes = remoteBridges(bridge, remoteChainIds);
+        bytes[] memory remotes = remoteBridges(bridge, remoteChainIds, localGateway != address(0));
         Create3Proxy.deploy(
             Create3Factory(factory),
             Create3Label.salt(CrosschainCreate3.BRIDGE, salt),
             address(new ERC7786Bridge()),
-            loopback
-                ? abi.encodeCall(ERC7786Bridge.initializeOutbe, (owner, gateway, remotes))
-                : abi.encodeCall(ERC7786Bridge.initialize, (owner, gateway, remotes))
+            abi.encodeCall(ERC7786Bridge.initialize, (owner, gateway, remotes, localGateway))
         );
     }
 
     /// @dev The hub of each chain of `remoteChainIds`, this one included, at `bridge` on that chain.
-    function remoteBridges(address bridge, uint256[] memory remoteChainIds)
+    function remoteBridges(address bridge, uint256[] memory remoteChainIds, bool includeLocal)
         public
-        pure
+        view
         returns (bytes[] memory remotes)
     {
-        remotes = new bytes[](remoteChainIds.length);
+        // Outbe can be omitted from REMOTE_CHAIN_IDS. The local gateway still needs its own hub.
+        if (includeLocal) {
+            for (uint256 i = 0; i < remoteChainIds.length; i++) {
+                if (remoteChainIds[i] == block.chainid) includeLocal = false;
+            }
+        }
+        remotes = new bytes[](remoteChainIds.length + (includeLocal ? 1 : 0));
+        if (includeLocal) remotes[remoteChainIds.length] = InteroperableAddress.formatEvmV1(block.chainid, bridge);
         for (uint256 i = 0; i < remoteChainIds.length; i++) {
             remotes[i] = InteroperableAddress.formatEvmV1(remoteChainIds[i], bridge);
         }

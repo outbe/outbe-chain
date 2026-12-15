@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.30;
 
+import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
+import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 import {IERC7786GatewaySource, IERC7786Recipient} from "../interfaces/IERC7786.sol";
 import {IGatewayQuote} from "../interfaces/IGatewayQuote.sol";
@@ -9,7 +11,7 @@ import {GasLimitAttribute} from "../libs/GasLimitAttribute.sol";
 /// @notice Returns local messages to the same hub in the sending transaction.
 /// @dev The hub authenticates the sender and checks the destination and nonce. A failed call
 ///      reverts the send. The enclosing transaction pays for execution, with no relayer fee.
-contract OutbeLoopbackAdapter is IERC7786GatewaySource, IGatewayQuote {
+contract OutbeLoopbackAdapter is IERC7786GatewaySource, IGatewayQuote, OwnableUpgradeable, UUPSUpgradeable {
     address public immutable HUB;
 
     error OnlyHub();
@@ -17,9 +19,17 @@ contract OutbeLoopbackAdapter is IERC7786GatewaySource, IGatewayQuote {
     error NonZeroValue();
     error InvalidReceipt();
 
-    constructor() {
-        HUB = msg.sender;
+    /// @custom:oz-upgrades-unsafe-allow constructor
+    constructor(address hub) {
+        HUB = hub;
+        _disableInitializers();
     }
+
+    function initialize(address owner_) external initializer {
+        __Ownable_init(owner_);
+    }
+
+    function _authorizeUpgrade(address) internal override onlyOwner {}
 
     function supportsAttribute(bytes4 selector) external pure returns (bool) {
         return selector == GasLimitAttribute.SELECTOR || selector == GasLimitAttribute.RETURN_SELECTOR;

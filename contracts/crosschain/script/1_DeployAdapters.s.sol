@@ -6,6 +6,7 @@ import {DeployScript} from "@shared/DeployScript.sol";
 import {Create3Label} from "@shared/Create3Label.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
 import {LayerZeroGatewayAdapter} from "src/adapters/LayerZeroGatewayAdapter.sol";
+import {OutbeLoopbackAdapter} from "src/adapters/OutbeLoopbackAdapter.sol";
 import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
 import {CrosschainCreate3} from "./CrosschainCreate3.sol";
 
@@ -53,6 +54,22 @@ contract DeployAdapters is DeployScript {
             Create3Label.salt(CrosschainCreate3.HYPERLANE_ADAPTER, salt),
             address(new HyperlaneGatewayAdapter(mailbox)),
             abi.encodeCall(HyperlaneGatewayAdapter.initialize, (owner, routers))
+        );
+    }
+
+    /// @dev Bind the adapter to the predicted hub before deploying the hub proxy.
+    function deployLoopbackAdapter(address factory, string memory salt, address deployer, address owner)
+        public
+        returns (address adapter)
+    {
+        adapter = Create3Label.predict(factory, deployer, CrosschainCreate3.LOOPBACK_ADAPTER, salt);
+        if (adapter.code.length != 0) return adapter;
+        address hub = Create3Label.predict(factory, deployer, CrosschainCreate3.BRIDGE, salt);
+        Create3Proxy.deploy(
+            Create3Factory(factory),
+            Create3Label.salt(CrosschainCreate3.LOOPBACK_ADAPTER, salt),
+            address(new OutbeLoopbackAdapter(hub)),
+            abi.encodeCall(OutbeLoopbackAdapter.initialize, (owner))
         );
     }
 

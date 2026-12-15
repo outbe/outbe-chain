@@ -9,6 +9,7 @@ import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/Own
 import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
+import {OutbeLoopbackAdapter} from "src/adapters/OutbeLoopbackAdapter.sol";
 import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
 import {LayerZeroGatewayAdapter} from "src/adapters/LayerZeroGatewayAdapter.sol";
 import {EndpointV2Mock} from "./mocks/MockLayerZeroEndpoint.sol";
@@ -81,7 +82,7 @@ contract UpgradeTest is Test {
     }
 
     function test_RevertWhen_NotOwnerUpgrades() public {
-        address[3] memory proxies = _deployAll();
+        address[4] memory proxies = _deployAll();
         address implementation = address(new ERC7786Bridge());
         for (uint256 i = 0; i < proxies.length; i++) {
             vm.prank(stranger);
@@ -91,26 +92,33 @@ contract UpgradeTest is Test {
     }
 
     function test_RevertWhen_InitializedAgain() public {
-        address[3] memory proxies = _deployAll();
+        address[4] memory proxies = _deployAll();
         vm.expectRevert(Initializable.InvalidInitialization.selector);
-        ERC7786Bridge(proxies[0]).initialize(stranger, gateway, new bytes[](0));
+        ERC7786Bridge(proxies[0]).initialize(stranger, gateway, new bytes[](0), address(0));
         vm.expectRevert(Initializable.InvalidInitialization.selector);
         HyperlaneGatewayAdapter(proxies[1]).initialize(stranger, new HyperlaneGatewayAdapter.RemoteRouter[](0));
         vm.expectRevert(Initializable.InvalidInitialization.selector);
         LayerZeroGatewayAdapter(proxies[2]).initialize(stranger, new LayerZeroGatewayAdapter.RemotePeer[](0));
+        vm.expectRevert(Initializable.InvalidInitialization.selector);
+        OutbeLoopbackAdapter(proxies[3]).initialize(stranger);
     }
 
     function test_RevertWhen_ImplementationInitialized() public {
         ERC7786Bridge implementation = new ERC7786Bridge();
         vm.expectRevert(Initializable.InvalidInitialization.selector);
-        implementation.initialize(stranger, gateway, new bytes[](0));
+        implementation.initialize(stranger, gateway, new bytes[](0), address(0));
+        OutbeLoopbackAdapter loopback = new OutbeLoopbackAdapter(address(implementation));
+        vm.expectRevert(Initializable.InvalidInitialization.selector);
+        loopback.initialize(stranger);
     }
 
-    function _deployAll() internal returns (address[3] memory) {
+    function _deployAll() internal returns (address[4] memory) {
+        address hub = address(Proxies.bridge(owner, gateway));
         return [
-            address(Proxies.bridge(owner, gateway)),
+            hub,
             address(Proxies.hyperlane(address(new MockHyperlaneMailbox(1)), owner)),
-            address(Proxies.layerZero(address(new EndpointV2Mock(1)), owner))
+            address(Proxies.layerZero(address(new EndpointV2Mock(1)), owner)),
+            address(Proxies.loopback(hub, owner))
         ];
     }
 

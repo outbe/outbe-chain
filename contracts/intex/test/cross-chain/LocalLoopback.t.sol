@@ -308,9 +308,15 @@ contract OutbeLoopbackWalkTest is LocalLoopbackTest {
 
     function _localHub() internal override returns (address) {
         outbeIca = CROSSCHAIN_BRIDGE;
-        bytes memory init = abi.encodeCall(ERC7786Bridge.initializeOutbe, (address(this), address(0), new bytes[](0)));
+        bytes memory init =
+            abi.encodeCall(ERC7786Bridge.initialize, (address(this), address(0), new bytes[](0), address(0)));
         ERC7786Bridge hub = ERC7786Bridge(address(new ERC1967Proxy(address(new ERC7786Bridge()), init)));
-        OutbeLoopbackAdapter adapter = OutbeLoopbackAdapter(hub.getGateway(block.chainid));
+        bytes memory adapterInit = abi.encodeCall(OutbeLoopbackAdapter.initialize, (address(this)));
+        OutbeLoopbackAdapter adapter = OutbeLoopbackAdapter(
+            address(new ERC1967Proxy(address(new OutbeLoopbackAdapter(address(hub))), adapterInit))
+        );
+        hub.setRemoteBridge(InteroperableAddress.formatEvmV1(block.chainid, address(hub)));
+        hub.setGateway(block.chainid, address(adapter));
         assertEq(adapter.HUB(), address(hub));
         assertTrue(adapter.supportsAttribute(GasLimitAttribute.SELECTOR));
         return address(hub);
