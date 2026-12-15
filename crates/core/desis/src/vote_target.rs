@@ -62,20 +62,6 @@ impl Action {
     }
 }
 
-/// Only external destinations need an enrolled Hyperlane ISM.
-fn require_delivery_route(storage: &StorageHandle<'_>, chain_id: u32) -> Result<()> {
-    if u64::from(chain_id) == storage.chain_id()? {
-        return Ok(());
-    }
-    let ism = HyperlaneControllerContract::new(storage.clone())
-        .ism_by_domain
-        .read(&chain_id)?;
-    if ism.is_zero() {
-        return Err(DesisError::TargetChainUnknownToHyperlane(chain_id).into());
-    }
-    Ok(())
-}
-
 /// Sets the mode of `chain_id` once the checks of the vote pass.
 pub(crate) fn set_target_chain(
     storage: &StorageHandle<'_>,
@@ -88,7 +74,12 @@ pub(crate) fn set_target_chain(
         return Err(DesisError::TargetChainModeUnchanged(chain_id, mode as u8).into());
     }
     if current == TargetMode::Off {
-        require_delivery_route(storage, chain_id)?;
+        let ism = HyperlaneControllerContract::new(storage.clone())
+            .ism_by_domain
+            .read(&chain_id)?;
+        if ism.is_zero() {
+            return Err(DesisError::TargetChainUnknownToHyperlane(chain_id).into());
+        }
         if entry.is_none() && targets::is_full(storage)? {
             free_an_entry(storage)?;
         }

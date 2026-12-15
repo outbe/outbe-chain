@@ -228,7 +228,7 @@ contract IntexAuctionTargetRouterProceedsTest is CrossChainTest {
         assertEq(wcoen.allowance(address(outbeTarget), INTEX_FACTORY), AMOUNT, "IntexFactory may pull it");
     }
 
-    function test_RefundInstructions_OnOutbeRevertsForProceedsNotInWcoen() public {
+    function test_RefundInstructions_OnOutbeParksProceedsNotInWcoen() public {
         uint32 local = uint32(block.chainid);
         _mockIntexFactory();
         vm.expectCall(INTEX_FACTORY, abi.encodeWithSelector(IIntexFactory.receiveLocalProceeds.selector), 0);
@@ -237,14 +237,23 @@ contract IntexAuctionTargetRouterProceedsTest is CrossChainTest {
             _targetOn(local, address(new MockTokenBridge(IERC20(address(otherWcoen)))));
         escrow.setTotalPaid(AMOUNT);
 
-        vm.expectRevert(
+        vm.expectEmit(true, true, false, true, address(outbeTarget));
+        emit IIntexAuctionTargetRouter.IntexAuctionProceedsSendFailed(
+            0,
+            SERIES_ID,
+            0,
+            AMOUNT,
             abi.encodeWithSelector(
                 IIntexAuctionTargetRouter.ProceedsTokenNotBridged.selector, address(wcoen), address(otherWcoen)
             )
         );
         _deliver(local, outbeIca, address(outbeTarget), _winnersPage(SERIES_ID, 0, 1));
-        (,,, bool exists,) = outbeTarget.getFailedIntexAuctionProceedsSend(0);
-        assertFalse(exists);
+
+        (uint32 s,, uint128 a, bool exists, bool done) = outbeTarget.getFailedIntexAuctionProceedsSend(0);
+        assertEq(s, SERIES_ID);
+        assertEq(a, AMOUNT);
+        assertTrue(exists);
+        assertFalse(done);
     }
 
     function test_FlushParkedProceeds_Retries() public {

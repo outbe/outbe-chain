@@ -500,14 +500,7 @@ library TargetInbound {
         $.intexAuctionReturnState[emissionDay] = IntexAuctionReturnState({totalPages: totalPages, pagesSeen: seen});
         // Each chunk sends its own payments, so a chunk that never lands holds back no other.
         if (totalPaid > 0) {
-            if (srcChainId == block.chainid) {
-                // The local handover belongs to this settlement. A failed handover
-                // must revert the charges and the winners bitmap together.
-                IIntexAuctionTargetRouterShims(address(this))
-                    .sendIntexAuctionProceedsExt(emissionDay, pageIndex, totalPaid);
-            } else {
-                _sendOrKeepFailedIntexAuctionProceeds($, emissionDay, pageIndex, totalPaid);
-            }
+            _sendOrKeepFailedIntexAuctionProceeds($, emissionDay, pageIndex, totalPaid);
         }
 
         emit IIntexAuctionTargetRouter.IntexAuctionWinnersReceived(
