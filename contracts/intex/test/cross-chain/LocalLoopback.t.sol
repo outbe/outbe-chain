@@ -21,6 +21,9 @@ import {IntexNFT1155} from "@contracts/shared/IntexNFT1155.sol";
 import {DeployProxy} from "../utils/DeployProxy.sol";
 import {CROSSCHAIN_BRIDGE} from "@shared/DeployScript.sol";
 import {ERC7786Bridge} from "@crosschain/ERC7786Bridge.sol";
+import {OutbeLoopbackAdapter} from "@crosschain/adapters/OutbeLoopbackAdapter.sol";
+import {IERC7786Recipient} from "@crosschain/interfaces/IERC7786.sol";
+import {GasLimitAttribute} from "@crosschain/libs/GasLimitAttribute.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {MockERC7786Bridge} from "@test-mocks/MockERC7786Bridge.sol";
 import {MockDesis} from "@test-mocks/MockDesis.sol";
@@ -274,7 +277,7 @@ contract LocalLoopbackTest is Test {
 }
 
 /// @dev Accept the page and reject its totals marker.
-contract RejectTotals {
+contract RejectTotals is IERC7786Recipient {
     error Rejected();
     uint256 public received;
 
@@ -306,7 +309,11 @@ contract OutbeLoopbackWalkTest is LocalLoopbackTest {
     function _localHub() internal override returns (address) {
         outbeIca = CROSSCHAIN_BRIDGE;
         bytes memory init = abi.encodeCall(ERC7786Bridge.initializeOutbe, (address(this), address(0), new bytes[](0)));
-        return address(new ERC1967Proxy(address(new ERC7786Bridge()), init));
+        ERC7786Bridge hub = ERC7786Bridge(address(new ERC1967Proxy(address(new ERC7786Bridge()), init)));
+        OutbeLoopbackAdapter adapter = OutbeLoopbackAdapter(hub.getGateway(block.chainid));
+        assertEq(adapter.HUB(), address(hub));
+        assertTrue(adapter.supportsAttribute(GasLimitAttribute.SELECTOR));
+        return address(hub);
     }
 
     function _fromOutbe(bytes memory message, uint256) internal override {
