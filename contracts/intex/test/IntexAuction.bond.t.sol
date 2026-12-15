@@ -134,8 +134,12 @@ contract IntexAuctionBondTest is Test {
     function test_LastCommitReservesCapacityBeforeBond() public {
         uint256 capacity = BridgeMsgCodec.MAX_BIDS_PER_DAY;
         assertEq(capacity, 16_384);
-        stdstore.enable_packed_slots().target(address(auction)).sig(auction.auctionRunningCounts.selector)
-            .with_key(uint256(emissionDay)).depth(0).checked_write(capacity - 1);
+        stdstore.enable_packed_slots()
+            .target(address(auction))
+            .sig(auction.auctionRunningCounts.selector)
+            .with_key(uint256(emissionDay))
+            .depth(0)
+            .checked_write(capacity - 1);
         _commit();
 
         bytes32 sealedBid = keccak256("overflow");
