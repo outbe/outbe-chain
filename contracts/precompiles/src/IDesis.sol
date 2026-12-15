@@ -98,7 +98,7 @@ interface IDesis {
         bytes32 indexed receiveId, uint32 indexed emissionDay, uint32 indexed srcChainId, uint8 reason
     );
 
-    /// @notice `sendId` is the Hyperlane message ID for a remote send or zero for synchronous local delivery.
+    /// @notice `sendId` is the Hyperlane message id that CrosschainBridge returned.
     event IntexAuctionStartSent(bytes32 indexed sendId, uint32 indexed emissionDay, uint32 indexed dstChainId);
     event IntexAuctionCancelSent(bytes32 indexed sendId, uint32 indexed emissionDay, uint32 indexed dstChainId);
     event IntexAuctionClearingStartSent(bytes32 indexed sendId, uint32 indexed emissionDay, uint32 indexed dstChainId);
