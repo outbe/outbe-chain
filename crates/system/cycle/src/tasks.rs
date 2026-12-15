@@ -221,7 +221,6 @@ const fn auction_task(
     label: &'static str,
     offset: u64,
     handler: TaskHandler,
-    requires_accounting_window: bool,
     depends_on: &'static [TaskId],
 ) -> core::result::Result<TaskSpec, CycleError> {
     let mut spec = const_spec!(TaskSpec::build(
@@ -231,7 +230,7 @@ const fn auction_task(
         None,
         handler,
     ));
-    spec.requires_accounting_window = requires_accounting_window;
+    spec.requires_accounting_window = matches!(id, TaskId::AdvanceAuctions);
     spec.coalesces_backlog = true;
     spec.isolates_panic = true;
     spec.depends_on = depends_on;
@@ -302,7 +301,6 @@ pub const fn active_tasks() -> core::result::Result<[TaskSpec; 7], CycleError> {
             "advance_auctions",
             PROCESS_EMISSION_DAY_START_OFFSET_SECONDS,
             TaskHandler::AdvanceAuctions,
-            true,
             &[TaskId::ProcessEmissionDay],
         )),
         // Reads finalized oracle VWAP history to force-call gems. It has
@@ -330,7 +328,6 @@ pub const fn active_tasks() -> core::result::Result<[TaskSpec; 7], CycleError> {
             "complete_auctions",
             COMPLETE_AUCTIONS_START_OFFSET_SECONDS,
             TaskHandler::CompleteAuctions,
-            false,
             &[TaskId::AdvanceAuctions],
         )),
         // Reads finalized oracle VWAP history to call credis
