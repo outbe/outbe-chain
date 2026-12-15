@@ -20,8 +20,7 @@ sol! {
         /// Calls `call.to` on Outbe as the owner. The owner balance pays `call.value`.
         function callLocal(Call call) external returns (bytes memory);
 
-        /// Runs `calls` on `domain` through the Interchain Account of the owner, in one
-        /// message. The owner balance pays the dispatch fee for `gasLimit` gas on `domain`.
+        /// Returns the Hyperlane message ID for remote calls or zero after synchronous local execution.
         function callRemote(uint32 domain, Call[] calls, uint256 gasLimit)
             external
             returns (bytes32 messageId);
@@ -50,8 +49,7 @@ pub fn call_local(storage: &StorageHandle<'_>, call: Call) -> Result<()> {
     enter(storage, callLocalCall { call }.abi_encode()).map(|_| ())
 }
 
-/// The owner runs `calls` on `domain` through its Interchain Account, paying for
-/// [`DEFAULT_REMOTE_GAS_LIMIT`] destination gas.
+/// Run a batch as the owner. Only remote calls use [`DEFAULT_REMOTE_GAS_LIMIT`].
 pub fn call_remote(storage: &StorageHandle<'_>, domain: u32, calls: Vec<Call>) -> Result<B256> {
     call_remote_with_gas_limit(storage, domain, calls, DEFAULT_REMOTE_GAS_LIMIT)
 }

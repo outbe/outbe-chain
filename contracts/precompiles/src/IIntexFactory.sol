@@ -162,7 +162,7 @@ interface IIntexFactory {
     /// @notice A vote set the mode of `chainId`: 0 Off, 1 Series, 2 Auctions.
     event IntexTargetChainModeSet(uint32 indexed chainId, uint8 mode);
 
-    /// @notice `sendId` is the Hyperlane message id that CrosschainBridge returned.
+    /// @notice `sendId` is the Hyperlane message ID for a remote send or zero for synchronous local delivery.
     event IntexSeriesSent(
         bytes32 indexed sendId,
         uint32 indexed emissionDay,

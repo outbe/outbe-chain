@@ -267,9 +267,10 @@ fn remote_and_local_generic_calls() {
             bridge.call_remote(SEPOLIA, &calls, gas_limit).unwrap(),
             B256::repeat_byte(0xaa)
         );
-        let local = bridge.call_remote(LOCAL, &calls, gas_limit).unwrap();
-        assert_ne!(local, B256::repeat_byte(0xaa));
-        assert_ne!(local, bridge.call_remote(LOCAL, &calls, gas_limit).unwrap());
+        assert_eq!(
+            bridge.call_remote(LOCAL, &calls, gas_limit).unwrap(),
+            B256::ZERO
+        );
         assert!(bridge.call_remote(SEPOLIA, &[], gas_limit).is_err());
 
         bridge
@@ -404,10 +405,8 @@ fn local_batch_needs_no_router_and_rolls_back_on_a_late_revert() {
         let gas = U256::from(DEFAULT_REMOTE_GAS_LIMIT);
         assert!(bridge.call_remote(SEPOLIA, &calls, gas).is_err());
         assert!(bridge.call_remote(LOCAL, &calls, gas).is_err());
-        assert_eq!(bridge.loopback_nonce.read().unwrap(), 0);
         let id = bridge.call_remote(LOCAL, &calls[..1], gas).unwrap();
-        assert_ne!(id, B256::ZERO);
-        assert_eq!(bridge.loopback_nonce.read().unwrap(), 1);
+        assert_eq!(id, B256::ZERO);
     });
     assert_eq!(
         topics(&p),

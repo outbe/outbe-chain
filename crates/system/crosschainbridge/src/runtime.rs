@@ -62,7 +62,11 @@ impl<'a> CrosschainBridgeContract<'a> {
         let storage = self.storage.clone();
         storage.with_checkpoint(|| {
             if u64::from(domain) == storage.chain_id()? {
-                self.dispatch_loopback(domain, calls)
+                for call in calls {
+                    self.call_local(call.to, call.value, call.data.clone())?;
+                }
+                // Synchronous delivery has no Hyperlane message ID.
+                Ok(B256::ZERO)
             } else {
                 self.dispatch_hyperlane(domain, calls, gas_limit)
             }
