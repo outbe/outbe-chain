@@ -150,11 +150,8 @@ fn a_day_above_the_target_cap_reverts_and_the_other_days_move() {
     });
 }
 
-#[test]
-fn the_own_chain_asks_for_the_same_round_gas_as_another_chain() {
-    const OTHER_CHAIN: u32 = 2;
-    let own_chain = u32::try_from(CHAIN_ID).unwrap();
-    let mut provider = fixture_provider(&[own_chain, OTHER_CHAIN]);
+fn mixed_delivery_provider(own_chain: u32, other_chain: u32) -> HashMapStorageProvider {
+    let mut provider = fixture_provider(&[own_chain, other_chain]);
     provider.stub_sub_call_at(
         outbe_system_common::addresses::CROSSCHAIN_BRIDGE_ADDRESS,
         Bytes::from(vec![0xCD; 32]),
@@ -165,6 +162,37 @@ fn the_own_chain_asks_for_the_same_round_gas_as_another_chain() {
             outbe_primitives::storage::Bytecode::new_raw(Bytes::from_static(&[0])),
         )
         .unwrap();
+    });
+    provider
+}
+
+#[test]
+fn a_local_receipt_without_the_bids_rolls_back_clearing_start() {
+    let own_chain = u32::try_from(CHAIN_ID).unwrap();
+    let mut provider = mixed_delivery_provider(own_chain, 2);
+    StorageHandle::enter(&mut provider, |s| {
+        schedule_revealing(&s, PROMIS_LOAD_MINOR);
+        runtime::advance_desis_at(&s, NOW).unwrap();
+        let contract = s.contract::<DesisContract>();
+        assert_eq!(
+            contract.read_stage(REVEALING).unwrap(),
+            AuctionStage::RevealingBids
+        );
+        assert_eq!(contract.clearing_initiated.read(&REVEALING).unwrap(), 0);
+    });
+}
+
+#[test]
+fn the_own_chain_asks_for_the_same_round_gas_as_another_chain() {
+    const OTHER_CHAIN: u32 = 2;
+    let own_chain = u32::try_from(CHAIN_ID).unwrap();
+    let mut provider = mixed_delivery_provider(own_chain, OTHER_CHAIN);
+    StorageHandle::enter(&mut provider, |s| {
+        // Model the completed synchronous callback on the stubbed bridge.
+        s.contract::<DesisContract>()
+            .bids_completed
+            .write(&DesisContract::chain_key(REVEALING, own_chain), 1)
+            .unwrap();
         schedule_waiting(&s);
         let contract = s.contract::<DesisContract>();
         for chain in [own_chain, OTHER_CHAIN] {

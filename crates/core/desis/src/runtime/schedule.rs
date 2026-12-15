@@ -521,6 +521,16 @@ fn arm_clearing(storage: &StorageHandle<'_>, emission_day: EmissionDate, now: u6
             .clearing_gas
             .write(&DesisContract::chain_key(emission_day, chain_id), gas)?;
         crate::send::send_to(storage, &[chain_id], label, gas, &payload)?;
+        // An ignored inbound packet still gets a transport receipt. Local delivery
+        // must have recorded every page and the totals before this call returns.
+        if u64::from(chain_id) == storage.chain_id()?
+            && contract
+                .bids_completed
+                .read(&DesisContract::chain_key(emission_day, chain_id))?
+                == 0
+        {
+            return Err(PrecompileError::revert("incomplete local auction bids"));
+        }
     }
     Ok(())
 }
