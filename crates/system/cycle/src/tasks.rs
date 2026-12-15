@@ -215,6 +215,29 @@ pub const PROCESS_EMISSION_DAY_PERIOD_SECONDS: u64 = 3_600;
 /// start.
 pub const PROCESS_EMISSION_DAY_START_OFFSET_SECONDS: u64 = 1;
 
+/// Share the system transaction meter and process accumulated days in one sweep.
+const fn auction_task(
+    id: TaskId,
+    label: &'static str,
+    offset: u64,
+    handler: TaskHandler,
+    requires_accounting_window: bool,
+    depends_on: &'static [TaskId],
+) -> core::result::Result<TaskSpec, CycleError> {
+    let mut spec = const_spec!(TaskSpec::build(
+        id.as_u32(),
+        label,
+        (AUCTION_TICK_PERIOD_SECONDS, offset),
+        None,
+        handler,
+    ));
+    spec.requires_accounting_window = requires_accounting_window;
+    spec.coalesces_backlog = true;
+    spec.isolates_panic = true;
+    spec.depends_on = depends_on;
+    Ok(spec)
+}
+
 /// Active task table in permanent numeric-id order.
 /// The dispatcher walks this array in order inside one block.
 /// A handler revert records the slot and continues the walk.
@@ -273,24 +296,15 @@ pub const fn active_tasks() -> core::result::Result<[TaskSpec; 7], CycleError> {
         // Gated like `process_emission_day`, so the day it starts and this auction start
         // land in the same slot.
         // The handler reads the block clock and sweeps every scheduled day, so a missed
-        // slot collapses to one sweep. A sweep the budget stops runs on in the next block.
-        {
-            let mut spec = const_spec!(TaskSpec::build(
-                TaskId::AdvanceAuctions.as_u32(),
-                "advance_auctions",
-                (
-                    AUCTION_TICK_PERIOD_SECONDS,
-                    PROCESS_EMISSION_DAY_START_OFFSET_SECONDS
-                ),
-                None,
-                TaskHandler::AdvanceAuctions,
-            ));
-            spec.requires_accounting_window = true;
-            spec.coalesces_backlog = true;
-            spec.isolates_panic = true;
-            spec.depends_on = &[TaskId::ProcessEmissionDay];
-            spec
-        },
+        // slot collapses to one sweep.
+        const_spec!(auction_task(
+            TaskId::AdvanceAuctions,
+            "advance_auctions",
+            PROCESS_EMISSION_DAY_START_OFFSET_SECONDS,
+            TaskHandler::AdvanceAuctions,
+            true,
+            &[TaskId::ProcessEmissionDay],
+        )),
         // Reads finalized oracle VWAP history to force-call gems. It has
         // no dependency on the parent block's settlement accounting.
         // The sweeps take their day from the block clock, so a missed slot
@@ -311,23 +325,14 @@ pub const fn active_tasks() -> core::result::Result<[TaskSpec; 7], CycleError> {
         // Clears the days that `advance_auctions` armed at 00:00, one per block, from the bids
         // already ingested and the router's frozen target list. It has no dependency on the
         // parent block's settlement accounting. A gap collapses to one clearing sweep.
-        {
-            let mut spec = const_spec!(TaskSpec::build(
-                TaskId::CompleteAuctions.as_u32(),
-                "complete_auctions",
-                (
-                    AUCTION_TICK_PERIOD_SECONDS,
-                    COMPLETE_AUCTIONS_START_OFFSET_SECONDS
-                ),
-                None,
-                TaskHandler::CompleteAuctions,
-            ));
-            spec.requires_accounting_window = false;
-            spec.coalesces_backlog = true;
-            spec.isolates_panic = true;
-            spec.depends_on = &[TaskId::AdvanceAuctions];
-            spec
-        },
+        const_spec!(auction_task(
+            TaskId::CompleteAuctions,
+            "complete_auctions",
+            COMPLETE_AUCTIONS_START_OFFSET_SECONDS,
+            TaskHandler::CompleteAuctions,
+            false,
+            &[TaskId::AdvanceAuctions],
+        )),
         // Reads finalized oracle VWAP history to call credis
         // positions. It has no dependency on the parent block's settlement
         // accounting.
