@@ -37,7 +37,7 @@ env:
 jobs:
   format:
     name: Forge Format
-    runs-on: ubuntu-24.04
+    runs-on: ci-light
     container:
       image: ghcr.io/outbe/project-toolchain-ci@sha256:53a15e0f8121aaae68bcf2eac3bbf09554f730d59de01fc41fb3d14be99f7a0e
     defaults:
@@ -54,7 +54,7 @@ jobs:
 
   compile:
     name: Compile Contracts
-    runs-on: ubuntu-24.04
+    runs-on: ci-light
     container:
       image: ghcr.io/outbe/project-toolchain-ci@sha256:53a15e0f8121aaae68bcf2eac3bbf09554f730d59de01fc41fb3d14be99f7a0e
     defaults:
@@ -77,7 +77,7 @@ jobs:
   test:
     name: Foundry Tests
     if: github.event_name == 'push' || !github.event.pull_request.draft
-    runs-on: ubuntu-24.04
+    runs-on: ci-light
     container:
       image: ghcr.io/outbe/project-toolchain-ci@sha256:53a15e0f8121aaae68bcf2eac3bbf09554f730d59de01fc41fb3d14be99f7a0e
     defaults:
@@ -108,7 +108,7 @@ jobs:
 
   lint:
     name: Forge Lint
-    runs-on: ubuntu-24.04
+    runs-on: ci-light
     container:
       image: ghcr.io/outbe/project-toolchain-ci@sha256:53a15e0f8121aaae68bcf2eac3bbf09554f730d59de01fc41fb3d14be99f7a0e
     defaults:
@@ -131,7 +131,7 @@ jobs:
   abi:
     name: ABI Export Check
     if: ${{ inputs.abi-check }}
-    runs-on: ubuntu-24.04
+    runs-on: ci-light
     container:
       image: ghcr.io/outbe/project-toolchain-ci@sha256:53a15e0f8121aaae68bcf2eac3bbf09554f730d59de01fc41fb3d14be99f7a0e
     defaults:
@@ -152,6 +152,9 @@ jobs:
         with:
           working-directory: contracts/${{ inputs.project }}
 
+      - name: Trust the container checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Export ABI
         run: mise run export-abi
 
@@ -166,7 +169,7 @@ jobs:
   upgrade:
     name: Upgrade Safety Check
     if: ${{ inputs.upgrade-check }}
-    runs-on: ubuntu-24.04
+    runs-on: ci-light
     container:
       image: ghcr.io/outbe/project-toolchain-ci@sha256:53a15e0f8121aaae68bcf2eac3bbf09554f730d59de01fc41fb3d14be99f7a0e
     defaults:
@@ -199,7 +202,7 @@ jobs:
   slither:
     name: Slither
     if: ${{ inputs.slither-check }}
-    runs-on: ubuntu-24.04
+    runs-on: ci-light
     container:
       image: ghcr.io/outbe/project-toolchain-ci@sha256:53a15e0f8121aaae68bcf2eac3bbf09554f730d59de01fc41fb3d14be99f7a0e
     defaults:
@@ -229,7 +232,7 @@ jobs:
 
   ci-success:
     name: ci success
-    runs-on: ubuntu-24.04
+    runs-on: ci-light
     if: always()
     needs:
       - format
@@ -241,6 +244,15 @@ jobs:
       - slither
     timeout-minutes: 5
     steps:
+      - name: Expose python3 as python on self-hosted runners
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v python >/dev/null 2>&1; then
+            mkdir -p "${RUNNER_TEMP}/python-bin"
+            ln -sf "$(command -v python3)" "${RUNNER_TEMP}/python-bin/python"
+            echo "${RUNNER_TEMP}/python-bin" >> "${GITHUB_PATH}"
+          fi
       - name: Decide whether all jobs succeeded or failed
         uses: re-actors/alls-green@release/v1
         with:
