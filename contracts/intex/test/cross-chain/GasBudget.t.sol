@@ -605,6 +605,17 @@ contract ClearingRelayGasTest is CrossChainTest {
         spent = before - gasleft();
     }
 
+    function test_AllReservedBidsFitInThePageBitmap() public {
+        _clearingCost(BridgeMsgCodec.MAX_BIDS_PER_DAY);
+        (uint16 next, uint16 pages, bool done) = router.getIntexAuctionBidsSendState(EMISSION_DAY);
+        assertTrue(done);
+        assertEq(next, 256);
+        assertEq(pages, 256);
+        assertEq(
+            bridge.lastPayload(), BridgeMsgCodec.encodeBidsTotals(EMISSION_DAY, uint32(block.chainid), 256, 16_384)
+        );
+    }
+
     function test_OneChunkOfBidsRelaysInOneRound() public {
         emit log_named_uint("clearing_one_chunk", _clearingCost(BridgeMsgCodec.MAX_PAYLOAD_ARRAY_LEN));
 

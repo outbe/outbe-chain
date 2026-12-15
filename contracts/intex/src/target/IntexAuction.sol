@@ -309,6 +309,10 @@ contract IntexAuction is
             revert IntexAuctionBidAlreadyCommitted();
         }
 
+        if ($.auctionRunningCounts[emissionDay].committedBidsCount >= BridgeMsgCodec.MAX_BIDS_PER_DAY) {
+            revert IntexAuctionBidCapacityReached(emissionDay);
+        }
+
         $.committedIntexAuctionBidsByHash[emissionDay][msg.sender] = commitHash;
         $.auctionRunningCounts[emissionDay].committedBidsCount += 1;
 

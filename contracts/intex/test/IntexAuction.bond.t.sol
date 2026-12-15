@@ -3,6 +3,7 @@ pragma solidity 0.8.30;
 
 import {ReferenceCurrencyPriceLib} from "./utils/ReferenceCurrencyPriceLib.sol";
 import {Test} from "forge-std/Test.sol";
+import {StdStorage, stdStorage} from "forge-std/StdStorage.sol";
 import {BridgeMsgCodec} from "@contracts/shared/libs/BridgeMsgCodec.sol";
 import {IERC6909} from "@openzeppelin/contracts/interfaces/IERC6909.sol";
 import {IntexAuction} from "@contracts/target/IntexAuction.sol";
@@ -18,6 +19,8 @@ import {MockWCOEN} from "@test-mocks/MockWCOEN.sol";
 ///      - reveal/cancel return it.
 ///      - a commit with no reveal waits for the full `UNREVEALED_BOND_LOCK_PERIOD`.
 contract IntexAuctionBondTest is Test {
+    using stdStorage for StdStorage;
+
     uint16 internal constant ISSUANCE_CCY = 840;
     uint16 internal constant REFERENCE_CCY = 840;
 
@@ -127,6 +130,37 @@ contract IntexAuctionBondTest is Test {
     }
 
     // --- commitIntexAuctionBid ---
+
+    function test_LastCommitReservesCapacityBeforeBond() public {
+        uint256 capacity = BridgeMsgCodec.MAX_BIDS_PER_DAY;
+        assertEq(capacity, 16_384);
+        stdstore.enable_packed_slots().target(address(auction)).sig(auction.auctionRunningCounts.selector)
+            .with_key(uint256(emissionDay)).depth(0).checked_write(capacity - 1);
+        _commit();
+
+        bytes32 sealedBid = keccak256("overflow");
+        vm.expectRevert(abi.encodeWithSelector(IIntexAuction.IntexAuctionBidCapacityReached.selector, emissionDay));
+        vm.prank(outsider);
+        auction.commitIntexAuctionBid(emissionDay, sealedBid);
+
+        (uint32 committed, uint32 revealed) = auction.auctionRunningCounts(emissionDay);
+        assertEq(committed, capacity);
+        assertEq(revealed, 0);
+        assertEq(auction.committedIntexAuctionBidsByHash(emissionDay, outsider), bytes32(0));
+        assertEq(escrow.getIntexAuctionBidBond(emissionDay, outsider).amount, 0);
+        assertEq(escrow.getIntexAuctionBidBond(emissionDay, iba1).amount, BOND);
+
+        vm.prank(bridger);
+        auction.startAuction(emissionDay + 1, _schedule(), _params(0));
+        vm.prank(outsider);
+        auction.commitIntexAuctionBid(emissionDay + 1, sealedBid);
+
+        vm.prank(iba1);
+        auction.cancelIntexAuctionBid(emissionDay);
+        _commit();
+        (committed,) = auction.auctionRunningCounts(emissionDay);
+        assertEq(committed, capacity);
+    }
 
     function test_CommitBid_TakesBond() public {
         _commit();
