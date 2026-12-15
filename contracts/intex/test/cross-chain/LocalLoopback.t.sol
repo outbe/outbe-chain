@@ -21,7 +21,7 @@ import {IntexNFT1155} from "@contracts/shared/IntexNFT1155.sol";
 import {DeployProxy} from "../utils/DeployProxy.sol";
 import {CROSSCHAIN_BRIDGE} from "@shared/DeployScript.sol";
 import {ERC7786Bridge} from "@crosschain/ERC7786Bridge.sol";
-import {OutbeLoopbackAdapter} from "@crosschain/adapters/OutbeLoopbackAdapter.sol";
+import {OutbeAdapter} from "@crosschain/adapters/OutbeAdapter.sol";
 import {IERC7786Recipient} from "@crosschain/interfaces/IERC7786.sol";
 import {GasLimitAttribute} from "@crosschain/libs/GasLimitAttribute.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
@@ -287,7 +287,7 @@ contract RejectTotals is IERC7786Recipient {
     }
 }
 
-contract OutbeLoopbackWalkTest is LocalLoopbackTest {
+contract OutbeAdapterWalkTest is LocalLoopbackTest {
     function test_RejectedTotalsRevertThePageAndAuctionTransition() public {
         _openAndReveal();
         vm.warp(startTs + 201);
@@ -311,10 +311,9 @@ contract OutbeLoopbackWalkTest is LocalLoopbackTest {
         bytes memory init =
             abi.encodeCall(ERC7786Bridge.initialize, (address(this), address(0), new bytes[](0), address(0)));
         ERC7786Bridge hub = ERC7786Bridge(address(new ERC1967Proxy(address(new ERC7786Bridge()), init)));
-        bytes memory adapterInit = abi.encodeCall(OutbeLoopbackAdapter.initialize, (address(this)));
-        OutbeLoopbackAdapter adapter = OutbeLoopbackAdapter(
-            address(new ERC1967Proxy(address(new OutbeLoopbackAdapter(address(hub))), adapterInit))
-        );
+        bytes memory adapterInit = abi.encodeCall(OutbeAdapter.initialize, (address(this)));
+        OutbeAdapter adapter =
+            OutbeAdapter(address(new ERC1967Proxy(address(new OutbeAdapter(address(hub))), adapterInit)));
         hub.setRemoteBridge(InteroperableAddress.formatEvmV1(block.chainid, address(hub)));
         hub.setGateway(block.chainid, address(adapter));
         assertEq(adapter.HUB(), address(hub));

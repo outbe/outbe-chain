@@ -9,7 +9,7 @@ import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/Own
 import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
-import {OutbeLoopbackAdapter} from "src/adapters/OutbeLoopbackAdapter.sol";
+import {OutbeAdapter} from "src/adapters/OutbeAdapter.sol";
 import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
 import {LayerZeroGatewayAdapter} from "src/adapters/LayerZeroGatewayAdapter.sol";
 import {EndpointV2Mock} from "./mocks/MockLayerZeroEndpoint.sol";
@@ -100,16 +100,16 @@ contract UpgradeTest is Test {
         vm.expectRevert(Initializable.InvalidInitialization.selector);
         LayerZeroGatewayAdapter(proxies[2]).initialize(stranger, new LayerZeroGatewayAdapter.RemotePeer[](0));
         vm.expectRevert(Initializable.InvalidInitialization.selector);
-        OutbeLoopbackAdapter(proxies[3]).initialize(stranger);
+        OutbeAdapter(proxies[3]).initialize(stranger);
     }
 
     function test_RevertWhen_ImplementationInitialized() public {
         ERC7786Bridge implementation = new ERC7786Bridge();
         vm.expectRevert(Initializable.InvalidInitialization.selector);
         implementation.initialize(stranger, gateway, new bytes[](0), address(0));
-        OutbeLoopbackAdapter loopback = new OutbeLoopbackAdapter(address(implementation));
+        OutbeAdapter outbeAdapter = new OutbeAdapter(address(implementation));
         vm.expectRevert(Initializable.InvalidInitialization.selector);
-        loopback.initialize(stranger);
+        outbeAdapter.initialize(stranger);
     }
 
     function _deployAll() internal returns (address[4] memory) {
@@ -118,7 +118,7 @@ contract UpgradeTest is Test {
             hub,
             address(Proxies.hyperlane(address(new MockHyperlaneMailbox(1)), owner)),
             address(Proxies.layerZero(address(new EndpointV2Mock(1)), owner)),
-            address(Proxies.loopback(hub, owner))
+            address(Proxies.outbeAdapter(hub, owner))
         ];
     }
 

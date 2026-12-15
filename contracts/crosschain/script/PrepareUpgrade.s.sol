@@ -6,7 +6,7 @@ import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Create3Label} from "@shared/Create3Label.sol";
 import {UpgradeProposal} from "@shared/UpgradeProposal.sol";
 import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
-import {OutbeLoopbackAdapter} from "src/adapters/OutbeLoopbackAdapter.sol";
+import {OutbeAdapter} from "src/adapters/OutbeAdapter.sol";
 import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
 import {LayerZeroGatewayAdapter} from "src/adapters/LayerZeroGatewayAdapter.sol";
 import {CrosschainCreate3} from "./CrosschainCreate3.sol";
@@ -22,7 +22,7 @@ contract PrepareUpgrade is UpgradeProposal {
             CrosschainCreate3.BRIDGE,
             CrosschainCreate3.HYPERLANE_ADAPTER,
             CrosschainCreate3.LAYER_ZERO_ADAPTER,
-            CrosschainCreate3.LOOPBACK_ADAPTER
+            CrosschainCreate3.OUTBE_ADAPTER
         ];
         address factory = create3Factory();
         string memory salt = saltVersion();
@@ -35,7 +35,7 @@ contract PrepareUpgrade is UpgradeProposal {
     function _newImplementation(uint256 index, address proxy) internal override returns (address) {
         if (index == 0) return address(new ERC7786Bridge());
         if (index == 1) return address(new HyperlaneGatewayAdapter(address(HyperlaneGatewayAdapter(proxy).MAILBOX())));
-        if (index == 3) return address(new OutbeLoopbackAdapter(OutbeLoopbackAdapter(proxy).HUB()));
+        if (index == 3) return address(new OutbeAdapter(OutbeAdapter(proxy).HUB()));
         return address(new LayerZeroGatewayAdapter(address(LayerZeroGatewayAdapter(proxy).endpoint())));
     }
 

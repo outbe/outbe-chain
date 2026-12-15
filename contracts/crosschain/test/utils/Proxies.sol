@@ -4,7 +4,7 @@ pragma solidity ^0.8.30;
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 
 import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
-import {OutbeLoopbackAdapter} from "src/adapters/OutbeLoopbackAdapter.sol";
+import {OutbeAdapter} from "src/adapters/OutbeAdapter.sol";
 import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
 import {LayerZeroGatewayAdapter} from "src/adapters/LayerZeroGatewayAdapter.sol";
 
@@ -15,9 +15,9 @@ library Proxies {
         return ERC7786Bridge(address(new ERC1967Proxy(address(new ERC7786Bridge()), init)));
     }
 
-    function loopback(address hub, address owner) internal returns (OutbeLoopbackAdapter) {
-        bytes memory init = abi.encodeCall(OutbeLoopbackAdapter.initialize, (owner));
-        return OutbeLoopbackAdapter(address(new ERC1967Proxy(address(new OutbeLoopbackAdapter(hub)), init)));
+    function outbeAdapter(address hub, address owner) internal returns (OutbeAdapter) {
+        bytes memory init = abi.encodeCall(OutbeAdapter.initialize, (owner));
+        return OutbeAdapter(address(new ERC1967Proxy(address(new OutbeAdapter(hub)), init)));
     }
 
     function hyperlane(address mailbox, address owner) internal returns (HyperlaneGatewayAdapter) {

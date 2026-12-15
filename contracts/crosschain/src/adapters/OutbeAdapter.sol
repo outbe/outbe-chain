@@ -11,7 +11,7 @@ import {GasLimitAttribute} from "../libs/GasLimitAttribute.sol";
 /// @notice Returns local messages to the same hub in the sending transaction.
 /// @dev The hub authenticates the sender and checks the destination and nonce. A failed call
 ///      reverts the send. The enclosing transaction pays for execution, with no relayer fee.
-contract OutbeLoopbackAdapter is IERC7786GatewaySource, IGatewayQuote, OwnableUpgradeable, UUPSUpgradeable {
+contract OutbeAdapter is IERC7786GatewaySource, IGatewayQuote, OwnableUpgradeable, UUPSUpgradeable {
     address public immutable HUB;
 
     error OnlyHub();

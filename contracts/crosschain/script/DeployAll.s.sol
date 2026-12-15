@@ -7,7 +7,7 @@ import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-Interope
 
 import {Create3Label} from "@shared/Create3Label.sol";
 import {DeployScript} from "@shared/DeployScript.sol";
-import {OutbeLoopbackAdapter} from "src/adapters/OutbeLoopbackAdapter.sol";
+import {OutbeAdapter} from "src/adapters/OutbeAdapter.sol";
 import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
 import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
 import {LayerZeroGatewayAdapter} from "src/adapters/LayerZeroGatewayAdapter.sol";
@@ -20,7 +20,7 @@ interface IEndpointDelegates {
 }
 
 /// @dev Deploys the hub on one chain, then reads every owner and remote back:
-///   1. Loopback on Outbe and external adapters for configured endpoints,
+///   1. OutbeAdapter on Outbe and external adapters for configured endpoints,
 ///      with the adapters of the chains of `REMOTE_CHAIN_IDS`, this one included (Outbe is its own target)
 ///   2. Bridge, with the active gateway and the hubs of the same chains
 /// The owner of each contract, and the LayerZero OApp delegate, is governance (see DeployScript), or the
@@ -35,7 +35,7 @@ interface IEndpointDelegates {
 ///   `KEEP_DEPLOYER_AS_OWNER`, `CONTRACT_SALT` (blank or unset: `SALT_VERSION`).
 contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
     struct Config {
-        bool loopback;
+        bool deployOutbe;
         address owner;
         address lzEndpoint;
         address mailbox;
@@ -52,7 +52,7 @@ contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
         address bridge;
         address lz;
         address hl;
-        address loopback;
+        address outbeAdapter;
         address gateway;
     }
 
@@ -77,7 +77,7 @@ contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
     function config(address deployer) public returns (Config memory c) {
         c.remoteChainIds = vm.envOr("REMOTE_CHAIN_IDS", ",", new uint256[](0));
         _requireDeclaredChain(c.remoteChainIds);
-        c.loopback = onOutbe();
+        c.deployOutbe = onOutbe();
         c.owner = vm.envOr("KEEP_DEPLOYER_AS_OWNER", false) ? deployer : governanceOwner();
         c.lzEndpoint = vm.envOr("LZ_ENDPOINT", address(0));
         c.mailbox = vm.envOr("HYPERLANE_MAILBOX", address(0));
@@ -99,16 +99,16 @@ contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
         if (c.mailbox != address(0)) {
             hub.hl = deployHyperlaneAdapter(factory, salt, deployer, c.owner, c.mailbox, c.remoteChainIds);
         }
-        if (c.loopback) hub.loopback = deployLoopbackAdapter(factory, salt, deployer, c.owner);
+        if (c.deployOutbe) hub.outbeAdapter = deployOutbeAdapter(factory, salt, deployer, c.owner);
         hub.gateway = _pickGateway(c.active, hub.lz, hub.hl);
-        hub.bridge = deployBridge(factory, salt, deployer, c.owner, hub.gateway, c.remoteChainIds, hub.loopback);
+        hub.bridge = deployBridge(factory, salt, deployer, c.owner, hub.gateway, c.remoteChainIds, hub.outbeAdapter);
         console2.log("active gateway:", hub.gateway);
     }
 
     /// @dev Every proxy of the hub at its CREATE3 address, deployed or not; the gateway is unknown.
     function addresses(address factory, string memory salt, address deployer) public view returns (Hub memory hub) {
         hub.bridge = Create3Label.predict(factory, deployer, CrosschainCreate3.BRIDGE, salt);
-        hub.loopback = Create3Label.predict(factory, deployer, CrosschainCreate3.LOOPBACK_ADAPTER, salt);
+        hub.outbeAdapter = Create3Label.predict(factory, deployer, CrosschainCreate3.OUTBE_ADAPTER, salt);
         hub.hl = Create3Label.predict(factory, deployer, CrosschainCreate3.HYPERLANE_ADAPTER, salt);
         hub.lz = Create3Label.predict(factory, deployer, CrosschainCreate3.LAYER_ZERO_ADAPTER, salt);
     }
@@ -116,7 +116,7 @@ contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
     /// @dev Prints the bridge and each adapter that `hub` holds.
     function logAddresses(Hub memory hub) public pure {
         _logAddress("BRIDGE_ADDRESS", hub.bridge);
-        if (hub.loopback != address(0)) _logAddress("OUTBE_LOOPBACK_ADAPTER_ADDRESS", hub.loopback);
+        if (hub.outbeAdapter != address(0)) _logAddress("OUTBE_ADAPTER_ADDRESS", hub.outbeAdapter);
         if (hub.hl != address(0)) _logAddress("HYPERLANE_GATEWAY_ADAPTER_ADDRESS", hub.hl);
         if (hub.lz != address(0)) _logAddress("LAYER_ZERO_GATEWAY_ADAPTER_ADDRESS", hub.lz);
     }
@@ -126,10 +126,10 @@ contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
         ERC7786Bridge bridge = ERC7786Bridge(hub.bridge);
         _check(hub.bridge, bridge.owner() == c.owner, "owner");
         _check(hub.bridge, bridge.getGateway() == hub.gateway, "gateway");
-        if (c.loopback) {
-            _check(hub.bridge, bridge.getGateway(block.chainid) == hub.loopback, "loopback");
-            _check(hub.loopback, OutbeLoopbackAdapter(hub.loopback).HUB() == hub.bridge, "HUB");
-            _check(hub.loopback, Ownable(hub.loopback).owner() == c.owner, "owner");
+        if (c.deployOutbe) {
+            _check(hub.bridge, bridge.getGateway(block.chainid) == hub.outbeAdapter, "outbeAdapter");
+            _check(hub.outbeAdapter, OutbeAdapter(hub.outbeAdapter).HUB() == hub.bridge, "HUB");
+            _check(hub.outbeAdapter, Ownable(hub.outbeAdapter).owner() == c.owner, "owner");
             bytes memory local = InteroperableAddress.formatEvmV1(block.chainid, hub.bridge);
             _check(hub.bridge, keccak256(bridge.remoteBridge(local)) == keccak256(local), "local hub");
         }

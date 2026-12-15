@@ -4,7 +4,7 @@ pragma solidity ^0.8.30;
 
 import {Test} from "forge-std/Test.sol";
 import {Vm} from "forge-std/Vm.sol";
-import {OutbeLoopbackAdapter} from "src/adapters/OutbeLoopbackAdapter.sol";
+import {OutbeAdapter} from "src/adapters/OutbeAdapter.sol";
 import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
 import {ERC7786GatewayMock} from "@openzeppelin/contracts/mocks/crosschain/ERC7786GatewayMock.sol";
 import {ERC7786RecipientMock} from "@openzeppelin/contracts/mocks/crosschain/ERC7786RecipientMock.sol";
@@ -108,7 +108,7 @@ contract LoopbackRecipient is IERC7786Recipient {
 
 contract ERC7786BridgeTest is Test {
     function _wireLoopback() internal {
-        OutbeLoopbackAdapter adapter = Proxies.loopback(address(bridge), owner);
+        OutbeAdapter adapter = Proxies.outbeAdapter(address(bridge), owner);
         vm.startPrank(owner);
         bridge.setRemoteBridge(_interop(address(bridge)));
         bridge.setGateway(block.chainid, address(adapter));
@@ -141,13 +141,13 @@ contract ERC7786BridgeTest is Test {
 
     function test_LoopbackOnlyAcceptsLocalHubAndZeroFee() public {
         _wireLoopback();
-        OutbeLoopbackAdapter adapter = OutbeLoopbackAdapter(bridge.getGateway(block.chainid));
-        vm.expectRevert(OutbeLoopbackAdapter.OnlyHub.selector);
+        OutbeAdapter adapter = OutbeAdapter(bridge.getGateway(block.chainid));
+        vm.expectRevert(OutbeAdapter.OnlyHub.selector);
         adapter.sendMessage(_interop(address(bridge)), "", _noAttrs());
         vm.prank(address(bridge));
-        vm.expectRevert(OutbeLoopbackAdapter.WrongHub.selector);
+        vm.expectRevert(OutbeAdapter.WrongHub.selector);
         adapter.sendMessage(_interop(app), "", _noAttrs());
-        vm.expectRevert(OutbeLoopbackAdapter.NonZeroValue.selector);
+        vm.expectRevert(OutbeAdapter.NonZeroValue.selector);
         bridge.sendMessage{value: 1}(_interop(app), "", _noAttrs());
     }
 
