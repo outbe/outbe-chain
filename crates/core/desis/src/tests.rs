@@ -43,7 +43,8 @@ const ENTRY_PRICE: u128 = 2_000_000; // 2.0 on the COEN/840 scale; escrow basis 
 /// The load any first priced brief picks, pinned by `the_fixture_load_is_the_one_the_ladder_picks`.
 const LOAD_MINOR: u128 = 1_000_000 * PROMIS_LOAD_MINOR;
 /// The `advance_auctions` work budget in `outbe-cycle`.
-const ADVANCE_BUDGET: u64 = crate::constants::ADVANCE_AUCTIONS_BUDGET_GAS;
+// Explicit test allowance for exercising resumed sweeps outside the production Cycle.
+const ADVANCE_BUDGET: u64 = 9_426_000;
 
 // --- PROMIS load ladder ---
 
@@ -2743,7 +2744,6 @@ fn complete_auctions_without_active_days_is_noop() {
 
 #[test]
 fn complete_auctions_clears_a_ready_day() {
-    use outbe_primitives::block::{BlockContext, BlockRuntimeContext};
     with_storage(|s| {
         open_clearing(&s, 1);
         runtime::collect_intex_auction_bids(
@@ -2760,21 +2760,7 @@ fn complete_auctions_clears_a_ready_day() {
         .unwrap();
         mark_done(&s, SRC_CHAIN, 1, 1);
 
-        let ctx = BlockRuntimeContext::new(
-            BlockContext {
-                block_gas_limit: 0,
-                user_gas_used: 0,
-                block_number: 1,
-                timestamp: NOW,
-                chain_id: CHAIN_ID,
-                genesis_hash: alloy_primitives::B256::ZERO,
-                genesis_timestamp: u64::max(NOW, 1),
-                proposer: alloy_primitives::Address::ZERO,
-                validators: Vec::new(),
-            },
-            s.clone(),
-        );
-        runtime::force_clear_desis(&ctx).unwrap();
+        assert!(force_clear_tick(&s, fanin_end()).unwrap());
         let contract = s.contract::<DesisContract>();
         assert_eq!(
             contract.read_stage(EMISSION_DAY).unwrap(),

@@ -71,11 +71,13 @@ fn poll_schedule(storage: &StorageHandle<'_>, now: u64) -> Result<bool> {
     let mut reached_all = true;
     while let Some(index) = sweep.next() {
         let day = contract.sched_active_at.read(&index)?.into();
-        if !budget_pays_for(storage, due_work_gas(&contract, day, now)?)? {
-            // The next run starts with the days that this run did not reach.
-            next = index;
-            reached_all = false;
-            break;
+        if let Some(remaining) = storage.trigger_budget_remaining()? {
+            if remaining < due_work_gas(&contract, day, now)? {
+                // The next run starts with the days that this run did not reach.
+                next = index;
+                reached_all = false;
+                break;
+            }
         }
         match storage.with_checkpoint(|| advance_day(storage, day, now)) {
             Ok(()) => {}
@@ -94,13 +96,6 @@ fn poll_schedule(storage: &StorageHandle<'_>, now: u64) -> Result<bool> {
         contract.sched_poll_cursor.write(next)?;
     }
     Ok(reached_all)
-}
-
-/// Whether the rest of the trigger budget pays for `gas`. A run outside a trigger scope has no budget.
-fn budget_pays_for(storage: &StorageHandle<'_>, gas: u64) -> Result<bool> {
-    Ok(storage
-        .trigger_budget_remaining()?
-        .is_none_or(|remaining| remaining >= gas))
 }
 
 /// The anchor and the windows of a day: its schedule starts at 00:00 UTC of the next day.
@@ -475,7 +470,7 @@ fn return_unused_desis_limit(
 /// Arm the clearing from the Desis Limit: convert raw PROMIS to whole Intex
 /// units, start the fan-in gate and broadcast the collecting-bids stage. The fan-in ends at the
 /// 08:00 tick, [`BIDS_FANIN_TIMEOUT_SECS`] after the reveal end. A day armed after that, once the
-/// chain stood still over 08:00, has no fan-in end and clears only when all its chains report.
+/// chain stood still over 08:00, has no fan-in end. Cycle waits for all chains until the last clearing time.
 fn arm_clearing(storage: &StorageHandle<'_>, emission_day: EmissionDate, now: u64) -> Result<()> {
     let contract = storage.contract::<DesisContract>();
     let config = contract.read_auction_config(emission_day)?;

@@ -239,7 +239,7 @@ pub(super) fn run_prefix(
     seed: impl FnOnce(StorageHandle<'_>),
     contracts: Vec<(Address, Bytecode)>,
     boundary: Option<outbe_primitives::consensus::DkgBoundaryArtifact>,
-    verify_deferred: bool,
+    verify_large_auction: bool,
 ) -> Calibration {
     let (label, validators, clock) = scenario;
     run_prefix_checked(
@@ -247,7 +247,7 @@ pub(super) fn run_prefix(
         seed,
         contracts,
         boundary,
-        (verify_deferred, |_, _| {}),
+        (verify_large_auction, |_, _| {}),
     )
 }
 
@@ -259,7 +259,7 @@ pub(super) fn run_prefix_checked(
     verification: (bool, impl FnOnce(&mut CalibrationState, &[Log])),
 ) -> Calibration {
     let (label, validators, clock) = scenario;
-    let (verify_deferred, verify_state) = verification;
+    let (verify_large_auction, verify_state) = verification;
     let (block, timestamp) = clock;
     outbe_cycle::runtime::take_task_gas_samples();
     outbe_cycle::runtime::take_cycle_gas_samples();
@@ -283,7 +283,7 @@ pub(super) fn run_prefix_checked(
             }
             seed(storage);
         });
-    if verify_deferred {
+    if verify_large_auction {
         state.insert_account_info(
             &user_tx.signer(),
             AccountInfo {
@@ -414,8 +414,8 @@ pub(super) fn run_prefix_checked(
         .iter()
         .flat_map(|receipt| receipt.logs.clone())
         .collect();
-    if verify_deferred {
-        assert_deferred_task_logs(&logs, &samples, executor.system_tx_gross_gas);
+    if verify_large_auction {
+        assert_large_auction_task_logs(&logs, &samples, executor.system_tx_gross_gas);
         let receipts_before = executor.receipts().len();
         let gross_before = executor.system_tx_gross_gas;
         executor
@@ -429,7 +429,7 @@ pub(super) fn run_prefix_checked(
     drop(executor);
     state.commit_source(&BundleSource(&bundle));
     verify_state(&mut state, &logs);
-    let root = if verify_deferred {
+    let root = if verify_large_auction {
         let read_ctx = BlockContext {
             block_gas_limit: 0,
             user_gas_used: 0,
@@ -441,7 +441,7 @@ pub(super) fn run_prefix_checked(
             proposer,
             validators: vec![proposer],
         };
-        Some(assert_deferred_state(&mut state, &bundle, read_ctx))
+        Some(assert_large_auction_state(&mut state, &bundle, read_ctx))
     } else {
         None
     };
@@ -630,31 +630,30 @@ pub(super) fn cycle_task_completed(logs: &[Log], task: outbe_cycle::tasks::TaskI
     })
 }
 
-fn assert_deferred_task_logs(logs: &[Log], samples: &[(u32, u64)], system_gross_gas: u64) {
+fn assert_large_auction_task_logs(logs: &[Log], samples: &[(u32, u64)], system_gross_gas: u64) {
     use outbe_cycle::tasks::TaskId;
-    let budget = outbe_cycle::tasks::ACTIVE_TASKS
+    let consumed = samples
         .iter()
-        .find(|spec| spec.id == 4)
+        .find(|(id, _)| *id == TaskId::CompleteAuctions.as_u32())
         .unwrap()
-        .work_budget_gas();
-    let consumed = samples.iter().find(|(id, _)| *id == 4).unwrap().1;
-    assert!(consumed > budget / 2 && consumed <= budget);
+        .1;
+    assert!(consumed > 10_333_000, "exercise the previous task limit");
     assert!(system_gross_gas > consumed);
-    assert!(!cycle_task_completed(logs, TaskId::CompleteAuctions));
-    assert!(
-        !logs.iter().any(|log| {
-            use outbe_desis::precompile::IDesis;
-            IDesis::IntexAuctionResultSent::decode_log(log).is_ok()
-                || IDesis::IntexAuctionResultSendFailed::decode_log(log).is_ok()
-        }),
-        "a rolled-back clearing sends no result"
+    assert!(cycle_task_completed(logs, TaskId::CompleteAuctions));
+    assert_eq!(
+        logs.iter()
+            .filter(|log| {
+                outbe_desis::precompile::IDesis::DesisCompleted::decode_log(log).is_ok()
+            })
+            .count(),
+        1
     );
     for task in [TaskId::ScheduleCredisCallPass, TaskId::ScheduleNodCallPass] {
         assert!(cycle_task_completed(logs, task));
     }
 }
 
-fn assert_deferred_state(
+fn assert_large_auction_state(
     state: &mut CalibrationState,
     bundle: &evm2::block::bundle_state::BundleState,
     read_ctx: BlockContext,
@@ -665,9 +664,7 @@ fn assert_deferred_state(
         outbe_primitives::storage::direct::DirectStorageProvider::new(state, read_ctx);
     StorageHandle::enter(&mut provider, |storage| {
         let cycle = outbe_cycle::schema::Cycle::new(storage.clone());
-        assert_eq!(cycle.last_executed_at.read(&4).unwrap(), GENESIS + 60);
-        assert_eq!(cycle.last_executed_block_number.read(&4).unwrap(), 0);
-        for id in [5, 6] {
+        for id in [4, 5, 6] {
             let spec = outbe_cycle::tasks::ACTIVE_TASKS
                 .iter()
                 .find(|spec| spec.id == id)
@@ -685,10 +682,10 @@ fn assert_deferred_state(
         let day = EmissionDate::new(20240101);
         assert_eq!(
             auction.auction_stage.read(&day).unwrap(),
-            outbe_desis::AuctionStage::CollectingBids as u8
+            outbe_desis::AuctionStage::Completed as u8
         );
-        assert_eq!(auction.day_bid_count.read(&day).unwrap(), 256);
-        assert_eq!(auction.sched_active_slot.read(&day).unwrap(), 1);
+        assert_eq!(auction.day_bid_count.read(&day).unwrap(), 0);
+        assert_eq!(auction.sched_active_slot.read(&day).unwrap(), 0);
         for chain in 1..=128 {
             assert_eq!(
                 auction

@@ -332,41 +332,49 @@ fn a_failed_send_emits_its_send_failed_event_and_the_day_still_starts() {
 }
 
 #[test]
-fn the_last_bids_clear_the_day_in_their_delivery() {
+fn the_last_bids_wait_for_cycle() {
     with_targets(&[SRC_CHAIN], |s| {
         open_clearing(&s, 3);
         from_intex_auction_target_router(&s, bids_page(SRC_CHAIN, 3));
         assert_eq!(stage_of(&s), AuctionStage::CollectingBids);
         from_intex_auction_target_router(&s, bids_totals(3));
+        assert_eq!(stage_of(&s), AuctionStage::CollectingBids);
+        assert!(force_clear_tick(&s, fanin_end() - 1).unwrap());
+        assert_eq!(stage_of(&s), AuctionStage::CollectingBids);
+        assert!(force_clear_tick(&s, fanin_end()).unwrap());
+        assert_eq!(stage_of(&s), AuctionStage::Completed);
+        assert!(force_clear_tick(&s, fanin_end() + 1).unwrap());
         assert_eq!(stage_of(&s), AuctionStage::Completed);
     });
 }
 
 #[test]
-fn a_day_armed_after_the_fanin_end_clears_only_on_its_last_bids() {
+fn late_collection_keeps_the_cycle_slot_until_all_chains_report() {
     with_targets(&[SRC_CHAIN], |s| {
         brief_at(&s, EMISSION_DAY, 3 * LOAD_MINOR, true);
         runtime::advance_desis_at(&s, NOW).unwrap();
         schedule_after(&s, crate::constants::COMMIT_WINDOW_SECONDS);
-        // The chain stood still over 08:00: the reveal-end tick and the 08:00 tick land at 09:30.
+        // A delayed prerequisite releases both tasks at 09:30.
         let late = fanin_end() + 5_400;
         runtime::advance_desis_at(&s, late).unwrap();
-        assert!(force_clear_tick(&s, late).unwrap());
+        assert!(!force_clear_tick(&s, late).unwrap());
         assert_eq!(stage_of(&s), AuctionStage::CollectingBids);
 
         from_intex_auction_target_router(&s, bids_page(SRC_CHAIN, 3));
         from_intex_auction_target_router(&s, bids_totals(3));
+        assert_eq!(stage_of(&s), AuctionStage::CollectingBids);
+        assert!(force_clear_tick(&s, late + 1).unwrap());
         assert_eq!(stage_of(&s), AuctionStage::Completed);
     });
 }
 
 #[test]
-fn a_day_above_the_event_cap_clears_at_the_tick() {
+fn a_large_day_clears_at_the_tick() {
     with_targets(&[SRC_CHAIN], |s| {
         open_clearing(&s, 3);
         s.contract::<DesisContract>()
             .day_bid_count
-            .write(&EMISSION_DAY, crate::constants::EVENT_CLEARING_MAX_BIDS)
+            .write(&EMISSION_DAY, 1_024)
             .unwrap();
         from_intex_auction_target_router(&s, bids_page(SRC_CHAIN, 3));
         from_intex_auction_target_router(&s, bids_totals(3));
@@ -377,7 +385,7 @@ fn a_day_above_the_event_cap_clears_at_the_tick() {
 }
 
 #[test]
-fn a_day_above_the_pair_cap_clears_at_the_tick() {
+fn a_day_with_nine_pairs_clears_at_the_tick() {
     const ISSUANCE: [u16; 9] = [840, 978, 826, 392, 756, 124, 36, 156, 356];
     with_targets(&[SRC_CHAIN], |s| {
         open_clearing(&s, 9);
@@ -398,7 +406,7 @@ fn a_day_above_the_pair_cap_clears_at_the_tick() {
 }
 
 #[test]
-fn a_clearing_that_reverts_on_the_last_bids_keeps_them_for_the_tick() {
+fn intake_does_not_read_the_clearing_inputs() {
     with_targets(&[SRC_CHAIN], |s| {
         open_clearing(&s, 3);
         // Without its clearing data the clearing reverts.
@@ -413,17 +421,16 @@ fn a_clearing_that_reverts_on_the_last_bids_keeps_them_for_the_tick() {
     });
 }
 
-/// A delivery with gas for the marker but not for the clearing runs out of gas and reverts whole,
-/// so a relayer's estimate must cover the clearing.
+/// A relayer only pays for intake, even when its marker completes the last chain.
 #[test]
-fn a_delivery_short_of_gas_for_the_clearing_reverts_and_leaves_the_day() {
+fn a_delivery_with_only_marker_gas_completes_intake() {
     let marker_gas = {
         let mut provider = fixture_provider(&[SRC_CHAIN]);
         StorageHandle::enter(&mut provider, |s| {
             open_clearing(&s, 3);
             s.contract::<DesisContract>()
                 .day_bid_count
-                .write(&EMISSION_DAY, crate::constants::EVENT_CLEARING_MAX_BIDS)
+                .write(&EMISSION_DAY, 1_024)
                 .unwrap();
             from_intex_auction_target_router(&s, bids_page(SRC_CHAIN, 3));
         });
@@ -444,29 +451,13 @@ fn a_delivery_short_of_gas_for_the_clearing_reverts_and_leaves_the_day() {
     let used = StorageHandle::enter(&mut provider, |s| s.gas_used().unwrap());
     provider.set_gas_limit(used + marker_gas + 20_000);
     StorageHandle::enter(&mut provider, |s| {
-        let short = s.with_checkpoint(|| {
-            deliver(
-                &s,
-                ERC7786_HUB_ADDRESS,
-                interop(SRC_CHAIN, INTEX_AUCTION_TARGET_ROUTER_ADDRESS),
-                bids_totals(3),
-            )
-        });
-        assert!(matches!(
-            short,
-            Err(outbe_primitives::error::PrecompileError::OutOfGas)
-        ));
+        from_intex_auction_target_router(&s, bids_totals(3));
         let completed = s
             .contract::<DesisContract>()
             .bids_completed
             .read(&DesisContract::chain_key(EMISSION_DAY, SRC_CHAIN))
             .unwrap();
-        assert_eq!(completed, 0);
+        assert_eq!(completed, 1);
         assert_eq!(stage_of(&s), AuctionStage::CollectingBids);
-    });
-    provider.set_gas_limit(32_000_000);
-    StorageHandle::enter(&mut provider, |s| {
-        from_intex_auction_target_router(&s, bids_totals(3));
-        assert_eq!(stage_of(&s), AuctionStage::Completed);
     });
 }
