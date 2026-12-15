@@ -267,11 +267,9 @@ fn remote_and_local_generic_calls() {
             bridge.call_remote(SEPOLIA, &calls, gas_limit).unwrap(),
             B256::repeat_byte(0xaa)
         );
-        // The local domain is a valid target: the Interchain Account of the owner on Outbe.
-        assert_eq!(
-            bridge.call_remote(LOCAL, &calls, gas_limit).unwrap(),
-            B256::repeat_byte(0xaa)
-        );
+        let local = bridge.call_remote(LOCAL, &calls, gas_limit).unwrap();
+        assert_ne!(local, B256::repeat_byte(0xaa));
+        assert_ne!(local, bridge.call_remote(LOCAL, &calls, gas_limit).unwrap());
         assert!(bridge.call_remote(SEPOLIA, &[], gas_limit).is_err());
 
         bridge
@@ -388,5 +386,31 @@ fn only_an_allowed_caller_may_make_an_owner_call() {
     assert_eq!(
         sent,
         vec![(local_ism(), Bytes::from_static(&[1, 2, 3, 4])); ALLOWED_CALLERS.len()]
+    );
+}
+
+#[test]
+fn local_batch_needs_no_router_and_rolls_back_on_a_late_revert() {
+    let mut p = provider();
+    p.enable_sub_call_stub();
+    p.stub_sub_call_revert_at(bsc_ism(), Bytes::from_static(&[0xde, 0xad]));
+    let calls = [local_ism(), bsc_ism()].map(|to| Call {
+        to,
+        value: U256::ZERO,
+        data: Bytes::from_static(&[1, 2, 3, 4]),
+    });
+    StorageHandle::enter(&mut p, |storage| {
+        let mut bridge = CrosschainBridgeContract::new(storage);
+        let gas = U256::from(DEFAULT_REMOTE_GAS_LIMIT);
+        assert!(bridge.call_remote(SEPOLIA, &calls, gas).is_err());
+        assert!(bridge.call_remote(LOCAL, &calls, gas).is_err());
+        assert_eq!(bridge.loopback_nonce.read().unwrap(), 0);
+        let id = bridge.call_remote(LOCAL, &calls[..1], gas).unwrap();
+        assert_ne!(id, B256::ZERO);
+        assert_eq!(bridge.loopback_nonce.read().unwrap(), 1);
+    });
+    assert_eq!(
+        topics(&p),
+        vec![ICrosschainBridge::LocalCallApplied::SIGNATURE_HASH]
     );
 }

@@ -44,9 +44,8 @@ pub enum Outcome {
     Failed { chain_id: u32, error_data: Bytes },
 }
 
-/// Sends `payload` to each of `chains` that is not Off. A send that reverts rolls back only
-/// itself and reports `Failed`; the other chains still get the message. Gas that runs out or a
-/// node-local error fails the call, so the work that made the message rolls back with it.
+/// Remote reverts are reported per chain. A synchronous local failure, exhausted gas
+/// or a node-local error must unwind the work that produced the message.
 pub fn send_to(
     storage: &StorageHandle<'_>,
     chains: &[u32],
@@ -57,18 +56,31 @@ pub fn send_to(
     let active = crate::targets::series_target_chains(storage)?;
     for &chain_id in chains.iter().filter(|chain_id| active.contains(chain_id)) {
         require_reserve(storage)?;
-        let outcome =
-            match storage.with_checkpoint(|| send(storage, chain_id, message_gas, payload)) {
-                Ok(message_id) => Outcome::Sent {
-                    chain_id,
-                    message_id,
-                },
-                Err(error) if error.pass_failure() == PassFailure::Skip => Outcome::Failed {
-                    chain_id,
-                    error_data: revert_data(error),
-                },
-                Err(error) => return Err(error),
-            };
+        let local = u64::from(chain_id) == storage.chain_id()?;
+        // The EVM accepts a call to an empty address. This endpoint returns no
+        // acknowledgement, so prevent a false success before the router is deployed.
+        if local
+            && storage.with_account_info(INTEX_AUCTION_TARGET_ROUTER_ADDRESS, |info| {
+                Ok(info.is_empty_code_hash())
+            })?
+        {
+            return Err(PrecompileError::revert(
+                "local Intex router is not deployed",
+            ));
+        }
+        let outcome = match storage
+            .with_checkpoint(|| send(storage, chain_id, message_gas, payload))
+        {
+            Ok(message_id) => Outcome::Sent {
+                chain_id,
+                message_id,
+            },
+            Err(error) if !local && error.pass_failure() == PassFailure::Skip => Outcome::Failed {
+                chain_id,
+                error_data: revert_data(error),
+            },
+            Err(error) => return Err(error),
+        };
         on_outcome(outcome)?;
     }
     Ok(())

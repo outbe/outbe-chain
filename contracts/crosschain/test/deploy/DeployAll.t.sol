@@ -55,6 +55,18 @@ contract DeployAllTest is Test {
     }
 
     /// @dev PredictAddresses prints what the deploy prints.
+    function test_OutbeUsesLoopbackOnlyForTheLocalDomain() public {
+        c.loopback = true;
+        DeployAll.Hub memory hub = script.deployHub(factory, SALT, address(script), c);
+        script.checkHub(hub, c);
+        ERC7786Bridge bridge = ERC7786Bridge(hub.bridge);
+        assertNotEq(bridge.getGateway(block.chainid), hub.hl);
+        assertEq(bridge.getGateway(REMOTE), hub.hl);
+        address local = bridge.getGateway(block.chainid);
+        script.deployHub(factory, SALT, address(script), c);
+        assertEq(bridge.getGateway(block.chainid), local);
+    }
+
     function test_Predict_MatchesTheDeploy() public {
         DeployAll.Hub memory hub = script.deployHub(factory, SALT, address(script), c);
         DeployAll.Hub memory predicted = script.addresses(factory, SALT, address(script));

@@ -23,6 +23,7 @@ sol! {
         error InvalidDomain();
         error EmptyCalls();
         error InvalidGasLimit();
+        error LoopbackNonceExhausted();
         error InsufficientBalance(uint256 required, uint256 available);
         error UndecodableReturn(string value);
 

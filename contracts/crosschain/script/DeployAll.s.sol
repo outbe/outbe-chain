@@ -7,6 +7,7 @@ import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-Interope
 
 import {Create3Label} from "@shared/Create3Label.sol";
 import {DeployScript} from "@shared/DeployScript.sol";
+import {OutbeLoopbackAdapter} from "src/adapters/OutbeLoopbackAdapter.sol";
 import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
 import {HyperlaneGatewayAdapter} from "src/adapters/HyperlaneGatewayAdapter.sol";
 import {LayerZeroGatewayAdapter} from "src/adapters/LayerZeroGatewayAdapter.sol";
@@ -34,6 +35,7 @@ interface IEndpointDelegates {
 ///   `KEEP_DEPLOYER_AS_OWNER`, `CONTRACT_SALT` (blank or unset: `SALT_VERSION`).
 contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
     struct Config {
+        bool loopback;
         address owner;
         address lzEndpoint;
         address mailbox;
@@ -74,6 +76,7 @@ contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
     function config(address deployer) public returns (Config memory c) {
         c.remoteChainIds = vm.envOr("REMOTE_CHAIN_IDS", ",", new uint256[](0));
         _requireDeclaredChain(c.remoteChainIds);
+        c.loopback = onOutbe();
         c.owner = vm.envOr("KEEP_DEPLOYER_AS_OWNER", false) ? deployer : governanceOwner();
         c.lzEndpoint = vm.envOr("LZ_ENDPOINT", address(0));
         c.mailbox = vm.envOr("HYPERLANE_MAILBOX", address(0));
@@ -96,7 +99,7 @@ contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
             hub.hl = deployHyperlaneAdapter(factory, salt, deployer, c.owner, c.mailbox, c.remoteChainIds);
         }
         hub.gateway = _pickGateway(c.active, hub.lz, hub.hl);
-        hub.bridge = deployBridge(factory, salt, deployer, c.owner, hub.gateway, c.remoteChainIds);
+        hub.bridge = deployBridge(factory, salt, deployer, c.owner, hub.gateway, c.remoteChainIds, c.loopback);
         console2.log("active gateway:", hub.gateway);
     }
 
@@ -119,6 +122,10 @@ contract DeployAll is DeployScript, DeployAdapters, DeployBridge {
         ERC7786Bridge bridge = ERC7786Bridge(hub.bridge);
         _check(hub.bridge, bridge.owner() == c.owner, "owner");
         _check(hub.bridge, bridge.getGateway() == hub.gateway, "gateway");
+        if (c.loopback) {
+            address local = bridge.getGateway(block.chainid);
+            _check(hub.bridge, local != hub.gateway && OutbeLoopbackAdapter(local).HUB() == hub.bridge, "loopback");
+        }
         if (hub.lz != address(0)) {
             _check(hub.lz, Ownable(hub.lz).owner() == c.owner, "owner");
             address endpoint = address(LayerZeroGatewayAdapter(hub.lz).endpoint());

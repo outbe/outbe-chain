@@ -60,7 +60,19 @@ fn the_vote_takes_only_a_strict_set_target_chain_payload() {
 }
 
 #[test]
-fn a_chain_leaves_off_only_when_hyperlane_knows_it() {
+fn outbe_needs_no_hyperlane_ism_as_a_target() {
+    with_targets(&[], |s| {
+        let local = u32::try_from(CHAIN_ID).unwrap();
+        set_target_chain(&s, local, TargetMode::Auctions).unwrap();
+        assert_eq!(
+            targets::target_mode(&s, local).unwrap(),
+            Some(TargetMode::Auctions)
+        );
+    });
+}
+
+#[test]
+fn a_remote_chain_leaves_off_only_when_hyperlane_knows_it() {
     with_targets(&[SRC_CHAIN], |s| {
         refused(
             set_target_chain(&s, JOINING, TargetMode::Series),

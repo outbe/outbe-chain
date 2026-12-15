@@ -7,7 +7,7 @@ import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-Interope
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Create3Factory} from "@shared/Create3Factory.sol";
 import {Create3Label} from "@shared/Create3Label.sol";
-import {DeployScript} from "@shared/DeployScript.sol";
+import {DeployScript, CROSSCHAIN_BRIDGE} from "@shared/DeployScript.sol";
 import {INTEX_FACTORY} from "@precompiles/IIntexFactory.sol";
 import {GEM_FACTORY} from "@precompiles/IGemFactory.sol";
 import {IntexNFT1155} from "@contracts/shared/IntexNFT1155.sol";
@@ -159,6 +159,11 @@ contract DeployAllTest is Test {
             abi.encodeWithSelector(DeployScript.LinkMismatch.selector, s.intexAuctionTargetRouter, "outbeIca")
         );
         script.checkLinks(s, c);
+    }
+
+    function test_LocalTargetUsesTheBridgeWithoutLookingUpAnIca() public {
+        script.setEnv(address(factory), SALT, true, address(0));
+        assertEq(script.outbeAccount(), CROSSCHAIN_BRIDGE);
     }
 
     function test_OutbeAccount_RevertsWhenHyperlaneDoesNotKnowThisChain() public {

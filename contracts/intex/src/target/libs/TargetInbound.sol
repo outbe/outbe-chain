@@ -115,6 +115,17 @@ library TargetInbound {
         // A round without gas for one page reverts the delivery, so the relayer's estimate covers a page.
         IntexAuctionBidsSendState storage state = $.intexAuctionBidsSendState[emissionDay];
         if (state.done) return;
+        // A local round has no relayer to resume it. Return every page and the marker
+        // in this call, or unwind the stage transition and every page together.
+        if (srcChainId == block.chainid) {
+            IIntexAuctionTargetRouterShims(address(this)).sendIntexAuctionBidsToOutbe(emissionDay);
+            if (!state.done) {
+                revert IIntexAuctionTargetRouter.IntexAuctionBidsSendOutOfGas(
+                    emissionDay, state.nextPage, state.totalPages
+                );
+            }
+            return;
+        }
         if (gasleft() <= IntexGas.SEND_PAUSE_GAS) {
             revert IIntexAuctionTargetRouter.IntexAuctionBidsSendOutOfGas(emissionDay, state.nextPage, state.totalPages);
         }
@@ -489,7 +500,14 @@ library TargetInbound {
         $.intexAuctionReturnState[emissionDay] = IntexAuctionReturnState({totalPages: totalPages, pagesSeen: seen});
         // Each chunk sends its own payments, so a chunk that never lands holds back no other.
         if (totalPaid > 0) {
-            _sendOrKeepFailedIntexAuctionProceeds($, emissionDay, pageIndex, totalPaid);
+            if (srcChainId == block.chainid) {
+                // The local handover belongs to this settlement. A failed handover
+                // must revert the charges and the winners bitmap together.
+                IIntexAuctionTargetRouterShims(address(this))
+                    .sendIntexAuctionProceedsExt(emissionDay, pageIndex, totalPaid);
+            } else {
+                _sendOrKeepFailedIntexAuctionProceeds($, emissionDay, pageIndex, totalPaid);
+            }
         }
 
         emit IIntexAuctionTargetRouter.IntexAuctionWinnersReceived(

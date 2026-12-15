@@ -7,6 +7,7 @@ import {PausableUpgradeable} from "@openzeppelin/contracts-upgradeable/utils/Pau
 import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
 import {IERC7786GatewaySource, IERC7786Recipient} from "./interfaces/IERC7786.sol";
+import {OutbeLoopbackAdapter} from "./adapters/OutbeLoopbackAdapter.sol";
 import {IGatewayQuote} from "./interfaces/IGatewayQuote.sol";
 
 /**
@@ -78,12 +79,32 @@ contract ERC7786Bridge is
 
     /// @param remoteBridges_ The ERC-7930 address of the hub on each remote chain, this one included.
     function initialize(address owner_, address gateway_, bytes[] calldata remoteBridges_) external initializer {
+        _initialize(owner_, gateway_, remoteBridges_);
+    }
+
+    /// @notice Deploy the Outbe hub with a local override and the usual remote gateway.
+    function initializeOutbe(address owner_, address gateway_, bytes[] calldata remoteBridges_) external initializer {
+        _initialize(owner_, gateway_, remoteBridges_);
+        _enableOutbeLoopback();
+    }
+
+    function _initialize(address owner_, address gateway_, bytes[] calldata remoteBridges_) private onlyInitializing {
         __Ownable_init(owner_);
         __Pausable_init();
         if (gateway_ != address(0)) _setGateway(gateway_);
         for (uint256 i = 0; i < remoteBridges_.length; i++) {
             _setRemoteBridge(remoteBridges_[i]);
         }
+    }
+
+    /// @notice Install the local route on an existing Outbe hub after its upgrade.
+    function enableOutbeLoopback() external onlyOwner {
+        _enableOutbeLoopback();
+    }
+
+    function _enableOutbeLoopback() private {
+        _setRemoteBridge(InteroperableAddress.formatEvmV1(block.chainid, address(this)));
+        _setChainGateway(block.chainid, address(new OutbeLoopbackAdapter()));
     }
 
     function _authorizeUpgrade(address) internal override onlyOwner {}
@@ -254,6 +275,10 @@ contract ERC7786Bridge is
 
     /// @dev Sets the gateway override for `chainId`. The zero address clears it back to the default gateway.
     function setGateway(uint256 chainId, address gateway) public virtual onlyOwner {
+        _setChainGateway(chainId, gateway);
+    }
+
+    function _setChainGateway(uint256 chainId, address gateway) private {
         require(chainId <= type(uint32).max, ERC7786BridgeChainIdTooLarge(chainId));
         _s().gateways[chainId] = gateway;
         // forge-lint: disable-next-line(unsafe-typecast) -- checked above to fit uint32
@@ -287,10 +312,10 @@ contract ERC7786Bridge is
         emit DefaultGatewaySet(gateway);
     }
 
-    function _setRemoteBridge(bytes calldata interop) internal virtual {
-        (uint256 chainId,) = interop.parseEvmV1Calldata();
+    function _setRemoteBridge(bytes memory interop) internal virtual {
+        (uint256 chainId,) = interop.parseEvmV1();
         require(chainId <= type(uint32).max, ERC7786BridgeChainIdTooLarge(chainId));
-        (bytes2 chainType, bytes calldata chainReference, bytes calldata addr) = interop.parseV1Calldata();
+        (bytes2 chainType, bytes memory chainReference, bytes memory addr) = interop.parseV1();
         _s().remotes[chainType][chainReference] = addr;
         // forge-lint: disable-next-line(unsafe-typecast) -- checked above to fit uint32
         emit RemoteBridgeSet(uint32(chainId), interop);

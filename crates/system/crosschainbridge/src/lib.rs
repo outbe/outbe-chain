@@ -14,10 +14,11 @@
 //!   and the Intex messages of Desis and IntexFactory. The precompile admits an
 //!   owner call only from a frame in [`constants::ALLOWED_CALLERS`].
 //!
-//! It has no vote target and no storage of its own.
+//! Local batches run synchronously as the bridge. Only their nonce is stored.
 
 pub mod constants;
 pub mod errors;
+mod loopback;
 pub mod precompile;
 pub mod runtime;
 pub mod schema;

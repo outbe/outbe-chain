@@ -155,7 +155,16 @@ fn the_own_chain_asks_for_the_same_round_gas_as_another_chain() {
     const OTHER_CHAIN: u32 = 2;
     let own_chain = u32::try_from(CHAIN_ID).unwrap();
     let mut provider = fixture_provider(&[own_chain, OTHER_CHAIN]);
+    provider.stub_sub_call_at(
+        outbe_system_common::addresses::CROSSCHAIN_BRIDGE_ADDRESS,
+        Bytes::from(vec![0xCD; 32]),
+    );
     StorageHandle::enter(&mut provider, |s| {
+        s.set_code(
+            outbe_core_common::addresses::INTEX_AUCTION_TARGET_ROUTER_ADDRESS,
+            outbe_primitives::storage::Bytecode::new_raw(Bytes::from_static(&[0])),
+        )
+        .unwrap();
         schedule_waiting(&s);
         let contract = s.contract::<DesisContract>();
         for chain in [own_chain, OTHER_CHAIN] {

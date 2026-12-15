@@ -4,7 +4,7 @@ pragma solidity 0.8.30;
 import {Create3Factory} from "@shared/Create3Factory.sol";
 import {Create3Label} from "@shared/Create3Label.sol";
 import {Create3Proxy} from "@shared/Create3Proxy.sol";
-import {DeployScript} from "@shared/DeployScript.sol";
+import {DeployScript, CROSSCHAIN_BRIDGE} from "@shared/DeployScript.sol";
 import {IntexCreate3} from "./IntexCreate3.sol";
 
 /// @dev What every Intex script reads besides the DeployScript base: the five predicted proxies and
@@ -39,9 +39,9 @@ abstract contract IntexScript is DeployScript {
         return [s.intexNFT1155, s.intexNFT1155Router, s.escrowAdapter, s.intexAuction, s.intexAuctionTargetRouter];
     }
 
-    /// @dev The Interchain Account of Outbe on this chain, Outbe included. HyperlaneController must
-    ///      know this chain and its router first.
+    /// @dev The local bridge calls the router directly. External targets trust its ICA.
     function outbeAccount() public returns (address account) {
+        if (onOutbe()) return CROSSCHAIN_BRIDGE;
         uint32 domain = _domain(block.chainid);
         account = _governanceAccount(domain);
         if (account == address(0)) revert NoOutbeAccount(domain);

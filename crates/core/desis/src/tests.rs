@@ -22,7 +22,8 @@ use crate::constants::{IGNORED_CONFLICT, IGNORED_OBSOLETE};
 use crate::runtime;
 use crate::schema::{AuctionConfig, AuctionStage, DesisContract, IntexAuctionBidData};
 
-const CHAIN_ID: u64 = 1;
+// The default fixture simulates external delivery, including recoverable remote failures.
+const CHAIN_ID: u64 = 54_322_345;
 /// ISO code every fixture prices in.
 const REFERENCE_ISO: u16 = 840;
 /// The emission day whose auction starts at `ANCHOR`, the midnight after it.

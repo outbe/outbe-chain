@@ -21,15 +21,19 @@ contract DeployBridge is DeployScript {
         address deployer,
         address owner,
         address gateway,
-        uint256[] memory remoteChainIds
+        uint256[] memory remoteChainIds,
+        bool loopback
     ) public returns (address bridge) {
         bridge = Create3Label.predict(factory, deployer, CrosschainCreate3.BRIDGE, salt);
         if (bridge.code.length != 0) return bridge;
+        bytes[] memory remotes = remoteBridges(bridge, remoteChainIds);
         Create3Proxy.deploy(
             Create3Factory(factory),
             Create3Label.salt(CrosschainCreate3.BRIDGE, salt),
             address(new ERC7786Bridge()),
-            abi.encodeCall(ERC7786Bridge.initialize, (owner, gateway, remoteBridges(bridge, remoteChainIds)))
+            loopback
+                ? abi.encodeCall(ERC7786Bridge.initializeOutbe, (owner, gateway, remotes))
+                : abi.encodeCall(ERC7786Bridge.initialize, (owner, gateway, remotes))
         );
     }
 

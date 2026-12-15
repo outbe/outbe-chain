@@ -83,6 +83,27 @@ fn a_message_goes_to_the_target_router_through_the_bridge() {
 }
 
 #[test]
+fn a_local_send_requires_the_router_and_propagates_its_revert() {
+    use outbe_primitives::storage::Bytecode;
+    let mut storage = provider(&[(1, TargetMode::Auctions), (97, TargetMode::Auctions)]);
+    storage.stub_sub_call_at(CROSSCHAIN_BRIDGE_ADDRESS, message_id());
+    assert!(send(&mut storage, &[1]).is_err());
+    StorageHandle::enter(&mut storage, |s| {
+        s.set_code(
+            INTEX_AUCTION_TARGET_ROUTER_ADDRESS,
+            Bytecode::new_raw(Bytes::from_static(&[0])),
+        )
+        .unwrap();
+    });
+    assert_eq!(send(&mut storage, &[1, 97]).unwrap().len(), 2);
+    let reason = Bytes::from_static(&[0xde, 0xad]);
+    storage.stub_sub_call_revert_at(CROSSCHAIN_BRIDGE_ADDRESS, reason.clone());
+    assert!(
+        matches!(send(&mut storage, &[1]), Err(PrecompileError::RevertBytes(data)) if data == reason)
+    );
+}
+
+#[test]
 fn a_reverted_send_is_reported_and_the_other_chains_still_get_the_message() {
     let mut storage = provider(&[(97, TargetMode::Series), (98, TargetMode::Auctions)]);
     // The first send gets no message id back, as a reverted call does.

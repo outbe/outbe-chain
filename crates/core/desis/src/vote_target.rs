@@ -74,11 +74,13 @@ pub(crate) fn set_target_chain(
         return Err(DesisError::TargetChainModeUnchanged(chain_id, mode as u8).into());
     }
     if current == TargetMode::Off {
-        let ism = HyperlaneControllerContract::new(storage.clone())
-            .ism_by_domain
-            .read(&chain_id)?;
-        if ism.is_zero() {
-            return Err(DesisError::TargetChainUnknownToHyperlane(chain_id).into());
+        if u64::from(chain_id) != storage.chain_id()? {
+            let ism = HyperlaneControllerContract::new(storage.clone())
+                .ism_by_domain
+                .read(&chain_id)?;
+            if ism.is_zero() {
+                return Err(DesisError::TargetChainUnknownToHyperlane(chain_id).into());
+            }
         }
         if entry.is_none() && targets::is_full(storage)? {
             free_an_entry(storage)?;

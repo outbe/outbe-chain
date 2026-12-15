@@ -29,6 +29,9 @@ pub enum CrosschainBridgeError {
     #[error("gas limit must be non-zero")]
     InvalidGasLimit,
 
+    #[error("loopback nonce exhausted")]
+    LoopbackNonceExhausted,
+
     #[error("owner balance {available} is below the required {required}")]
     InsufficientBalance { required: U256, available: U256 },
 
@@ -52,6 +55,9 @@ impl From<CrosschainBridgeError> for PrecompileError {
                 ICrosschainBridge::InvalidDomain {}.abi_encode()
             }
             CrosschainBridgeError::EmptyCalls => ICrosschainBridge::EmptyCalls {}.abi_encode(),
+            CrosschainBridgeError::LoopbackNonceExhausted => {
+                ICrosschainBridge::LoopbackNonceExhausted {}.abi_encode()
+            }
             CrosschainBridgeError::InvalidGasLimit => {
                 ICrosschainBridge::InvalidGasLimit {}.abi_encode()
             }
