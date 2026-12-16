@@ -333,7 +333,7 @@ impl GemContract<'_> {
     // --- Close queue -------------------------------------------------------------
 
     pub fn push_called(&mut self, group: B256, deadline: u64) -> Result<()> {
-        deadline_queue::push(&CloseQueue(self), group, deadline)
+        deadline_queue::push_settlement(&CloseQueue(self), group, deadline)
     }
 
     pub fn remove_called(&mut self, group: B256) -> Result<()> {
@@ -345,7 +345,7 @@ impl GemContract<'_> {
     pub fn hand_to_forfeit(&mut self, group: B256) -> Result<()> {
         let deadline = self.called_deadline.read(&group)?;
         deadline_queue::remove(&CloseQueue(self), group)?;
-        deadline_queue::push(&ForfeitQueue(self), group, deadline)
+        deadline_queue::push_settlement(&ForfeitQueue(self), group, deadline)
     }
 
     #[cfg(any(test, feature = "test-utils"))]

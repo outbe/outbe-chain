@@ -47,14 +47,14 @@ contract IntexNFT1155ForfeitedTest is Test {
         return uint8(uint256(vm.load(address(token), bytes32(uint256(base) + 3))) >> 160);
     }
 
-    function test_ReadsCalledUpToTheTransitCloseAndForfeitedAfterIt() public {
+    function test_ForfeitsAtTheTransitClose() public {
         vm.warp(deadline + 1);
         assertEq(uint8(token.getIntexSeries(SERIES_ID).state), uint8(IIntexNFT1155.IntexState.Called));
 
-        vm.warp(closeAt);
+        vm.warp(closeAt - 1);
         assertEq(uint8(token.getIntexSeries(SERIES_ID).state), uint8(IIntexNFT1155.IntexState.Called));
 
-        vm.warp(closeAt + 1);
+        vm.warp(closeAt);
         assertEq(uint8(token.getIntexSeries(SERIES_ID).state), uint8(IIntexNFT1155.IntexState.Forfeited));
     }
 
@@ -94,8 +94,8 @@ contract IntexNFT1155ForfeitedTest is Test {
         assertEq(token.getIntexSeries(SERIES_ID).totalSupply, 0);
     }
 
-    function test_BurnForfeited_RevertsUpToTheTransitClose() public {
-        vm.warp(closeAt);
+    function test_BurnForfeited_RevertsBeforeTransitClose() public {
+        vm.warp(closeAt - 1);
         vm.expectRevert(
             abi.encodeWithSelector(
                 IIntexNFT1155.InvalidState.selector,

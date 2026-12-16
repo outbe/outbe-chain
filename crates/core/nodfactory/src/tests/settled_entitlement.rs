@@ -2,16 +2,16 @@ use super::*;
 use outbe_primitives::time::SECONDS_PER_DAY;
 use outbe_vaultrouter::settlement::SettlementPayment;
 
-/// Settlement at the deadline remains valid. The settled Nod can then be mined.
+/// Settlement just before the deadline remains valid. The settled Nod can then be mined.
 #[test]
-fn a_called_nod_still_mines_at_the_settlement_deadline() {
+fn a_called_nod_still_mines_after_settlement_just_before_the_deadline() {
     let mut world = World::new();
     let input = free(Address::repeat_byte(0x55));
     let nod_id = world.issue(&input);
 
     let called_at = 1_700_000_000;
     world.call_series(nod_id, called_at);
-    world.set_timestamp(called_at + u64::from(CALL_NOTICE_PERIOD));
+    world.set_timestamp(called_at + u64::from(CALL_NOTICE_PERIOD) - 1);
     assert_eq!(public_nod_data(&mut world, nod_id).effectiveState, 1);
 
     world.settle(nod_id, input.owner).unwrap();
@@ -77,7 +77,7 @@ fn settlement_preserves_entitlement_and_failed_mining_can_retry_after_deadline()
     let nod_id = world.issue(&input);
     let called_at = 1_700_000_000;
     world.call_series(nod_id, called_at);
-    world.set_timestamp(called_at + u64::from(CALL_NOTICE_PERIOD));
+    world.set_timestamp(called_at + u64::from(CALL_NOTICE_PERIOD) - 1);
     world.settle(nod_id, input.owner).unwrap();
     let stored = world.enter(|storage| {
         let item = nod_api::get_item(&storage, nod_id).unwrap().unwrap();
@@ -346,7 +346,7 @@ fn settlement_over_a_broken_member_index_reverts() {
 }
 
 #[test]
-fn erc20_settlement_uses_the_existing_inclusive_deadline() {
+fn erc20_settlement_uses_the_exclusive_deadline() {
     let mut world = World::new();
     let input = params(Address::repeat_byte(0x93));
     let nod_id = world.issue(&input);
@@ -358,11 +358,11 @@ fn erc20_settlement_uses_the_existing_inclusive_deadline() {
     world.register_settlement_asset(foreign, 978);
     for (timestamp, expected) in [
         (
-            deadline + 1,
+            deadline,
             PrecompileError::from(NodFactoryError::SettlementDeadlinePassed),
         ),
         (
-            deadline,
+            deadline - 1,
             PrecompileError::from(SettlementError::CurrencyMismatch { iso_code: 978 }),
         ),
     ] {

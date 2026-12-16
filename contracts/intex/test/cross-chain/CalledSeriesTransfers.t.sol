@@ -65,7 +65,7 @@ contract CalledSeriesTransfersTest is CrossChainTest {
     }
 
     function test_APlainTransferPassesUntilTheDeadline() public {
-        vm.warp(block.timestamp + 1 days);
+        vm.warp(block.timestamp + 1 days - 1);
         vm.prank(owner);
         intex.safeTransferFrom(owner, stranger, intexId, 1, "");
 
@@ -74,7 +74,7 @@ contract CalledSeriesTransfersTest is CrossChainTest {
 
     function test_APlainTransferPastTheDeadlineIsRefused() public {
         uint32 deadline = uint32(block.timestamp + 1 days);
-        vm.warp(uint256(deadline) + 1);
+        vm.warp(deadline);
         vm.expectRevert(abi.encodeWithSelector(IIntexNFT1155.TransferAfterDeadline.selector, intexId, deadline));
         vm.prank(owner);
         intex.safeTransferFrom(owner, stranger, intexId, 1, "");

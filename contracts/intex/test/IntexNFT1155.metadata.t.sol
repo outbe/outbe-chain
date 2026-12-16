@@ -149,10 +149,10 @@ contract IntexNFT1155MetadataTest is Test {
         uint256 deadline = block.timestamp + CALL_PERIOD;
         uint256 closeAt = deadline + token.getIntexSeries(SERIES_ID).callTrigger.transitMargin;
 
-        vm.warp(closeAt);
+        vm.warp(closeAt - 1);
         _assertContains(_json(intexId), "{\"trait_type\":\"Series State\",\"value\":\"Called\"}");
 
-        vm.warp(closeAt + 1);
+        vm.warp(closeAt);
         bytes memory json = _json(intexId);
         _assertContains(json, "{\"trait_type\":\"Series State\",\"value\":\"Forfeited\"}");
         _assertContains(json, string.concat("{\"trait_type\":\"Call Deadline\",\"value\":", vm.toString(deadline), ","));

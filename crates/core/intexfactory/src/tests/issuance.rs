@@ -608,13 +608,13 @@ fn the_transit_close_grants_no_grace() {
         outbe_intex::api::call_group_of(&s, sid(7), close_at - terms).unwrap();
     });
 
-    storage.set_timestamp(U256::from(close_at));
+    storage.set_timestamp(U256::from(close_at - 1));
     assert_eq!(
         settle_series_7(&mut storage),
         outbe_vaultrouter::test_support::unanswered_deposit_from().to_string()
     );
 
-    storage.set_timestamp(U256::from(close_at + 1));
+    storage.set_timestamp(U256::from(close_at));
     assert_eq!(
         settle_series_7(&mut storage),
         outbe_primitives::error::PrecompileError::from(

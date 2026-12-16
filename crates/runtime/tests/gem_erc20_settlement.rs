@@ -153,15 +153,14 @@ fn the_payer_cannot_reenter_settlement_during_transfer() {
     settlement::the_payer_cannot_reenter_settlement_during_transfer(GEM);
 }
 
-/// A called Gem settles up to and including its deadline and is refused a second later,
-/// when its status already reads Forfeited.
+/// A called Gem settles one second before the deadline and is Forfeited at the deadline.
 #[test]
-fn a_called_gem_settles_at_its_deadline_and_is_refused_a_second_later() {
+fn a_called_gem_settles_before_its_deadline_and_is_refused_at_it() {
     let called = Gem {
         called_at: Some(TIMESTAMP),
     };
     let (mut world, deadline) = World::build(called, OWNER, true, 840);
-    world.evm = world.evm.at(deadline);
+    world.evm = world.evm.at(deadline - 1);
     assert_eq!(gem_state(&mut world), outbe_gem::GemState::Called as u8);
     let out = world.settle();
     world.succeeds(out);
@@ -170,7 +169,7 @@ fn a_called_gem_settles_at_its_deadline_and_is_refused_a_second_later() {
     assert_eq!(gem_state(&mut world), outbe_gem::GemState::Settled as u8);
 
     let (mut world, deadline) = World::build(called, OWNER, true, 840);
-    world.evm = world.evm.at(deadline + 1);
+    world.evm = world.evm.at(deadline);
     let balances = world.balances();
     let allowances = world.allowances();
     let logs = world.evm.logs().to_vec();

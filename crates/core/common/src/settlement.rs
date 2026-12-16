@@ -101,8 +101,8 @@ pub enum RightState {
 
 /// Derives the lifecycle state of every right from its own facts:
 /// - `Settled`: `is_settled` is true (Nod and Gem stored `is_settled`, Intex Settled token, Credis `outstanding_amount_minor == 0`).
-/// - `Forfeited`: not settled, the series or group is called (`called_at != 0`), and `now > deadline`.
-/// - `Called`: not settled, the series or group is called (`called_at != 0`), and `now <= deadline`.
+/// - `Forfeited`: not settled, the series or group is called (`called_at != 0`), and `now >= deadline`.
+/// - `Called`: not settled, the series or group is called (`called_at != 0`), and `now < deadline`.
 /// - `Issued`: all other cases.
 #[must_use]
 pub const fn effective_state(
@@ -113,7 +113,7 @@ pub const fn effective_state(
 ) -> RightState {
     if is_settled {
         RightState::Settled
-    } else if called_at != 0 && now > deadline {
+    } else if called_at != 0 && now >= deadline {
         RightState::Forfeited
     } else if called_at != 0 {
         RightState::Called

@@ -102,7 +102,7 @@ interface INod {
         uint32 callWindow; // seconds
         uint32 callThreshold; // seconds
         uint32 callNoticePeriod; // seconds
-        /// Inclusive deadline: 0 when uncalled.
+        /// Exclusive deadline: 0 when uncalled.
         uint64 settlementDeadline;
         /// The call group the Nod is called and forfeited with.
         bytes32 groupKey;

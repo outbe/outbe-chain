@@ -101,7 +101,7 @@ where
         };
         while slot < len && self.budget.visit() {
             if let Some(entry) = entry_at(self.queue, day, slot)? {
-                let step = if self.now > self.queue.entry_deadline().read(&entry)? {
+                let step = if self.now >= self.queue.entry_deadline().read(&entry)? {
                     self.expire(entry, member)?
                 } else {
                     self.retire_leftover(entry)?;

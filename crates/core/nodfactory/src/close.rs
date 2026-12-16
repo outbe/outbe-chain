@@ -101,7 +101,7 @@ impl DeadlineHandler<B256> for NodClose<'_, '_> {
     }
 
     fn deferred(&mut self, group: B256, retry_at: u64) -> Result<()> {
-        if self.now > self.nod.called_deadline.read(&group)? {
+        if self.now >= self.nod.called_deadline.read(&group)? {
             self.nod.group_closing.write(&group, true)?;
         }
         tracing::warn!(target: "outbe::nodfactory", %group, retry_at, "close pass: group deferred");

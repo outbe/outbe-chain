@@ -150,6 +150,21 @@ pub fn push<'s, Q: DeadlineQueueStore<'s>>(
     queue.entry_deadline().write(&entry, deadline)
 }
 
+/// Settlement closes at the deadline. Midnight belongs to the sweep of the
+/// day that just ended. Only the day index changes, never the stored deadline.
+pub fn push_settlement<'s, Q: DeadlineQueueStore<'s>>(
+    queue: &Q,
+    entry: Q::Entry,
+    deadline: u64,
+) -> Result<()> {
+    let mut day = deadline_day(deadline)?;
+    if deadline.is_multiple_of(SECONDS_PER_DAY) {
+        day = day.saturating_sub(1);
+    }
+    place(queue, entry, day)?;
+    queue.entry_deadline().write(&entry, deadline)
+}
+
 /// Drops `entry` and its deadline from the queue.
 pub fn remove<'s, Q: DeadlineQueueStore<'s>>(queue: &Q, entry: Q::Entry) -> Result<()> {
     let packed = queue.entry_slot().read(&entry)?;
@@ -513,6 +528,26 @@ mod tests {
             assert_eq!(queue.sweep_day().read().unwrap(), 0);
             assert_eq!(queue.sweep_cursor().read().unwrap(), 0);
             assert_eq!(queue.entry_deadline().read(&id(1)).unwrap(), 0);
+        });
+    }
+
+    #[test]
+    fn midnight_closes_settlement_but_starts_the_position_expiry_day() {
+        with_queue(|queue, storage| {
+            let midnight = 11 * DAY;
+            push_settlement(queue, id(1), midnight).unwrap();
+            push_settlement(queue, id(2), midnight + 1).unwrap();
+            push(queue, id(3), midnight).unwrap();
+            assert_eq!(queue.entry_deadline().read(&id(1)).unwrap(), midnight);
+
+            let mut handler = recorder();
+            let mut budget = PassBudget::new(10, 10);
+            run(queue, storage, midnight - 1, &mut budget, &mut handler);
+            assert!(handler.expired.is_empty());
+            run(queue, storage, midnight, &mut budget, &mut handler);
+            assert_eq!(handler.expired, vec![id(1)]);
+            run(queue, storage, midnight + DAY, &mut budget, &mut handler);
+            assert_eq!(handler.expired, vec![id(1), id(2), id(3)]);
         });
     }
 

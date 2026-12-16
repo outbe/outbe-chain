@@ -435,10 +435,10 @@ fn the_settlement_deadline_grants_no_grace() {
         )
     };
 
-    provider.set_timestamp(U256::from(deadline));
+    provider.set_timestamp(U256::from(deadline - 1));
     StorageHandle::enter(&mut provider, |storage| {
         let view = gem_view(&storage, gem_id);
-        assert_eq!(view.effective_state(deadline), GemState::Called as u8);
+        assert_eq!(view.effective_state(deadline - 1), GemState::Called as u8);
         // The router does not run, so an admitted payment stops at its `depositFrom`.
         assert_eq!(
             err_msg(settle(&storage)),
@@ -449,7 +449,7 @@ fn the_settlement_deadline_grants_no_grace() {
         );
     });
 
-    provider.set_timestamp(U256::from(deadline + 1));
+    provider.set_timestamp(U256::from(deadline));
     StorageHandle::enter(&mut provider, |storage| {
         assert_eq!(
             err_msg(settle(&storage)),

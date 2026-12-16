@@ -100,15 +100,15 @@ fn the_settlement_deadline_grants_no_grace() {
         + 3_600;
     world.call_series(nod_id, deadline - u64::from(CALL_NOTICE_PERIOD));
 
-    // At the deadline the payment clears every check and reaches the router.
-    world.set_timestamp(deadline);
+    // Just before the deadline the payment clears every check and reaches the router.
+    world.set_timestamp(deadline - 1);
     let on_time = settle_erc20(&mut world, nod_id, input.owner, SETTLEMENT_ASSET_EUR);
     assert_eq!(
         on_time.unwrap_err().to_string(),
         outbe_vaultrouter::test_support::unanswered_deposit_from().to_string()
     );
 
-    world.set_timestamp(deadline + 1);
+    world.set_timestamp(deadline);
     let late = settle_erc20(&mut world, nod_id, input.owner, SETTLEMENT_ASSET_EUR);
     assert_eq!(
         late.unwrap_err().to_string(),

@@ -218,7 +218,7 @@ fn conserved(p: &mut HashMapStorageProvider, rights: &[(U256, U256)]) {
 #[test]
 fn every_included_gem_subtype_returns_its_full_load_once_after_forfeiture() {
     let (mut p, rights) = world();
-    sweep(&mut p, DEADLINE).unwrap();
+    sweep(&mut p, DEADLINE - 1).unwrap();
     conserved(&mut p, &rights);
     StorageHandle::enter(&mut p, |s| {
         assert_eq!(held(&s), 5);
@@ -227,10 +227,10 @@ fn every_included_gem_subtype_returns_its_full_load_once_after_forfeiture() {
             U256::ZERO
         );
     });
-    let due = ((DEADLINE / DAY) + 1) * DAY;
-    sweep(&mut p, due).unwrap();
+    sweep(&mut p, DEADLINE).unwrap();
     conserved(&mut p, &rights);
-    sweep(&mut p, due + DAY).unwrap();
+    StorageHandle::enter(&mut p, |s| assert_eq!(held(&s), 0));
+    sweep(&mut p, DEADLINE + DAY).unwrap();
     conserved(&mut p, &rights);
     StorageHandle::enter(&mut p, |s| {
         assert_eq!(held(&s), 0);

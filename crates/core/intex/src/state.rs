@@ -186,7 +186,7 @@ impl IntexContract<'_> {
         let iso = self.call_group_currency.read(&group)?;
         call_bins::remove(&CallBins(&*self, iso), group)?;
         self.call_group_called_at.write(&group, called_at)?;
-        deadline_queue::push(&CloseQueue(self), group, close_at)
+        deadline_queue::push_settlement(&CloseQueue(self), group, close_at)
     }
 
     /// Moves an expired group from the close queue to the forfeit pass, which deletes its
@@ -194,7 +194,7 @@ impl IntexContract<'_> {
     pub fn hand_to_forfeit(&mut self, group: B256) -> Result<()> {
         let close_at = self.called_deadline.read(&group)?;
         deadline_queue::remove(&CloseQueue(self), group)?;
-        deadline_queue::push(&ForfeitQueue(self), group, close_at)
+        deadline_queue::push_settlement(&ForfeitQueue(self), group, close_at)
     }
 
     /// Widen the currency's stored terms to cover a newly issued series.

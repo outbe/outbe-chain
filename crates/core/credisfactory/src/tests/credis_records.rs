@@ -367,11 +367,11 @@ fn worked_example_ledger_closes_exactly() {
         assert_eq!(p.outstanding_collateral_minor, coen(1_221_917_808));
         assert_eq!(p.last_settled_at, at(100), "accrual restarts");
 
-        // --- Day 458: the call. ---------------------------------------------
-        assert!(call(&mut credis, id, at(458)).unwrap());
+        // --- Day 459: the call. ---------------------------------------------
+        assert!(call(&mut credis, id, at(459)).unwrap());
         let p = credis.get_credis(id).unwrap();
-        assert_eq!(effective_state(&p, at(458)).unwrap(), CredisState::Called);
-        assert_eq!(settlement_deadline(&p), at(465), "7-days window");
+        assert_eq!(effective_state(&p, at(459)).unwrap(), CredisState::Called);
+        assert_eq!(settlement_deadline(&p), at(466), "7-days window");
 
         // --- Day 465: partial settlement of $400 while called. --------------
         let second = rules::settle(
@@ -1249,7 +1249,7 @@ fn called_repayment_and_forfeit_have_complementary_deadline_boundaries() {
                 .unwrap();
             let payment = CredisContract::accrued_fee(&before, now).unwrap() + U256::ONE;
             let result = rules::settle(&mut credis, id, payment, now, settlement_asset());
-            if offset <= 0 {
+            if offset < 0 {
                 assert_eq!(result.unwrap().settled_amount_minor, U256::ONE);
                 let repaid = credis.get_credis(id).unwrap();
                 let error = forfeit_lapsed(&mut credis, id, now).unwrap_err();
@@ -1467,7 +1467,7 @@ fn the_owner_forfeits_a_called_credis_only_before_its_deadline() {
             settlement_deadline(&credis.get_credis(id).unwrap())
         });
         provider.set_block_number(2);
-        provider.set_timestamp(U256::from(deadline + u64::from(past_deadline)));
+        provider.set_timestamp(U256::from(deadline - 1 + u64::from(past_deadline)));
         StorageHandle::enter(&mut provider, |storage| {
             let credis = CredisContract::new(storage.clone());
             let id = credis.tokens_by_owner(alice()).unwrap()[0];
@@ -2018,7 +2018,7 @@ fn cca_weight_tracks_issuance_and_only_the_collateral_burned_on_forfeit() {
         (id, deadline)
     });
     let forfeit_day = timestamp_to_date_key(deadline + 1);
-    provider.set_timestamp(U256::from(deadline + 1));
+    provider.set_timestamp(U256::from(deadline));
     let mut next = params(alice());
     next.issued_at = deadline;
     open_at_block(&mut provider, 1, next);
@@ -2096,7 +2096,7 @@ fn cca_buckets_follow_current_utc_day_without_cycle_state() {
         call(&mut credis, id, midnight).unwrap();
         settlement_deadline(&credis.get_credis(id).unwrap())
     });
-    provider.set_timestamp(U256::from(deadline + 1));
+    provider.set_timestamp(U256::from(deadline));
     let forfeit_day = timestamp_to_date_key(deadline + 1);
     StorageHandle::enter(&mut provider, |storage| {
         forfeit_lapsed(&mut CredisContract::new(storage), id, deadline + 1).unwrap();
@@ -2402,13 +2402,13 @@ fn a_called_credis_past_its_deadline_shows_forfeited() {
         (id, settlement_deadline(&credis.get_credis(id).unwrap()))
     });
 
-    provider.set_timestamp(U256::from(deadline));
+    provider.set_timestamp(U256::from(deadline - 1));
     StorageHandle::enter(&mut provider, |storage| {
         let (json, _) = token_uri_parts(&storage, id);
         assert_eq!(trait_value(&json, "State").unwrap(), "Called");
     });
 
-    provider.set_timestamp(U256::from(deadline + 1));
+    provider.set_timestamp(U256::from(deadline));
     StorageHandle::enter(&mut provider, |storage| {
         let (json, svg) = token_uri_parts(&storage, id);
         assert_eq!(trait_value(&json, "State").unwrap(), "Forfeited");

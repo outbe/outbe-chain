@@ -120,25 +120,17 @@ fn series_data_reports_the_settlement_deadline_once_called() {
 }
 
 #[test]
-fn a_called_series_reads_forfeited_from_its_transit_close_not_from_the_sweep() {
-    // Strictly after: a unit may still land and settle on the transit close itself.
-    with_registry_at(NOTICE_END + 1, |s| {
-        let id = called_series(&s, 59);
-        assert_eq!(dispatch_series_data(&s, id).state, IntexState::Called as u8);
-    });
-
-    with_registry_at(TRANSIT_CLOSE, |s| {
-        let id = called_series(&s, 60);
-        assert_eq!(dispatch_series_data(&s, id).state, IntexState::Called as u8);
-    });
-
-    with_registry_at(TRANSIT_CLOSE + 1, |s| {
-        let id = called_series(&s, 61);
-        assert_eq!(
-            dispatch_series_data(&s, id).state,
-            IntexState::Forfeited as u8
-        );
-    });
+fn a_called_series_is_forfeited_at_transit_close_before_the_sweep() {
+    for (now, expected) in [
+        (TRANSIT_CLOSE - 1, IntexState::Called),
+        (TRANSIT_CLOSE, IntexState::Forfeited),
+        (TRANSIT_CLOSE + 1, IntexState::Forfeited),
+    ] {
+        with_registry_at(now, |s| {
+            let id = called_series(&s, 59);
+            assert_eq!(dispatch_series_data(&s, id).state, expected as u8);
+        });
+    }
 }
 
 #[test]

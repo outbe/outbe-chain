@@ -93,7 +93,7 @@ interface ICredis {
         uint32 callNoticePeriod;
         /// 0 until the Credis is called.
         uint64 calledAt;
-        /// Inclusive deadline: 0 when uncalled.
+        /// Exclusive deadline: 0 when uncalled.
         uint64 settlementDeadline;
         /// Close time of the call group: 0 until the close.
         uint64 closedAt;

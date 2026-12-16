@@ -392,7 +392,7 @@ fn a_gem_reads_forfeited_past_the_call_deadline() {
         (gem_id, T_NOW + u64::from(notice))
     });
 
-    provider.set_timestamp(U256::from(deadline));
+    provider.set_timestamp(U256::from(deadline - 1));
     StorageHandle::enter(&mut provider, |storage| {
         let (json, svg) = token_uri_parts(&storage, gem_id);
         assert_eq!(trait_value(&json, "State").unwrap(), "Called");
@@ -403,7 +403,7 @@ fn a_gem_reads_forfeited_past_the_call_deadline() {
         assert_eq!(status(&storage, gem_id).state, GemState::Called as u8);
     });
 
-    provider.set_timestamp(U256::from(deadline + 1));
+    provider.set_timestamp(U256::from(deadline));
     StorageHandle::enter(&mut provider, |storage| {
         let (json, svg) = token_uri_parts(&storage, gem_id);
         assert_eq!(trait_value(&json, "State").unwrap(), "Forfeited");
@@ -429,7 +429,7 @@ fn a_settled_gem_keeps_its_call_stamp_in_the_view() {
         let notice = view(&storage, gem_id).terms.call_notice_period_seconds;
         (gem_id, T_NOW + u64::from(notice))
     });
-    provider.set_timestamp(U256::from(deadline + 1));
+    provider.set_timestamp(U256::from(deadline));
     StorageHandle::enter(&mut provider, |storage| {
         let data = status(&storage, gem_id);
         assert_eq!(data.state, GemState::Settled as u8);

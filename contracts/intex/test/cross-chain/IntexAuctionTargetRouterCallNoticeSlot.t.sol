@@ -68,6 +68,7 @@ contract IntexAuctionTargetRouterCallNoticeSlotTest is CrossChainTest {
         payload.emissionDay = DAY;
         payload.issuedAt = uint32(block.timestamp);
         payload.totalUnits = 10;
+        payload.callNoticePeriod = 1 days;
         payload.promisLoadMinor = 1;
         payload.issuanceCurrency = 840;
         payload.referenceCurrency = 840;
@@ -102,7 +103,7 @@ contract IntexAuctionTargetRouterCallNoticeSlotTest is CrossChainTest {
     /// @dev The token takes calls only from `router`, so it refuses every call of `refused`.
     function test_ACallNoticeTheTokenRefusesWaitsWithTheRefusal() public {
         vm.prank(address(router));
-        intex.openSeries(OpenSeriesLib.params(DAY, 10, 0));
+        intex.openSeries(OpenSeriesLib.params(DAY, 10, 1 days));
         IntexAuctionTargetRouter refused = DeployProxy.targetRouter(address(bridge), address(this), _links());
         _wireOutbeIca(refused, outbeIca);
 
@@ -167,7 +168,7 @@ contract IntexAuctionTargetRouterCallNoticeSlotTest is CrossChainTest {
         vm.warp(block.timestamp + 1);
         bytes14 other = OpenSeriesLib.seriesId(DAY + 1);
         vm.prank(address(router));
-        intex.openSeries(OpenSeriesLib.params(DAY + 1, 10, 0));
+        intex.openSeries(OpenSeriesLib.params(DAY + 1, 10, 1 days));
         vm.recordLogs();
         _deliver(
             BridgeMsgCodec.encodeIntexSeriesCallNotice(DAY + 1, uint32(block.timestamp), CallNoticeBatchLib.one(other))
@@ -181,7 +182,7 @@ contract IntexAuctionTargetRouterCallNoticeSlotTest is CrossChainTest {
         bytes memory called = _called();
         bytes memory issuance = _issuance();
         _deliver(called);
-        vm.warp(block.timestamp + 1); // past a zero notice period
+        vm.warp(block.timestamp + 1 days + 1);
 
         _deliver(issuance);
         assertEq(uint8(_state()), uint8(IIntexNFT1155.IntexState.Forfeited), "created past its deadline");
@@ -204,7 +205,7 @@ contract IntexAuctionTargetRouterCallNoticeSlotTest is CrossChainTest {
     function test_RetryIntexSeriesCallNoticeApplyIsPermissionless() public {
         _deliver(_called());
         vm.prank(address(router));
-        intex.openSeries(OpenSeriesLib.params(DAY, 10, 0)); // the series appears by another path
+        intex.openSeries(OpenSeriesLib.params(DAY, 10, 1 days)); // the series appears by another path
 
         vm.prank(makeAddr("anyone"));
         router.retryIntexSeriesCallNoticeApply(series);
@@ -238,7 +239,7 @@ contract IntexAuctionTargetRouterCallNoticeSlotTest is CrossChainTest {
 
     function test_AZeroCallTimeForAnExistingSeriesIsInvalidAndLeavesItIssued() public {
         vm.prank(address(router));
-        intex.openSeries(OpenSeriesLib.params(DAY, 10, 0));
+        intex.openSeries(OpenSeriesLib.params(DAY, 10, 1 days));
         _expectZeroCallTimeIgnored();
         _deliver(BridgeMsgCodec.encodeIntexSeriesCallNotice(DAY, 0, CallNoticeBatchLib.one(series)));
         assertEq(uint8(_state()), uint8(IIntexNFT1155.IntexState.Issued), "the series stays Issued");
@@ -249,7 +250,7 @@ contract IntexAuctionTargetRouterCallNoticeSlotTest is CrossChainTest {
 
     function test_ARepeatedCalledIsADuplicate() public {
         vm.prank(address(router));
-        intex.openSeries(OpenSeriesLib.params(DAY, 10, 0));
+        intex.openSeries(OpenSeriesLib.params(DAY, 10, 1 days));
         _deliver(_called());
         // A series that is already called gets no event.
         vm.recordLogs();

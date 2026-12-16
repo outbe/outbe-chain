@@ -41,7 +41,7 @@ interface IGem {
         /// Call terms sealed at issuance, in seconds.
         uint32 callWindow;
         uint32 callThreshold;
-        /// Inclusive deadline: 0 when uncalled.
+        /// Exclusive deadline: 0 when uncalled.
         uint64 settlementDeadline;
         /// The call group the gem is called and forfeited with.
         bytes32 groupKey;

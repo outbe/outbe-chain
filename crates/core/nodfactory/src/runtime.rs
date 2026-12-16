@@ -199,7 +199,7 @@ fn load_settleable(
         return Err(NodFactoryError::NodAlreadySettled.into());
     }
     let deadline = nod_api::settlement_deadline(storage, item.body().group_key)?;
-    if deadline != 0 && storage.now_secs()? > deadline {
+    if deadline != 0 && storage.now_secs()? >= deadline {
         return Err(NodFactoryError::SettlementDeadlinePassed.into());
     }
     Ok((item, group))

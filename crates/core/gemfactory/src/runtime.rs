@@ -389,7 +389,7 @@ pub(crate) fn require_settleable(storage: &StorageHandle<'_>, gem: &GemView) -> 
     if gem.item.is_settled() {
         return Err(GemFactoryError::GemAlreadySettled.into());
     }
-    if gem.group_called_at != 0 && storage.now_secs()? > gem.settlement_deadline() {
+    if gem.group_called_at != 0 && storage.now_secs()? >= gem.settlement_deadline() {
         return Err(GemFactoryError::SettlementDeadlinePassed.into());
     }
     Ok(())

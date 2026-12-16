@@ -47,7 +47,7 @@ interface IIntex {
         uint32 minedUnits;
         /// @notice Units sent to the Gem Factory. Their load moved with them.
         uint32 gemFactoryUnits;
-        /// @notice Inclusive deadline: 0 when uncalled.
+        /// @notice Exclusive deadline: 0 when uncalled.
         uint64 settlementDeadline;
         /// @notice The call group the series is called and forfeited with.
         bytes32 groupKey;
