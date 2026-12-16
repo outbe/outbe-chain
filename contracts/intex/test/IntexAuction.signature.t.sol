@@ -109,8 +109,7 @@ contract AuctionSignatureTest is Test {
             minBidRate: 10,
             prices: ReferenceCurrencyPriceLib.onePriced(840, 100, 100),
             callTrigger: IIntexAuction.IntexCallTrigger({callWindow: 0, callThreshold: 0, callNoticePeriod: 0}),
-            minBidQuantity: 1,
-            bidBondMinor: 0
+            minBidQuantity: 1
         });
         vm.prank(bridger);
         auction.startAuction(emissionDay, schedule, params);
@@ -215,8 +214,7 @@ contract AuctionSignatureTest is Test {
             minBidRate: 10,
             prices: ReferenceCurrencyPriceLib.onePriced(840, 100, 100),
             callTrigger: IIntexAuction.IntexCallTrigger({callWindow: 0, callThreshold: 0, callNoticePeriod: 0}),
-            minBidQuantity: 1,
-            bidBondMinor: 0
+            minBidQuantity: 1
         });
         vm.startPrank(bridger);
         auction.startAuction(emissionDay, schedule, params);

@@ -30,19 +30,10 @@ contract IntexAuction is
 {
     /// @dev Drives the stages of each day: IntexAuctionTargetRouter.
     address private immutable INTEX_AUCTION_TARGET_ROUTER;
-    /// @dev Holds the locks and bonds of the bidders: EscrowAdapter.
+    /// @dev Holds the locks of the bidders: EscrowAdapter.
     IEscrowAdapter private immutable ESCROW_ADAPTER;
     /// @dev The collection winners' units are issued on: IntexNFT1155.
     IIntexNFT1155 private immutable INTEX_NFT1155;
-
-    /// @notice Lock on the commit bond of a bidder who never revealed, anchored at `revealEnd`.
-    ///         The bond stays locked until `revealEnd + UNREVEALED_BOND_LOCK_PERIOD` and is then
-    ///         reclaimable via `unlockIntexAuctionBidBond`. Reveal and cancel return it immediately.
-    uint32 public constant UNREVEALED_BOND_LOCK_PERIOD = 24 hours;
-
-    /// @dev `reason` of `IEscrowAdapter.IntexAuctionBidBondUnlocked`.
-    uint8 private constant BOND_UNLOCK_REVEAL_OR_CANCEL = 0;
-    uint8 private constant BOND_UNLOCK_NO_REVEAL = 1;
 
     /// @dev EIP-712 type hash for the revealed bid. The currency pair is part of the signed
     ///      struct, so a bidder cannot swap currencies between commit and reveal.
@@ -203,8 +194,7 @@ contract IntexAuction is
             schedule.issuanceEnd,
             params.promisLoadMinor,
             params.minBidRate,
-            params.minBidQuantity,
-            params.bidBondMinor
+            params.minBidQuantity
         );
     }
 
@@ -313,13 +303,6 @@ contract IntexAuction is
         $.auctionRunningCounts[emissionDay].committedBidsCount += 1;
 
         emit IntexAuctionBidCommitted(emissionDay, msg.sender, commitHash);
-
-        // Interactions: take the entry bond. CEI: the commit state is already recorded, and a
-        // lock revert reverts the whole tx. Requires prior payment-token approval on the escrow.
-        uint128 bond = a.params.bidBondMinor;
-        if (bond > 0) {
-            ESCROW_ADAPTER.lockIntexAuctionBidBond(emissionDay, msg.sender, bond);
-        }
     }
 
     /// @inheritdoc IIntexAuction
@@ -337,11 +320,6 @@ contract IntexAuction is
         $.auctionRunningCounts[emissionDay].committedBidsCount -= 1;
 
         emit IntexAuctionBidCanceled(emissionDay, msg.sender);
-
-        // Interactions: an un-committed bid owes no bond. Return it immediately.
-        if (a.params.bidBondMinor > 0) {
-            ESCROW_ADAPTER.unlockIntexAuctionBidBond(emissionDay, msg.sender, BOND_UNLOCK_REVEAL_OR_CANCEL);
-        }
     }
 
     /// @inheritdoc IIntexAuction
@@ -406,10 +384,6 @@ contract IntexAuction is
         emit IntexAuctionBidRevealed(emissionDay, msg.sender, quantity, bidRate, issuanceCurrency, referenceCurrency);
 
         // Interactions
-        // Return the commit bond first so it can fund the bid escrow in the same transaction.
-        if (a.params.bidBondMinor > 0) {
-            ESCROW_ADAPTER.unlockIntexAuctionBidBond(emissionDay, msg.sender, BOND_UNLOCK_REVEAL_OR_CANCEL);
-        }
         ESCROW_ADAPTER.lockIntexAuctionAsset(emissionDay, msg.sender, a.params.promisLoadMinor, bidRate, quantity);
     }
 
@@ -452,25 +426,21 @@ contract IntexAuction is
     }
 
     /// @inheritdoc IIntexAuction
-    function unlockIntexAuctionBidBond(uint32 emissionDay, address bidder) external override nonReentrant {
+    function clearExpiredIntexAuctionCommits(uint32 emissionDay, address[] calldata bidders)
+        external
+        override
+        returns (uint256 cleared)
+    {
         IntexAuctionStorage storage $ = _s();
-        IIntexAuction.AuctionData storage a = $.auctions[emissionDay];
-        if (a.schedule.commitEnd == 0) revert AuctionNotFound();
-
-        // A bond that outlives its reveal window belongs to a no-reveal. It waits until the end of
-        // the penalty window anchored at the (possibly snapped-forward) `revealEnd`. A canceled
-        // day or a full day has no remaining opportunity to reveal.
-        bool full = $.auctionRunningCounts[emissionDay].revealedBidsCount >= BridgeMsgCodec.MAX_BIDS_PER_DAY;
-        if (a.dayState != IIntexAuction.DayState.Canceled && !full) {
-            uint32 unlockableAt = a.schedule.revealEnd + UNREVEALED_BOND_LOCK_PERIOD;
-            if (uint32(block.timestamp) < unlockableAt) {
-                revert IntexAuctionBidBondNotYetUnlockable(unlockableAt, uint32(block.timestamp));
-            }
-            // Pays the stored bidder. Reverts IntexAuctionBidBondNotFound in the escrow when no bond is live.
-            ESCROW_ADAPTER.unlockIntexAuctionBidBond(emissionDay, bidder, BOND_UNLOCK_NO_REVEAL);
-            return;
+        IIntexAuction.AuctionSchedule storage schedule = $.auctions[emissionDay].schedule;
+        if (schedule.commitEnd == 0) revert AuctionNotFound();
+        if (block.timestamp < schedule.revealEnd) revert RevealNotEnded(schedule.revealEnd);
+        // Historical commit and reveal counts remain unchanged. Only stale hashes are removed.
+        for (uint256 i; i < bidders.length; ++i) {
+            if ($.committedIntexAuctionBidsByHash[emissionDay][bidders[i]] == bytes32(0)) continue;
+            delete $.committedIntexAuctionBidsByHash[emissionDay][bidders[i]];
+            ++cleared;
         }
-        ESCROW_ADAPTER.unlockIntexAuctionBidBond(emissionDay, bidder, BOND_UNLOCK_REVEAL_OR_CANCEL);
     }
 
     /// @dev Reverts unless the day carries a price for `isoCode`.

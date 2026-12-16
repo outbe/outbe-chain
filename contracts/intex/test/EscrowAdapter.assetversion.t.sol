@@ -149,20 +149,6 @@ contract EscrowAdapterAssetVersionTest is Test {
         escrow.lockIntexAuctionAsset(DAY_1, bob, LOCK_UNITS, 1_000_000, 1);
     }
 
-    function test_ACommitBondTakenBeforeARotationIsReleasedInItsOwnAsset() public {
-        deal(address(tokenA), alice, LOCK);
-        vm.prank(alice);
-        tokenA.approve(address(escrow), type(uint256).max);
-        escrow.lockIntexAuctionBidBond(DAY_1, alice, LOCK_UNITS);
-        assertEq(escrow.getIntexAuctionBidBond(DAY_1, alice).assetVersion, 0, "bond remembers its asset");
-
-        escrow.setIntexAuctionAsset(COMPACT, address(tokenB));
-        vm.warp(block.timestamp + 5 minutes);
-        escrow.unlockIntexAuctionBidBond(DAY_1, alice, 0);
-
-        assertEq(tokenA.balanceOf(alice), LOCK, "bond returned in the token it was taken in");
-    }
-
     function test_RotatingTheCompactKeepsOldDaysOnTheOldCompact() public {
         _lock(DAY_1, alice, tokenA);
         uint256 lockIdOld = escrow.lockId();

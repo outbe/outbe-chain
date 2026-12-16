@@ -68,7 +68,7 @@ contract RouterReentrancyTest is CrossChainTest {
 
     function test_TM_receiveFromOutbe_runsUnderNonReentrant() public {
         bytes memory packet = BridgeMsgCodec.encodeIntexAuctionStart(
-            42, 100, 200, 300, 1e6, 5e6, ReferenceCurrencyPriceLib.one(840, 7e6, 4e6), 5, 6, 7, 3, 9e6
+            42, 100, 200, 300, 1e6, 5e6, ReferenceCurrencyPriceLib.one(840, 7e6, 4e6), 5, 6, 7, 3
         );
 
         _deliver(OUTBE_CHAIN_ID, address(probeAuction), address(bnbRouter), packet);

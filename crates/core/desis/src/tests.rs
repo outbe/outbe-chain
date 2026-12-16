@@ -761,7 +761,6 @@ fn assert_no_request_brief_state(storage: &StorageHandle<'_>) {
             call_trigger: Default::default(),
             min_bid_rate: 0,
             min_bid_quantity: 0,
-            bid_bond_minor: 0,
             reference_prices: vec![],
         }
     );
@@ -1396,12 +1395,6 @@ fn schedule_starts_a_brief_with_a_limit() {
         assert_eq!(
             contract.read_stage(EMISSION_DAY).unwrap(),
             AuctionStage::CommittingBids
-        );
-        let cfg = contract.read_auction_config(EMISSION_DAY).unwrap();
-        assert_eq!(
-            cfg.bid_bond_minor,
-            100_000_000u128 * 1_000_000u128,
-            "production commit bond is in protocol units"
         );
     });
 }

@@ -38,11 +38,10 @@ fn intex_auction_start_matches_the_solidity_golden() {
         call_window: 0x5678,
         call_threshold: 0x9ABC,
         min_bid_quantity: 0xABCD,
-        bid_bond_minor: 0xF1F2F3F4F5F6F7F8F9FAFBFCFDFEFF01,
     };
     assert_eq!(
         encode_intex_auction_start(&start).unwrap().to_vec(),
-        hex!("0103112233445566778899aabbccddeeff000102030405060708090a0b0c0d0e0f101a2b3c4dcafebabe0000567800009abcabcdf1f2f3f4f5f6f7f8f9fafbfcfdfeff0101d1d21122334455667788a1b2c3d4e5f60718")
+        hex!("0103112233445566778899aabbccddeeff000102030405060708090a0b0c0d0e0f101a2b3c4dcafebabe0000567800009abcabcd01d1d21122334455667788a1b2c3d4e5f60718")
     );
 }
 
@@ -60,7 +59,6 @@ fn intex_auction_start_needs_between_one_and_255_price_rows() {
         call_window: 0,
         call_threshold: 0,
         min_bid_quantity: 0,
-        bid_bond_minor: 0,
     };
     refused(encode_intex_auction_start(&start), MSG_INTEX_AUCTION_START);
     start.prices = vec![

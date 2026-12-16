@@ -344,13 +344,9 @@ pub(crate) fn set_intex_promis_load_with_launch(
     Ok(promis_load_minor(exponent))
 }
 
-/// Fold the prior-clearing bid floor and the genesis commit bond into the config,
+/// Fold the prior-clearing bid floor into the config,
 /// so the persisted config carries the same values the wire message ships.
-fn fold_profile(
-    storage: &StorageHandle<'_>,
-    contract: &DesisContract<'_>,
-    config: &mut AuctionConfig,
-) -> Result<()> {
+fn fold_profile(contract: &DesisContract<'_>, config: &mut AuctionConfig) -> Result<()> {
     // minBidQty = 4% of the prior clearing's issued count, restated at today's
     // load. The same PROMIS splits into ten times more Intexes one decade down
     // the ladder, so a floor left at yesterday's scale could sit above the whole
@@ -374,7 +370,6 @@ fn fold_profile(
         }
     };
     config.min_bid_quantity = min_bid_qty;
-    config.bid_bond_minor = outbe_intex::config::read(storage)?.bid_bond_minor;
     Ok(())
 }
 
@@ -470,7 +465,6 @@ pub(crate) fn intex_auction_start_params(
         call_window: config.call_trigger.call_window_seconds,
         call_threshold: config.call_trigger.call_threshold_seconds,
         min_bid_quantity: config.min_bid_quantity,
-        bid_bond_minor: config.bid_bond_minor,
     })
 }
 

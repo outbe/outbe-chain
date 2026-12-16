@@ -32,13 +32,6 @@ contract EscrowAdapter is OwnableUpgradeable, ReentrancyGuardTransient, UUPSUpgr
     /// @notice See `EscrowTimes.UNFINALIZED_RETURN_DELAY`.
     uint32 public constant UNFINALIZED_RETURN_DELAY = EscrowTimes.UNFINALIZED_RETURN_DELAY;
 
-    /// @notice Escrow-local safety window on `unlockIntexAuctionBidBondAfterTimeout`, anchored at the bond's
-    ///         `lockedAt`. Deliberately time-only (never consults the auction) so a bond survives
-    ///         an auction-contract rotation. MUST exceed the auction-side no-reveal gate
-    ///         (`revealEnd + UNREVEALED_BOND_LOCK_PERIOD`), at most 3 days after a lock with a day of
-    ///         commit and a day of reveal.
-    uint32 public constant BID_BOND_ESCROW_TIMEOUT = 4 days;
-
     /// @notice Escrow-local safety window on `returnIntexAuctionAssetAfterTimeout`, anchored at the lock's
     ///         `lockedAt`. Time-only, so the money survives an auction that no longer works.
     ///         MUST exceed `UNFINALIZED_RETURN_DELAY`.
@@ -48,10 +41,7 @@ contract EscrowAdapter is OwnableUpgradeable, ReentrancyGuardTransient, UUPSUpgr
     uint8 private constant ASSET_RETURN = 0;
     uint8 private constant ASSET_RETURN_ESCROW_TIMEOUT = 1;
 
-    /// @dev `reason` of `IntexAuctionBidBondUnlocked` for the safety path; the auction gives the other two.
-    uint8 private constant BOND_UNLOCK_ESCROW_TIMEOUT = 2;
-
-    /// @dev Locks, bonds and redeems for its bidders: IntexAuction.
+    /// @dev Locks and redeems for its bidders: IntexAuction.
     address private immutable INTEX_AUCTION;
     /// @dev Charges the winners and takes the proceeds: IntexAuctionTargetRouter.
     address private immutable INTEX_AUCTION_TARGET_ROUTER;
@@ -72,8 +62,6 @@ contract EscrowAdapter is OwnableUpgradeable, ReentrancyGuardTransient, UUPSUpgr
         mapping(uint32 emissionDay => mapping(address bidder => IntexAuctionBidLock)) bidLocks;
         /// @dev Per-series escrow state.
         mapping(uint32 emissionDay => AuctionEscrowState) auctionEscrowState;
-        /// @dev Commit-entry bonds: emissionDay => bidder => IntexAuctionBidBond.
-        mapping(uint32 emissionDay => mapping(address bidder => IntexAuctionBidBond)) bidBonds;
         /// @dev Assets rotated away from, keyed by the version they were active under.
         mapping(uint8 version => IntexAuctionAssetVersion) assetVersions;
         /// @dev Version of the active asset held in `compact`, `asset` and `lockId`.
@@ -123,7 +111,7 @@ contract EscrowAdapter is OwnableUpgradeable, ReentrancyGuardTransient, UUPSUpgr
     }
 
     // --- Storage getters ---
-    /// @notice IntexAuction, the only caller of the lock, bond and redeem entry points.
+    /// @notice IntexAuction, the only caller of the lock and redeem entry points.
     function intexAuction() external view returns (address) {
         return INTEX_AUCTION;
     }
@@ -183,7 +171,7 @@ contract EscrowAdapter is OwnableUpgradeable, ReentrancyGuardTransient, UUPSUpgr
 
         EscrowAdapterStorage storage $ = _s();
 
-        // A rotation retires the active asset under its version. Locks and bonds taken under it
+        // A rotation retires the active asset under its version. Locks taken under it
         // keep withdrawing from it. The first deposit under the new token/Compact bootstraps its
         // own lock.
         bool rotatingPaymentToken = address($.asset) != address(0) && _asset != address($.asset);
@@ -272,74 +260,6 @@ contract EscrowAdapter is OwnableUpgradeable, ReentrancyGuardTransient, UUPSUpgr
         uint128 amount = _toAssetAmount(_protocolAmount(quantity, basis, bidRate), _s().currentIntexAuctionAssetVersion);
         _validateLockInputs(emissionDay, bidder, amount);
         _lockIntexAuctionAsset(emissionDay, bidder, amount, bidRate, quantity);
-    }
-
-    // --- Commit bonds ---
-    /// @inheritdoc IEscrowAdapter
-    /// @dev Trust boundary: `bidder` is the original `msg.sender` of `IntexAuction.commitIntexAuctionBid`,
-    ///      forwarded through the IntexAuction-only entry point (mirrors `lockIntexAuctionAsset`).
-    function lockIntexAuctionBidBond(uint32 emissionDay, address bidder, uint128 amount)
-        external
-        override
-        onlyFrom(INTEX_AUCTION)
-        nonReentrant
-    {
-        if (emissionDay == 0) revert ZeroValue("emissionDay");
-        if (bidder == address(0)) revert ZeroAddress("bidder");
-        if (amount == 0) revert ZeroValue("amount");
-        EscrowAdapterStorage storage $ = _s();
-        if ($.bidBonds[emissionDay][bidder].amount != 0) revert IntexAuctionBidBondAlreadyLocked();
-        amount = _toAssetAmount(amount, $.currentIntexAuctionAssetVersion);
-
-        // CEI deviation mirrors `_lockIntexAuctionAsset`: the one-time lockId bootstrap inside
-        // `_depositToCompact` needs depositERC20's return. nonReentrant covers the deviation.
-        // slither-disable-next-line arbitrary-send-erc20
-        $.asset.safeTransferFrom(bidder, address(this), amount);
-        _depositToCompact(amount);
-
-        $.bidBonds[emissionDay][bidder] = IntexAuctionBidBond({
-            amount: amount, lockedAt: uint32(block.timestamp), assetVersion: $.currentIntexAuctionAssetVersion
-        });
-        emit IntexAuctionBidBondLocked(emissionDay, bidder, address($.asset), amount);
-    }
-
-    /// @inheritdoc IEscrowAdapter
-    function unlockIntexAuctionBidBond(uint32 emissionDay, address bidder, uint8 reason)
-        external
-        override
-        onlyFrom(INTEX_AUCTION)
-        nonReentrant
-    {
-        _unlockIntexAuctionBidBond(emissionDay, bidder, reason);
-    }
-
-    /// @inheritdoc IEscrowAdapter
-    function unlockIntexAuctionBidBondAfterTimeout(uint32 emissionDay, address bidder) external override nonReentrant {
-        IntexAuctionBidBond storage bond = _s().bidBonds[emissionDay][bidder];
-        if (bond.amount == 0) revert IntexAuctionBidBondNotFound();
-        uint32 unlockableAt = bond.lockedAt + BID_BOND_ESCROW_TIMEOUT;
-        if (block.timestamp < unlockableAt) {
-            revert IntexAuctionBidBondEscrowTimeoutNotOver(unlockableAt, uint32(block.timestamp));
-        }
-        _unlockIntexAuctionBidBond(emissionDay, bidder, BOND_UNLOCK_ESCROW_TIMEOUT);
-    }
-
-    /// @dev Delete the bond record, withdraw from The Compact, and pay the stored bidder.
-    ///      CEI: the delete precedes both external calls. A re-claim reverts `IntexAuctionBidBondNotFound`.
-    function _unlockIntexAuctionBidBond(uint32 emissionDay, address bidder, uint8 reason) internal {
-        EscrowAdapterStorage storage $ = _s();
-        IntexAuctionBidBond memory bond = $.bidBonds[emissionDay][bidder];
-        if (bond.amount == 0) revert IntexAuctionBidBondNotFound();
-        uint128 amount = bond.amount;
-
-        // Effects
-        delete $.bidBonds[emissionDay][bidder];
-
-        // Interactions
-        _withdrawFromCompact(bond.assetVersion, amount);
-        IERC20 token = _tokenOf(bond.assetVersion);
-        token.safeTransfer(bidder, amount);
-        emit IntexAuctionBidBondUnlocked(emissionDay, bidder, address(token), amount, reason);
     }
 
     // --- Bridge Finalization ---
@@ -558,16 +478,6 @@ contract EscrowAdapter is OwnableUpgradeable, ReentrancyGuardTransient, UUPSUpgr
         IntexAuctionBidLock storage lock = $.bidLocks[emissionDay][bidder];
         if (lock.status != LockStatus.Locked && lock.status != LockStatus.Won) return (0, 0);
         return _returnable($.auctionEscrowState[emissionDay], lock);
-    }
-
-    /// @inheritdoc IEscrowAdapter
-    function getIntexAuctionBidBond(uint32 emissionDay, address bidder)
-        external
-        view
-        override
-        returns (IntexAuctionBidBond memory)
-    {
-        return _s().bidBonds[emissionDay][bidder];
     }
 
     /// @inheritdoc IEscrowAdapter

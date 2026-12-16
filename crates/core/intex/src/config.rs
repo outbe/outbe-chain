@@ -6,10 +6,9 @@
 use outbe_primitives::error::Result;
 use outbe_primitives::storage::StorageHandle;
 use outbe_system_common::time::SECONDS_PER_DAY_U32;
-use outbe_system_common::units::SCALE_1E6_U128;
 
 use crate::constants::{
-    BID_BOND_MINOR, CALL_NOTICE_PERIOD, CALL_RATE_PCT, CALL_THRESHOLD, CALL_WINDOW, TRANSIT_MARGIN,
+    CALL_NOTICE_PERIOD, CALL_RATE_PCT, CALL_THRESHOLD, CALL_WINDOW, TRANSIT_MARGIN,
 };
 use crate::errors::IntexError;
 use crate::schema::IntexContract;
@@ -25,8 +24,6 @@ pub struct IntexParams {
     pub call_notice_period_seconds: u32,
     pub transit_margin_seconds: u32,
     pub call_rate: u16,
-    /// Commit-entry bond on the target-chain auction in protocol units.
-    pub bid_bond_minor: u128,
     /// Launch rung of the Promis load ladder (`10^promis_load_launch_exponent` minor units).
     pub promis_load_launch_exponent: u32,
 }
@@ -39,20 +36,17 @@ impl IntexParams {
         call_notice_period_seconds: CALL_NOTICE_PERIOD,
         transit_margin_seconds: TRANSIT_MARGIN,
         call_rate: CALL_RATE_PCT,
-        bid_bond_minor: BID_BOND_MINOR,
         promis_load_launch_exponent: 12,
     };
 
     /// Short timings for dev/test. `called` is day-granular (daily VWAP scan),
-    /// so window/threshold stay whole multiples of a day. The bond drops to
-    /// 100 wCOEN so test bidders do not have to mint 100M per commit.
+    /// so window/threshold stay whole multiples of a day.
     pub const TESTNET: Self = Self {
         call_window_seconds: 3 * SECONDS_PER_DAY_U32,
         call_threshold_seconds: 2 * SECONDS_PER_DAY_U32,
         call_notice_period_seconds: 3 * SECONDS_PER_DAY_U32,
         transit_margin_seconds: TRANSIT_MARGIN,
         call_rate: 4,
-        bid_bond_minor: 100 * SCALE_1E6_U128,
         promis_load_launch_exponent: 12,
     };
 

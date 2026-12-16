@@ -91,8 +91,6 @@ impl<'storage> DesisContract<'storage> {
             },
             min_bid_rate: self.config_min_bid_rate.read(&emission_day)?,
             min_bid_quantity: self.config_min_bid_quantity.read(&emission_day)? as u16,
-            bid_bond_minor: u128::try_from(self.config_bid_bond_minor.read(&emission_day)?)
-                .map_err(|_| crate::DesisError::InvalidEmissionDay(emission_day))?,
             reference_prices: self.read_reference_prices(emission_day)?,
         })
     }
@@ -135,8 +133,6 @@ impl<'storage> DesisContract<'storage> {
             .write(&emission_day, cfg.min_bid_rate)?;
         self.config_min_bid_quantity
             .write(&emission_day, u32::from(cfg.min_bid_quantity))?;
-        self.config_bid_bond_minor
-            .write(&emission_day, U256::from(cfg.bid_bond_minor))?;
         self.reference_price_count
             .write(&emission_day, cfg.reference_prices.len() as u32)?;
         for (index, row) in cfg.reference_prices.iter().enumerate() {

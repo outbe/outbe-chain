@@ -51,6 +51,30 @@
   },
   {
     "type": "function",
+    "name": "clearExpiredIntexAuctionCommits",
+    "inputs": [
+      {
+        "name": "emissionDay",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "bidders",
+        "type": "address[]",
+        "internalType": "address[]"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "cleared",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "commitIntexAuctionBid",
     "inputs": [
       {
@@ -211,11 +235,6 @@
                     "internalType": "uint64"
                   }
                 ]
-              },
-              {
-                "name": "bidBondMinor",
-                "type": "uint128",
-                "internalType": "uint128"
               }
             ]
           },
@@ -394,11 +413,6 @@
                     "internalType": "uint64"
                   }
                 ]
-              },
-              {
-                "name": "bidBondMinor",
-                "type": "uint128",
-                "internalType": "uint128"
               }
             ]
           },
@@ -700,11 +714,6 @@
                 "internalType": "uint64"
               }
             ]
-          },
-          {
-            "name": "bidBondMinor",
-            "type": "uint128",
-            "internalType": "uint128"
           }
         ]
       }
@@ -720,24 +729,6 @@
         "name": "emissionDay",
         "type": "uint32",
         "internalType": "uint32"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "unlockIntexAuctionBidBond",
-    "inputs": [
-      {
-        "name": "emissionDay",
-        "type": "uint32",
-        "internalType": "uint32"
-      },
-      {
-        "name": "bidder",
-        "type": "address",
-        "internalType": "address"
       }
     ],
     "outputs": [],
@@ -950,12 +941,6 @@
         "type": "uint32",
         "indexed": false,
         "internalType": "uint32"
-      },
-      {
-        "name": "bidBondMinor",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
       }
     ],
     "anonymous": false
@@ -1063,22 +1048,6 @@
   },
   {
     "type": "error",
-    "name": "IntexAuctionBidBondNotYetUnlockable",
-    "inputs": [
-      {
-        "name": "unlockableAt",
-        "type": "uint32",
-        "internalType": "uint32"
-      },
-      {
-        "name": "nowTs",
-        "type": "uint32",
-        "internalType": "uint32"
-      }
-    ]
-  },
-  {
-    "type": "error",
     "name": "IntexAuctionBidCapacityReached",
     "inputs": [
       {
@@ -1145,6 +1114,17 @@
     "type": "error",
     "name": "RevealHashMismatch",
     "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "RevealNotEnded",
+    "inputs": [
+      {
+        "name": "revealEnd",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ]
   },
   {
     "type": "error",

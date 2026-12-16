@@ -88,9 +88,6 @@ interface IIntexAuction {
         /// @notice One row per currency the day can clear in. The bid's reference
         ///         currency must appear here.
         ReferenceCurrencyPrice[] prices;
-        /// @notice Entry bond in protocol units (1e6), scaled to the payment token by the escrow.
-        ///         Taken at `commitIntexAuctionBid` and returned on reveal/cancel. 0 disables the bond.
-        uint128 bidBondMinor;
     }
 
     /// @notice Auction results and statistics (final, set at clearing).
@@ -130,8 +127,7 @@ interface IIntexAuction {
         uint64 issuanceEnd,
         uint256 unitPromisLoadMinor,
         uint32 minBidRate,
-        uint32 minBidQuantity,
-        uint256 bidBondMinor
+        uint32 minBidQuantity
     );
 
     /// @notice Emitted when Outbe says that the day is canceled.
@@ -188,6 +184,7 @@ interface IIntexAuction {
     error IntexAuctionBidAlreadyCommitted();
     /// @notice All reveal slots for this day on this chain are full.
     error IntexAuctionBidCapacityReached(uint32 emissionDay);
+    error RevealNotEnded(uint32 revealEnd);
     /// @notice Commit not found for this bidder in this auction.
     error IntexAuctionBidNotFound();
     /// @notice Bid already revealed for this bidder in this auction.
@@ -226,10 +223,6 @@ interface IIntexAuction {
     error UnauthorizedCaller(address caller);
     /// @notice The collection holds no series for the bid's day and currency pair yet.
     error SeriesNotCreated(uint32 emissionDay, uint16 issuanceCurrency, uint16 referenceCurrency);
-    /// @notice `unlockIntexAuctionBidBond` was called before the no-reveal penalty window elapsed.
-    /// @param unlockableAt Earliest unix-seconds timestamp the bond can be unlocked at.
-    /// @param nowTs Current block timestamp.
-    error IntexAuctionBidBondNotYetUnlockable(uint32 unlockableAt, uint32 nowTs);
 
     // --- Links ---
 
@@ -280,10 +273,6 @@ interface IIntexAuction {
     // --- User Actions ---
 
     /// @notice Commit a sealed bid hash for an auction.
-    /// @dev When the series carries a non-zero `bidBondMinor`, the bond moves from the caller
-    ///      into escrow in the same transaction. This requires prior payment-token
-    ///      approval on the escrow adapter. Reveal/cancel return it immediately. A live-day
-    ///      no-reveal locks it until `revealEnd + UNREVEALED_BOND_LOCK_PERIOD` (see `unlockIntexAuctionBidBond`).
     /// @param emissionDay Emission day (yyyymmdd).
     /// @param commitHash `keccak256(signature)`, where `signature` is an EIP-712 typed-data
     ///                   signature over `RevealBid(uint32 emissionDay,address bidder,uint16 quantity,uint32 bidRate,uint16 issuanceCurrency,uint16 referenceCurrency)`
@@ -291,15 +280,16 @@ interface IIntexAuction {
     function commitIntexAuctionBid(uint32 emissionDay, bytes32 commitHash) external;
 
     /// @notice Cancel an existing commit during the commit stage.
-    /// @dev Only callable before `commitEnd`. Once the commit window closes a commit can no longer
-    ///      be canceled or revealed. An unrevealed commit is permanently forfeited (its bond
-    ///      stays claimable via `unlockIntexAuctionBidBond`). Cancelling returns the bond immediately.
     /// @param emissionDay Emission day (yyyymmdd).
     function cancelIntexAuctionBid(uint32 emissionDay) external;
 
+    /// @notice Anyone can clear expired commit hashes in caller-sized batches after Reveal.
+    /// @return cleared Number of hashes removed. Repeated or missing addresses are skipped.
+    function clearExpiredIntexAuctionCommits(uint32 emissionDay, address[] calldata bidders)
+        external
+        returns (uint256 cleared);
+
     /// @notice Reveal a bid.
-    /// @dev Returns the commit bond (if any) before locking the bid escrow, so the bond can fund
-    ///      the bid in the same transaction.
     /// @param emissionDay Emission day (yyyymmdd).
     /// @param quantity Requested quantity (Intex units).
     /// @param bidRate Bid rate (`1e6` fixed-point, % of the escrow basis).
@@ -334,15 +324,6 @@ interface IIntexAuction {
     /// @param emissionDay Emission day (yyyymmdd).
     /// @param bidder Winner whose WinNote is redeemed.
     function redeemWinNote(uint32 emissionDay, address bidder) external;
-
-    /// @notice Permissionless commit-bond claim for a bidder who committed but never revealed.
-    ///         A canceled-day auction releases immediately. Otherwise the bond is claimable
-    ///         only after `revealEnd + UNREVEALED_BOND_LOCK_PERIOD`. Pays the stored bidder, not the
-    ///         caller. The escrow-local time-based valve (`unlockIntexAuctionBidBondAfterTimeout`) is the fallback
-    ///         if the auction contract itself is rotated away.
-    /// @param emissionDay Emission day (yyyymmdd).
-    /// @param bidder Bidder whose bond is being claimed.
-    function unlockIntexAuctionBidBond(uint32 emissionDay, address bidder) external;
 
     // --- Views ---
 

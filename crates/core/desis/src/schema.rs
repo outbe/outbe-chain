@@ -62,8 +62,6 @@ pub struct AuctionConfig {
     /// Minimum bid quantity in Intex units. The floor rescales 4% of the prior issued count
     /// by the prior PROMIS load divided by today's load.
     pub min_bid_quantity: u16,
-    /// Commit-entry bond in protocol units. A value of 0 disables the bond.
-    pub bid_bond_minor: u128,
     /// One row per reference currency the oracle could price for this day.
     pub reference_prices: Vec<ReferenceCurrencyPrice>,
 }
@@ -71,8 +69,7 @@ pub struct AuctionConfig {
 impl AuctionConfig {
     /// Build the demand-side config from the day's per-reference entry prices and
     /// the load the ladder stepped to. `min_bid_rate = 0` means no bid floor.
-    /// This function leaves `call_trigger`, `min_bid_quantity` and
-    /// `bid_bond_minor` at their defaults. `start_auction` fixes them.
+    /// This function leaves `call_trigger` and `min_bid_quantity` at their defaults. `start_auction` fixes them.
     pub fn from_reference_prices(
         reference_prices: Vec<ReferenceCurrencyPrice>,
         promis_load_minor: u128,
@@ -82,7 +79,6 @@ impl AuctionConfig {
             call_trigger: IntexCallTrigger::default(),
             min_bid_rate: 0,
             min_bid_quantity: 0,
-            bid_bond_minor: 0,
             reference_prices,
         }
     }
@@ -202,10 +198,6 @@ pub struct DesisContract {
     /// emission_day -> transit margin past the settlement deadline (seconds).
     #[attribute(order = 42)]
     pub config_transit_margin_seconds: outbe_primitives::storage::dsl::Map<EmissionDate, u32>,
-
-    /// emission_day -> commit-entry bond (protocol units).
-    #[attribute(order = 16)]
-    pub config_bid_bond_minor: outbe_primitives::storage::dsl::Map<EmissionDate, U256>,
 
     /// The next emission day whose Intex auction Desis takes: days go in order, none is skipped.
     #[attribute(order = 17)]

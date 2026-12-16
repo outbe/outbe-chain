@@ -81,8 +81,7 @@ interface IDesis {
         uint64 issuanceEnd,
         uint256 unitPromisLoadMinor,
         uint32 minBidRate,
-        uint32 minBidQuantity,
-        uint256 bidBondMinor
+        uint32 minBidQuantity
     );
     event DesisCanceled(uint32 indexed emissionDay, uint8 reason);
     event DesisFailed(uint32 indexed emissionDay, AuctionStage stage);

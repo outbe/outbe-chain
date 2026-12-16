@@ -165,8 +165,7 @@ contract IntexAuctionFuzzTest is Test {
             minBidRate: MIN_RATE,
             prices: ReferenceCurrencyPriceLib.onePriced(840, ENTRY_PRICE, 200),
             callTrigger: IIntexAuction.IntexCallTrigger({callWindow: 0, callThreshold: 0, callNoticePeriod: 0}),
-            minBidQuantity: MIN_QTY,
-            bidBondMinor: 0
+            minBidQuantity: MIN_QTY
         });
         vm.prank(bridger);
         auction.startAuction(emissionDay, schedule, params);

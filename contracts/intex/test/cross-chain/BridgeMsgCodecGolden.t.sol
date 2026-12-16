@@ -30,12 +30,11 @@ contract BridgeMsgCodecGoldenTest is Test {
             0xCAFEBABE,
             0x5678,
             0x9ABC,
-            0xABCD,
-            0xF1F2F3F4F5F6F7F8F9FAFBFCFDFEFF01
+            0xABCD
         );
         assertEq(
             encoded,
-            hex"0103112233445566778899aabbccddeeff000102030405060708090a0b0c0d0e0f101a2b3c4dcafebabe0000567800009abcabcdf1f2f3f4f5f6f7f8f9fafbfcfdfeff0101d1d21122334455667788a1b2c3d4e5f60718"
+            hex"0103112233445566778899aabbccddeeff000102030405060708090a0b0c0d0e0f101a2b3c4dcafebabe0000567800009abcabcd01d1d21122334455667788a1b2c3d4e5f60718"
         );
         assertEq(encoded.length, BridgeMsgCodec.MIN_LEN_INTEX_AUCTION_START + BridgeMsgCodec.REFERENCE_PRICE_LEN);
     }
@@ -124,8 +123,7 @@ contract BridgeMsgCodecGoldenTest is Test {
                 0xCAFEBABE,
                 0x5678,
                 0x9ABC,
-                0xABCD,
-                0xF1F2F3F4F5F6F7F8F9FAFBFCFDFEFF01
+                0xABCD
             )
         );
         assertEq(emissionDay, 0x11223344, "emissionDay");
@@ -141,7 +139,6 @@ contract BridgeMsgCodecGoldenTest is Test {
         assertEq(params.callTrigger.callWindow, 0x5678, "callWindow");
         assertEq(params.callTrigger.callThreshold, 0x9ABC, "callThreshold");
         assertEq(params.minBidQuantity, 0xABCD, "minBidQuantity");
-        assertEq(params.bidBondMinor, 0xF1F2F3F4F5F6F7F8F9FAFBFCFDFEFF01, "bidBondMinor");
     }
 
     function test_RoundTrip_AuctionResult_AllFields() public view {

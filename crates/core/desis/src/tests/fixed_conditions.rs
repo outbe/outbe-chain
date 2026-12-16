@@ -70,7 +70,6 @@ fn the_start_fixes_the_call_terms_of_each_currency_from_the_profile() {
             ]
         );
         assert_eq!(config.call_trigger, trigger_of(IntexParams::MAINNET));
-        assert_eq!(config.bid_bond_minor, IntexParams::MAINNET.bid_bond_minor);
     });
 }
 
@@ -89,7 +88,6 @@ fn the_start_message_carries_only_the_stored_day_config() {
         assert_eq!(message.promis_load_minor, config.promis_load_minor);
         assert_eq!(message.min_bid_rate, config.min_bid_rate);
         assert_eq!(message.min_bid_quantity, config.min_bid_quantity);
-        assert_eq!(message.bid_bond_minor, config.bid_bond_minor);
         assert_eq!(message.call_window, config.call_trigger.call_window_seconds);
         assert_eq!(
             message.call_threshold,
@@ -264,7 +262,6 @@ fn the_day_config_round_trips_with_its_call_prices() {
             },
             min_bid_rate: 3,
             min_bid_quantity: 2,
-            bid_bond_minor: 9,
             reference_prices: vec![
                 ReferenceCurrencyPrice {
                     iso_code: REFERENCE_ISO,

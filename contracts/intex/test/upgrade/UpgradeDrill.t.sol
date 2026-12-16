@@ -129,8 +129,7 @@ contract UpgradeDrillTest is CrossChainTest {
             minBidRate: 1,
             prices: ReferenceCurrencyPriceLib.onePriced(840, 1, 1),
             callTrigger: IIntexAuction.IntexCallTrigger({callWindow: 0, callThreshold: 0, callNoticePeriod: 0}),
-            minBidQuantity: 1,
-            bidBondMinor: 0
+            minBidQuantity: 1
         });
 
         vm.prank(admin);
