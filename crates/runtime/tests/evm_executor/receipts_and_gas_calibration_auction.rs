@@ -198,7 +198,7 @@ fn calibration_live_auction_start() {
     ));
 }
 
-/// A scheduled day at 00:00, in the step that the `advance_auctions` run makes for it.
+/// A scheduled day at a midnight or noon auction tick.
 #[derive(Clone, Copy, Debug)]
 enum DueStep {
     /// A briefed day starts and sends START to every target chain.
@@ -212,14 +212,10 @@ enum DueStep {
 }
 
 impl DueStep {
-    const ALL: [Self; 4] = [Self::Start, Self::CommitEnd, Self::RevealEnd, Self::Waiting];
-
     fn day(self) -> EmissionDate {
         EmissionDate::new(match self {
-            Self::Start => 20240101,
-            Self::CommitEnd => 20231231,
-            Self::RevealEnd => 20231230,
-            Self::Waiting => 20240102,
+            Self::Start | Self::CommitEnd => 20240101,
+            Self::RevealEnd | Self::Waiting => 20231231,
         })
     }
 
@@ -239,7 +235,6 @@ impl DueStep {
             Self::Start => return,
             Self::CommitEnd => outbe_desis::AuctionStage::CommittingBids,
             Self::RevealEnd => outbe_desis::AuctionStage::RevealingBids,
-            // Its auction starts after this run, so nothing is due.
             Self::Waiting => outbe_desis::AuctionStage::CollectingBids,
         };
         let day = self.day();
@@ -271,14 +266,18 @@ fn max_targets() -> Vec<u32> {
     (1..=outbe_desis::constants::MAX_TARGET_CHAINS as u32).collect()
 }
 
-/// One `advance_auctions` run at 00:00 over `steps`, with the most target chains Desis takes.
+/// One `advance_auctions` run over `steps`, with the most target chains Desis takes.
 /// Returns the gross gas of the run and the logs of the block.
 fn due_auctions(steps: &[DueStep]) -> (u64, Vec<Log>) {
     use outbe_hyperlanecontroller::sol_ext::IInterchainAccountRouter;
     let router = Address::repeat_byte(0xb2);
     let proposer = test_evm_signer().address();
     let midnight = GENESIS + SECONDS_PER_DAY;
-    let timestamp = midnight + 60;
+    let timestamp = if matches!(steps, [DueStep::CommitEnd]) {
+        midnight + outbe_desis::constants::COMMIT_WINDOW_SECONDS + 60
+    } else {
+        midnight + 60
+    };
     let (_, samples, logs, _) = run_prefix_checked(
         (
             &format!("due auctions {steps:?} {} chains", max_targets().len()),
@@ -395,10 +394,9 @@ fn due_auctions(steps: &[DueStep]) -> (u64, Vec<Log>) {
     (gross, logs)
 }
 
-/// The steps that send nothing stay inside the Desis base bound, and one run moves all four days
-/// that are due at 00:00 under the system transaction meter.
+/// Noon ends Commit. Midnight starts the new auction and collects the previous day's bids.
 #[test]
-fn calibration_four_due_auctions_at_midnight() {
+fn calibration_noon_and_overlapping_midnight_auctions() {
     use outbe_desis::constants::ADVANCE_DAY_BASE_GAS;
     for (step, bound) in [
         (DueStep::CommitEnd, 2 * ADVANCE_DAY_BASE_GAS),
@@ -407,7 +405,7 @@ fn calibration_four_due_auctions_at_midnight() {
         let (gross, _) = due_auctions(&[step]);
         assert!(gross <= bound, "{step:?} gross={gross}, bound={bound}");
     }
-    let (gross, logs) = due_auctions(&DueStep::ALL);
+    let (gross, logs) = due_auctions(&[DueStep::Start, DueStep::RevealEnd]);
     let budget = outbe_cycle::tasks::ACTIVE_TASKS
         .iter()
         .find(|spec| spec.id == outbe_cycle::tasks::TaskId::AdvanceAuctions.as_u32())
@@ -547,8 +545,8 @@ fn accepted_1088_bid_auction_completes_before_incremental_cycle_cleanup() {
 fn accepted_bid_deadlines_retire_within_advance_budget() {
     let proposer = test_evm_signer().address();
     // The last clearing time of 20240101: its auction starts at 00:00 of 2024-01-02, and the
-    // clearing ends 8 hours before its issuance window ends three days later.
-    let timestamp = GENESIS + 3 * SECONDS_PER_DAY + 16 * 3_600 + 60;
+    // clearing ends 8 hours before its issuance window ends two days later.
+    let timestamp = GENESIS + 2 * SECONDS_PER_DAY + 16 * 3_600 + 60;
     for batches in [1, 17] {
         let (_, samples, logs, _) = run_prefix_checked(
             (
