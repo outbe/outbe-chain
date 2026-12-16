@@ -26,8 +26,11 @@ enum Intake {
 }
 
 /// The `IntexAuctionBidsIgnored` reason for a message the intake no longer takes. `None` while it is open.
-fn ignored_reason(stage: AuctionStage) -> Result<Option<u8>> {
+fn ignored_reason(stage: AuctionStage, emission_day: EmissionDate, now: u64) -> Result<Option<u8>> {
     Ok(match intake_state(stage)? {
+        Intake::Open if now >= super::schedule::collection_deadline(emission_day)? => {
+            Some(IGNORED_OBSOLETE)
+        }
         Intake::Open => None,
         Intake::Closed => Some(IGNORED_OBSOLETE),
         Intake::UnknownDay => Some(IGNORED_NOT_FOUND),
@@ -78,7 +81,11 @@ pub fn collect_intex_auction_bids(
     check_page_shape(page_index, total_pages, &bids)?;
     let mut contract = storage.contract::<DesisContract>();
 
-    if let Some(reason) = ignored_reason(contract.read_stage(emission_day)?)? {
+    if let Some(reason) = ignored_reason(
+        contract.read_stage(emission_day)?,
+        emission_day,
+        storage.now_secs()?,
+    )? {
         return emit_intex_auction_bids_ignored(&mut contract, inbound, reason);
     }
 
@@ -139,7 +146,11 @@ pub fn complete_intex_auction_bids(
     }
     let mut contract = storage.contract::<DesisContract>();
 
-    if let Some(reason) = ignored_reason(contract.read_stage(emission_day)?)? {
+    if let Some(reason) = ignored_reason(
+        contract.read_stage(emission_day)?,
+        emission_day,
+        storage.now_secs()?,
+    )? {
         return emit_intex_auction_bids_ignored(&mut contract, inbound, reason);
     }
 
@@ -323,7 +334,8 @@ fn pause_bids(
     if !matches!(
         stage,
         AuctionStage::RevealingBids | AuctionStage::CollectingBids
-    ) {
+    ) || storage.now_secs()? >= super::schedule::collection_deadline(emission_day)?
+    {
         return storage
             .contract::<DesisContract>()
             .emit(IDesis::IntexAuctionBidsIgnored {

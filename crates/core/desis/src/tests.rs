@@ -406,7 +406,7 @@ fn relay_bids(s: &StorageHandle, chain: u32, n: u8, rate: u32) {
     mark_done(s, chain, total_pages, u32::from(n));
 }
 
-/// Runs the Cycle tick of 08:00 at `timestamp`.
+/// Runs the Cycle tick of 01:00 at `timestamp`.
 fn force_clear_tick(s: &StorageHandle, timestamp: u64) -> outbe_primitives::error::Result<bool> {
     use outbe_primitives::block::{BlockContext, BlockRuntimeContext};
     let ctx = BlockRuntimeContext::new(
@@ -984,12 +984,13 @@ fn auction_starts_before_its_size() {
     assert_eq!(sent_starts(&mut provider), vec![EMISSION_DAY.value()]);
     StorageHandle::enter(&mut provider, |s| {
         let brief_at = ANCHOR + 12 * 3600;
-        runtime::advance_desis_at(&s, brief_at).unwrap();
         assert_eq!(
             crate::api::set_desis_limit(s.clone(), live_brief(U256::from(7 * LOAD_MINOR), true))
                 .unwrap(),
             DesisLimitReceipt::Accepted
         );
+        runtime::advance_desis_at(&s, brief_at).unwrap();
+        assert_eq!(stage_of(&s), AuctionStage::RevealingBids);
         runtime::advance_desis_at(&s, REVEAL_END).unwrap();
         let contract = s.contract::<DesisContract>();
         assert_eq!(
@@ -1012,8 +1013,6 @@ fn auction_starts_before_its_size() {
 fn cancel_before_the_result() {
     let mut provider = started_without_brief();
     StorageHandle::enter(&mut provider, |s| {
-        runtime::advance_desis_at(&s, ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS).unwrap();
-        assert_eq!(stage_of(&s), AuctionStage::RevealingBids);
         let limit = U256::from(LOAD_MINOR - 1);
         assert_eq!(
             crate::api::set_desis_limit(s.clone(), live_brief(limit, true)).unwrap(),
@@ -1054,11 +1053,13 @@ fn a_brief_with_no_limit_cancels_the_started_auction() {
 }
 
 #[test]
-fn no_brief_at_the_end_of_the_reveal_stage_cancels_the_auction() {
+fn no_brief_at_commit_end_cancels_before_reveal() {
     let mut provider = started_without_brief();
     StorageHandle::enter(&mut provider, |s| {
-        runtime::advance_desis_at(&s, ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS).unwrap();
-        runtime::advance_desis_at(&s, REVEAL_END).unwrap();
+        let noon = ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS;
+        runtime::advance_desis_at(&s, noon - 1).unwrap();
+        assert_eq!(stage_of(&s), AuctionStage::CommittingBids);
+        runtime::advance_desis_at(&s, noon).unwrap();
         assert_eq!(stage_of(&s), AuctionStage::Canceled);
 
         let late = U256::from(7 * LOAD_MINOR);
@@ -1178,12 +1179,11 @@ fn a_late_brief_keeps_its_emission_day_anchor_and_prices() {
     });
 }
 
-/// The last moment a day may start: exactly the minimum commit window left.
-const LAST_START: u64 =
-    ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS - crate::constants::MIN_COMMIT_WINDOW_SECONDS;
+/// The last moment a day may start: one second of Commit left.
+const LAST_START: u64 = ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS - 1;
 
 #[test]
-fn a_start_with_the_minimum_commit_window_opens() {
+fn a_start_one_second_before_commit_end_opens() {
     with_storage(|s| {
         brief_at_rate_from(
             &s,
@@ -1252,7 +1252,7 @@ fn start_at(
 }
 
 #[test]
-fn a_start_past_the_minimum_commit_window_cancels_the_day_and_returns_its_limit() {
+fn a_start_at_commit_end_cancels_the_day_and_returns_its_limit() {
     let start = LAST_START + 1;
     let outcome = start_at(start, true, |s| {
         brief_at_rate_from(
@@ -1310,7 +1310,7 @@ fn native_brief_at_now(s: &StorageHandle) {
 /// the window.
 #[test]
 fn a_late_native_brief_cancels_its_day() {
-    let outcome = start_at(ANCHOR + 9 * 3600, true, native_brief_at_now);
+    let outcome = start_at(LAST_START + 1, true, native_brief_at_now);
     assert_eq!(
         outcome,
         (AuctionStage::Canceled, U256::from(10 * LOAD_MINOR), true)
@@ -1411,7 +1411,7 @@ fn schedule_flips_to_revealing_at_commit_end() {
     with_storage(|s| {
         brief(&s, true);
         runtime::advance_desis_at(&s, NOW).unwrap();
-        runtime::advance_desis_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS).unwrap();
         let contract = s.contract::<DesisContract>();
         assert_eq!(
             contract.read_stage(EMISSION_DAY).unwrap(),
@@ -1426,8 +1426,8 @@ fn schedule_arms_the_clearing_gate_at_reveal_end() {
     with_storage(|s| {
         brief(&s, true);
         runtime::advance_desis_at(&s, NOW).unwrap();
-        runtime::advance_desis_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
-        runtime::advance_desis_at(&s, ANCHOR + 2 * SECONDS_PER_DAY).unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS).unwrap();
+        runtime::advance_desis_at(&s, REVEAL_END).unwrap();
         let contract = s.contract::<DesisContract>();
         assert_eq!(
             contract.read_stage(EMISSION_DAY).unwrap(),
@@ -1449,7 +1449,7 @@ fn schedule_catches_up_over_missed_ticks() {
     with_storage(|s| {
         brief(&s, true);
         runtime::advance_desis_at(&s, NOW).unwrap();
-        runtime::advance_desis_at(&s, ANCHOR + 2 * SECONDS_PER_DAY + 3600).unwrap();
+        runtime::advance_desis_at(&s, REVEAL_END + 60).unwrap();
         let contract = s.contract::<DesisContract>();
         assert_eq!(
             contract.read_stage(EMISSION_DAY).unwrap(),
@@ -1478,7 +1478,8 @@ fn schedule_cancels_a_missed_start() {
     use outbe_promislimit::PromisLimitContract;
     with_storage(|s| {
         brief(&s, true);
-        runtime::advance_desis_at(&s, ANCHOR + SECONDS_PER_DAY + 3600).unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS + 3600)
+            .unwrap();
         let contract = s.contract::<DesisContract>();
         assert_eq!(
             contract.read_stage(EMISSION_DAY).unwrap(),
@@ -1518,6 +1519,7 @@ fn a_started_day_with_no_result_fails_at_its_last_clearing_time_without_a_messag
     StorageHandle::enter(&mut storage, |s| {
         brief(&s, true);
         runtime::advance_desis_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, REVEAL_END).unwrap();
         runtime::advance_desis_at(&s, LAST_CLEARING - 1).unwrap();
         assert_eq!(
             s.contract::<DesisContract>()
@@ -1640,7 +1642,7 @@ fn failed_auction_needs_no_message() {
     StorageHandle::enter(&mut storage, |s| {
         brief(&s, true);
         runtime::advance_desis_at(&s, NOW).unwrap();
-        runtime::advance_desis_at(&s, ANCHOR + 2 * SECONDS_PER_DAY).unwrap();
+        runtime::advance_desis_at(&s, REVEAL_END).unwrap();
         runtime::advance_desis_at(&s, LAST_CLEARING - 1).unwrap();
         let contract = s.contract::<DesisContract>();
         assert_eq!(
@@ -1734,8 +1736,9 @@ fn a_decade_step_rescales_both_the_tirage_and_the_min_bid_floor() {
         runtime::advance_desis_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
         // One bounded poll retires yesterday; the next starts the new day.
         runtime::advance_desis_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
-        runtime::advance_desis_at(&s, ANCHOR + 2 * SECONDS_PER_DAY).unwrap();
-        runtime::advance_desis_at(&s, ANCHOR + 3 * SECONDS_PER_DAY).unwrap();
+        runtime::advance_desis_at(&s, REVEAL_END + crate::constants::COMMIT_WINDOW_SECONDS)
+            .unwrap();
+        runtime::advance_desis_at(&s, REVEAL_END + SECONDS_PER_DAY).unwrap();
 
         let contract = s.contract::<DesisContract>();
         assert_eq!(
@@ -2500,7 +2503,7 @@ fn clearing_returns_the_unused_limit_and_dust_to_promis() {
     with_storage(|s| {
         brief_at(&s, EMISSION_DAY, 3 * LOAD_MINOR + 7, true);
         runtime::advance_desis_at(&s, NOW).unwrap();
-        runtime::advance_desis_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS).unwrap();
         arm_clearing(&s);
         runtime::collect_intex_auction_bids(
             s.clone(),
@@ -2692,7 +2695,7 @@ fn force_clear_skips_missing_chain_after_deadline() {
         .unwrap();
         mark_done(&s, chain_a, 1, 1);
         // Past the deadline the gate clears without chain B.
-        let deadline = ANCHOR + 2 * SECONDS_PER_DAY + crate::constants::BIDS_FANIN_TIMEOUT_SECS;
+        let deadline = REVEAL_END + crate::constants::BIDS_FANIN_TIMEOUT_SECS;
         let result = runtime::force_clear(s.clone(), EMISSION_DAY, deadline + 1).unwrap();
         assert!(result.is_some());
         let result = result.unwrap();
@@ -2795,7 +2798,7 @@ fn open_clearing_priced(s: &StorageHandle, units: u128, references: &[u16]) {
         );
     }
     runtime::advance_desis_at(s, NOW).unwrap();
-    runtime::advance_desis_at(s, ANCHOR + SECONDS_PER_DAY).unwrap();
+    runtime::advance_desis_at(s, ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS).unwrap();
     arm_clearing(s);
 }
 
@@ -3051,7 +3054,7 @@ fn a_day_nobody_could_price_is_cancelled_rather_than_failed() {
         unprice_day(&s, NOW);
 
         runtime::advance_desis_at(&s, NOW).unwrap();
-        runtime::advance_desis_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS).unwrap();
 
         let contract = s.contract::<DesisContract>();
         assert_eq!(

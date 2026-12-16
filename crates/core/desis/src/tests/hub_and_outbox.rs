@@ -349,23 +349,55 @@ fn the_last_bids_wait_for_cycle() {
 }
 
 #[test]
-fn late_collection_keeps_the_cycle_slot_until_all_chains_report() {
+fn missing_the_entire_collection_window_releases_the_reservation_once() {
     with_targets(&[SRC_CHAIN], |s| {
         brief_at(&s, EMISSION_DAY, 3 * LOAD_MINOR, true);
         runtime::advance_desis_at(&s, NOW).unwrap();
         schedule_after(&s, crate::constants::COMMIT_WINDOW_SECONDS);
-        // A delayed prerequisite releases both tasks at 09:30.
-        let late = fanin_end() + 5_400;
-        runtime::advance_desis_at(&s, late).unwrap();
-        assert!(!force_clear_tick(&s, late).unwrap());
-        assert_eq!(stage_of(&s), AuctionStage::CollectingBids);
+        let pool = outbe_promislimit::PromisLimitContract::new(s.clone());
+        let before = pool.promis_limit().unwrap();
+        runtime::advance_desis_at(&s, fanin_end()).unwrap();
+        assert_eq!(stage_of(&s), AuctionStage::Failed);
+        assert!(force_clear_tick(&s, fanin_end() + 1).unwrap());
+        assert_eq!(
+            pool.promis_limit().unwrap(),
+            before + U256::from(3 * LOAD_MINOR)
+        );
+    });
+}
 
+#[test]
+fn last_second_of_collection_accepts_complete_bids_and_waits_for_cycle() {
+    let mut provider = fixture_provider(&[SRC_CHAIN]);
+    StorageHandle::enter(&mut provider, |s| open_clearing(&s, 3));
+    provider.set_timestamp(U256::from(fanin_end() - 1));
+    StorageHandle::enter(&mut provider, |s| {
         from_intex_auction_target_router(&s, bids_page(SRC_CHAIN, 3));
         from_intex_auction_target_router(&s, bids_totals(3));
+        assert_eq!(chain_bids(&s, SRC_CHAIN), 3);
         assert_eq!(stage_of(&s), AuctionStage::CollectingBids);
-        assert!(force_clear_tick(&s, late + 1).unwrap());
+        assert!(force_clear_tick(&s, fanin_end()).unwrap());
         assert_eq!(stage_of(&s), AuctionStage::Completed);
     });
+}
+
+#[test]
+fn collection_closes_even_if_the_clearing_tick_is_delayed() {
+    let mut provider = fixture_provider(&[SRC_CHAIN]);
+    StorageHandle::enter(&mut provider, |s| {
+        open_clearing(&s, 3);
+    });
+    for now in [fanin_end(), fanin_end() + 1] {
+        provider.set_timestamp(U256::from(now));
+        StorageHandle::enter(&mut provider, |s| {
+            from_intex_auction_target_router(&s, bids_page(SRC_CHAIN, 3));
+            from_intex_auction_target_router(&s, bids_totals(3));
+            from_intex_auction_target_router(&s, bids_pause());
+            assert_eq!(chain_bids(&s, SRC_CHAIN), 0);
+            assert_eq!(stage_of(&s), AuctionStage::CollectingBids);
+        });
+    }
+    assert_eq!(ignored(&provider).len(), 6);
 }
 
 #[test]

@@ -205,12 +205,12 @@ fn the_force_clear_tick_clears_at_the_fanin_end_after_a_late_reveal_tick() {
         brief_at(&s, EMISSION_DAY, 2 * LOAD_MINOR, true);
         runtime::advance_desis_at(&s, NOW).unwrap();
         schedule_after(&s, crate::constants::COMMIT_WINDOW_SECONDS);
-        // The reveal-end tick lands two and a half hours after the reveal end.
+        // The reveal-end tick lands half an hour after the reveal end.
         schedule_after(
             &s,
             crate::constants::COMMIT_WINDOW_SECONDS
                 + crate::constants::REVEAL_WINDOW_SECONDS
-                + 9_000,
+                + 1_800,
         );
         submit_one_batch(&s, chain_a, one_bid(bidder(1), 300));
         mark_done(&s, chain_a, 1, 1);

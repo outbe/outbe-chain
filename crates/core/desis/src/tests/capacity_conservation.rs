@@ -21,7 +21,7 @@ use crate::{
 
 const NOW: u64 = 1_704_067_205;
 const ANCHOR: u64 = NOW - 5;
-const REVEAL_END: u64 = ANCHOR + 2 * SECONDS_PER_DAY;
+const REVEAL_END: u64 = ANCHOR + SECONDS_PER_DAY;
 const CLEAR_AT: u64 = REVEAL_END + crate::constants::BIDS_FANIN_TIMEOUT_SECS;
 const DAY: EmissionDate = EmissionDate::new(20_231_231);
 const LOAD: u128 = 1_000_000_000_000;
@@ -69,7 +69,11 @@ fn world_selling(units: u16) -> HashMapStorageProvider {
         )
         .unwrap();
     });
-    for at in [NOW, ANCHOR + SECONDS_PER_DAY, REVEAL_END] {
+    for at in [
+        NOW,
+        ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS,
+        REVEAL_END,
+    ] {
         p.set_timestamp(U256::from(at));
         StorageHandle::enter(&mut p, |s| runtime::advance_desis_at(&s, at).unwrap());
     }

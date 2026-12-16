@@ -10,7 +10,7 @@ use sweep::Sweep;
 
 mod sweep;
 
-/// Cycle `advance_desis` trigger, at 00:00: takes the emission days whose auction is due, then
+/// Cycle `advance_desis` trigger, at 00:00 and 12:00: takes the emission days whose auction is due, then
 /// advances every scheduled day that has a due step.
 /// Each day runs in its own checkpoint. A day that reverts is retried on a later pass.
 /// The sweep stops before a day whose due steps the rest of the trigger budget cannot pay for
@@ -128,7 +128,7 @@ fn step_gas(stage: AuctionStage, anchor: u64, windows: Windows, now: u64) -> u64
     match stage {
         AuctionStage::Completed | AuctionStage::Canceled | AuctionStage::Failed => 0,
         _ if windows.unfinished_past_deadline(stage, now) => ADVANCE_FAIL_GAS,
-        // A start leaves at least `MIN_COMMIT_WINDOW_SECONDS` of commit, or cancels the day.
+        // Only start while Commit is still open.
         AuctionStage::None if now >= anchor => ADVANCE_START_GAS,
         // The larger of the two ends of the reveal stage: the clearing start or the cancel.
         AuctionStage::RevealingBids if now >= windows.reveal_end => {
@@ -170,7 +170,7 @@ fn advance_step(storage: &StorageHandle<'_>, emission_day: EmissionDate, now: u6
             .write_stage(emission_day, AuctionStage::RevealingBids)
             .map(|()| true),
         AuctionStage::RevealingBids if now >= windows.reveal_end => {
-            end_reveal(storage, &mut contract, emission_day, now).map(|()| false)
+            arm_clearing(storage, emission_day, now).map(|()| false)
         }
         _ => Ok(false),
     }
@@ -190,26 +190,6 @@ fn end_past_deadline(
     }
 }
 
-/// The clearing needs the size, so a day with no Desis limit by the end of its reveal is canceled.
-fn end_reveal(
-    storage: &StorageHandle<'_>,
-    contract: &mut DesisContract<'_>,
-    emission_day: EmissionDate,
-    now: u64,
-) -> Result<()> {
-    if contract.desis_limit_set.read(&emission_day)? == 0 {
-        cancel_intex_auction(
-            storage,
-            contract,
-            emission_day,
-            AuctionStage::RevealingBids,
-            CANCELED_NO_LIMIT,
-        )
-    } else {
-        arm_clearing(storage, emission_day, now)
-    }
-}
-
 /// The cancel due now. Past its last clearing time a started day fails instead, so a cancel that
 /// cannot be sent does not hold the day.
 fn due_cancel(
@@ -222,7 +202,19 @@ fn due_cancel(
     if stage != AuctionStage::None && windows.unfinished_past_deadline(stage, now) {
         return Ok(None);
     }
-    pending_cancel(contract, emission_day, stage)
+    let reason = pending_cancel(contract, emission_day, stage)?;
+    // Metadosis runs first at noon. Never advance into Reveal without an allocation.
+    if reason.is_none()
+        && matches!(
+            stage,
+            AuctionStage::CommittingBids | AuctionStage::RevealingBids
+        )
+        && now >= windows.commit_end
+        && contract.desis_limit_set.read(&emission_day)? == 0
+    {
+        return Ok(Some(CANCELED_NO_LIMIT));
+    }
+    Ok(reason)
 }
 
 /// The cancel a day with no result waits for: one that was asked for, or one its Desis limit
@@ -317,6 +309,13 @@ pub(super) fn fail_day(storage: &StorageHandle<'_>, emission_day: EmissionDate) 
     let mut contract = storage.contract::<DesisContract>();
     let stage = contract.read_stage(emission_day)?;
     fail_intex_auction(storage, &mut contract, emission_day, stage)
+}
+
+pub(super) fn collection_deadline(emission_day: EmissionDate) -> Result<u64> {
+    Ok(day_windows(emission_day)?
+        .1
+        .reveal_end
+        .saturating_add(BIDS_FANIN_TIMEOUT_SECS))
 }
 
 /// The last moment a started day may still clear: early enough that its result reaches every
@@ -414,7 +413,7 @@ fn start_intex_auction(
 
     let limit_cancel = desis_limit_cancel_reason(contract, emission_day, config.promis_load_minor)?;
     let unpriced = config.reference_prices.is_empty();
-    let late = commit_end.saturating_sub(now) < MIN_COMMIT_WINDOW_SECONDS;
+    let late = now >= commit_end;
     let no_targets = outbe_intexfactory::targets::auction_target_chains(storage)?.is_empty();
     let reason = [
         limit_cancel.filter(|reason| *reason == CANCELED_NO_LIMIT),
@@ -467,11 +466,18 @@ fn return_unused_desis_limit(
     Ok(())
 }
 
-/// Arm the clearing from the Desis Limit: convert raw PROMIS to whole Intex
-/// units, start the fan-in gate and broadcast the collecting-bids stage. The fan-in ends at the
-/// 08:00 tick, [`BIDS_FANIN_TIMEOUT_SECS`] after the reveal end. A day armed after that, once the
-/// chain stood still over 08:00, has no fan-in end. Cycle waits for all chains until the last clearing time.
+/// Broadcast once, with a fixed intake cutoff even when Cycle catches up late.
 fn arm_clearing(storage: &StorageHandle<'_>, emission_day: EmissionDate, now: u64) -> Result<()> {
+    let fanin_end = collection_deadline(emission_day)?;
+    if now >= fanin_end {
+        // No target could report on time. Skip the dispatch and return the reservation.
+        return fail_intex_auction(
+            storage,
+            &mut storage.contract::<DesisContract>(),
+            emission_day,
+            AuctionStage::RevealingBids,
+        );
+    }
     let contract = storage.contract::<DesisContract>();
     let config = contract.read_auction_config(emission_day)?;
     if config.promis_load_minor == 0 {
@@ -486,14 +492,7 @@ fn arm_clearing(storage: &StorageHandle<'_>, emission_day: EmissionDate, now: u6
     contract
         .pending_desis_limit_units
         .write(&emission_day, desis_limit_units)?;
-    let fanin_end = day_windows(emission_day)?
-        .1
-        .reveal_end
-        .saturating_add(BIDS_FANIN_TIMEOUT_SECS);
-    contract.clearing_deadline.write(
-        &emission_day,
-        if now < fanin_end { fanin_end } else { u64::MAX },
-    )?;
+    contract.clearing_deadline.write(&emission_day, fanin_end)?;
     contract.write_stage(emission_day, AuctionStage::CollectingBids)?;
 
     let targets = fetch_targets(storage, emission_day)?;

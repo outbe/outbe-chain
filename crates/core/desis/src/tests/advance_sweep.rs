@@ -2,10 +2,10 @@
 use super::*;
 use crate::constants::{ADVANCE_DAY_BASE_GAS, MAX_TARGET_CHAINS};
 
-/// At `NOW`, the commit window of this day ends.
-const COMMITTING: EmissionDate = EmissionDate::new(20231112);
+/// The current auction enters Reveal at noon.
+const COMMITTING: EmissionDate = EMISSION_DAY;
 /// At `NOW`, the reveal stage of this day ends.
-const REVEALING: EmissionDate = EmissionDate::new(20231111);
+const REVEALING: EmissionDate = EmissionDate::new(20231112);
 /// At `NOW`, this day waits for its bids, and its last clearing time is ahead. Nothing is due.
 const WAITING: EmissionDate = EmissionDate::new(20231114);
 
@@ -79,7 +79,6 @@ fn advance_auctions_moves_each_due_auction() {
         // The worst order of the OIP example: the waiting day first, the new day last.
         schedule_waiting(&s);
         schedule_revealing(&s, PROMIS_LOAD_MINOR);
-        schedule_committing(&s);
         brief(&s, true);
         assert_eq!(stage(&s, EMISSION_DAY), AuctionStage::None);
     });
@@ -88,11 +87,10 @@ fn advance_auctions_moves_each_due_auction() {
         s.with_trigger_budget(ADVANCE_BUDGET, || runtime::advance_desis_at(&s, NOW))
             .unwrap();
         assert_eq!(stage(&s, EMISSION_DAY), AuctionStage::CommittingBids);
-        assert_eq!(stage(&s, COMMITTING), AuctionStage::RevealingBids);
         assert_eq!(stage(&s, REVEALING), AuctionStage::CollectingBids);
         assert_eq!(stage(&s, WAITING), AuctionStage::CollectingBids);
         let contract = s.contract::<DesisContract>();
-        assert_eq!(contract.sched_active_count.read().unwrap(), 4);
+        assert_eq!(contract.sched_active_count.read().unwrap(), 3);
         assert_eq!(contract.sched_poll_cursor.read().unwrap(), 0);
     });
     let starts: Vec<_> = sent_of_type(
@@ -118,7 +116,6 @@ fn a_reverting_day_does_not_stop_the_other_days() {
     with_storage(|s| {
         // With no PROMIS load, the clearing of this day cannot arm, and the day reverts.
         schedule_revealing(&s, 0);
-        schedule_committing(&s);
         brief(&s, true);
         runtime::advance_desis_at(&s, NOW).unwrap();
         assert_eq!(stage(&s, REVEALING), AuctionStage::RevealingBids);
@@ -130,7 +127,6 @@ fn a_reverting_day_does_not_stop_the_other_days() {
                 .unwrap(),
             0
         );
-        assert_eq!(stage(&s, COMMITTING), AuctionStage::RevealingBids);
         assert_eq!(stage(&s, EMISSION_DAY), AuctionStage::CommittingBids);
     });
 }
@@ -140,12 +136,10 @@ fn a_day_above_the_target_cap_reverts_and_the_other_days_move() {
     let chains: Vec<u32> = (1..=MAX_TARGET_CHAINS as u32 + 1).collect();
     with_targets(&chains, |s| {
         schedule_revealing(&s, PROMIS_LOAD_MINOR);
-        schedule_committing(&s);
         brief(&s, true);
         runtime::advance_desis_at(&s, NOW).unwrap();
         assert_eq!(stage(&s, REVEALING), AuctionStage::RevealingBids);
         assert!(is_scheduled(&s, REVEALING));
-        assert_eq!(stage(&s, COMMITTING), AuctionStage::RevealingBids);
         assert_eq!(stage(&s, EMISSION_DAY), AuctionStage::CommittingBids);
     });
 }
@@ -184,61 +178,32 @@ fn the_own_chain_asks_for_the_same_round_gas_as_another_chain() {
 fn a_small_budget_stops_before_overrun_and_the_next_run_moves_the_rest() {
     let mut provider = fixture_provider(&[SRC_CHAIN]);
     StorageHandle::enter(&mut provider, |s| {
-        schedule_committing(&s);
-        schedule_revealing(&s, PROMIS_LOAD_MINOR);
         brief(&s, true);
+        schedule_revealing(&s, PROMIS_LOAD_MINOR);
     });
     metered(&mut provider);
-    // The first day is due a commit end: one base step for the day and one for the flip.
-    let commit_end = 2 * ADVANCE_DAY_BASE_GAS;
     StorageHandle::enter(&mut provider, |s| {
-        // Below the bound of the first day: the run moves no day and spends no write.
+        let start = ADVANCE_DAY_BASE_GAS + crate::constants::ADVANCE_START_GAS;
         let before = s.gas_used().unwrap();
         assert!(!s
-            .with_trigger_budget(commit_end - 1, || runtime::advance_desis_at(&s, NOW))
+            .with_trigger_budget(start - 1, || runtime::advance_desis_at(&s, NOW))
             .unwrap());
-        assert!(s.gas_used().unwrap() - before < commit_end);
-        assert_eq!(stage(&s, COMMITTING), AuctionStage::CommittingBids);
-        assert_eq!(
-            s.contract::<DesisContract>()
-                .sched_poll_cursor
-                .read()
-                .unwrap(),
-            0
-        );
-
-        // Pays for the commit end, not for the reveal end of the second day.
-        let small = commit_end + 1_000;
-        let before = s.gas_used().unwrap();
-        assert!(!s
-            .with_trigger_budget(small, || runtime::advance_desis_at(&s, NOW))
-            .unwrap());
-        assert!(s.gas_used().unwrap() - before <= small);
-        assert_eq!(stage(&s, COMMITTING), AuctionStage::RevealingBids);
+        assert!(s.gas_used().unwrap() - before < start);
         assert_eq!(stage(&s, REVEALING), AuctionStage::RevealingBids);
-        assert_eq!(stage(&s, EMISSION_DAY), AuctionStage::None);
-        // The next run starts with the first day that this run did not reach.
-        assert_eq!(
-            s.contract::<DesisContract>()
-                .sched_poll_cursor
-                .read()
-                .unwrap(),
-            1
-        );
-
+        let contract = s.contract::<DesisContract>();
+        assert_eq!(contract.sched_poll_cursor.read().unwrap(), 0);
+        assert!(!s
+            .with_trigger_budget(start + 1_000, || runtime::advance_desis_at(&s, NOW))
+            .unwrap());
+        assert_eq!(stage(&s, REVEALING), AuctionStage::RevealingBids);
+        assert_eq!(stage(&s, EMISSION_DAY), AuctionStage::CommittingBids);
+        assert_eq!(contract.sched_poll_cursor.read().unwrap(), 1);
         assert!(s
             .with_trigger_budget(ADVANCE_BUDGET, || runtime::advance_desis_at(&s, NOW + 2))
             .unwrap());
-        assert_eq!(stage(&s, REVEALING), AuctionStage::CollectingBids);
         assert_eq!(stage(&s, EMISSION_DAY), AuctionStage::CommittingBids);
-        assert_eq!(stage(&s, COMMITTING), AuctionStage::RevealingBids);
-        assert_eq!(
-            s.contract::<DesisContract>()
-                .sched_poll_cursor
-                .read()
-                .unwrap(),
-            0
-        );
+        assert_eq!(stage(&s, REVEALING), AuctionStage::CollectingBids);
+        assert_eq!(contract.sched_poll_cursor.read().unwrap(), 0);
     });
 }
 

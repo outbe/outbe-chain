@@ -187,12 +187,8 @@ impl TaskHandler {
     }
 }
 
-/// `advance_auctions` runs at 00:00 and `complete_auctions` at 08:00, once a day each.
-const AUCTION_TICK_PERIOD_SECONDS: u64 = outbe_primitives::time::SECONDS_PER_DAY;
-
 /// `complete_auctions` runs when the fan-in of the day armed at 00:00 ends.
-const COMPLETE_AUCTIONS_START_OFFSET_SECONDS: u64 =
-    outbe_desis::constants::BIDS_FANIN_TIMEOUT_SECS + PROCESS_EMISSION_DAY_START_OFFSET_SECONDS;
+const COMPLETE_AUCTIONS_START_OFFSET_SECONDS: u64 = outbe_desis::constants::BIDS_FANIN_TIMEOUT_SECS;
 
 /// Every right's call sweep schedules a closed day, once a day.
 const CALL_SWEEP_PERIOD_SECONDS: u64 = outbe_primitives::time::SECONDS_PER_DAY;
@@ -226,7 +222,13 @@ const fn auction_task(
     let mut spec = const_spec!(TaskSpec::build(
         id.as_u32(),
         label,
-        (AUCTION_TICK_PERIOD_SECONDS, offset),
+        (
+            match id {
+                TaskId::AdvanceAuctions => outbe_desis::constants::COMMIT_WINDOW_SECONDS,
+                _ => outbe_primitives::time::SECONDS_PER_DAY,
+            },
+            offset
+        ),
         None,
         handler,
     ));
@@ -293,7 +295,7 @@ pub const fn active_tasks() -> core::result::Result<[TaskSpec; 7], CycleError> {
             spec
         },
         // Gated like `process_emission_day`, so the day it starts and this auction start
-        // land in the same slot.
+        // land in the same slot. At noon Metadosis precedes the transition to Reveal.
         // The handler reads the block clock and sweeps every scheduled day, so a missed
         // slot collapses to one sweep.
         const_spec!(auction_task(

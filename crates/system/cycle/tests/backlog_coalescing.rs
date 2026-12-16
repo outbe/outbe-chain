@@ -112,28 +112,24 @@ fn the_clearing_poll_runs_after_the_stage_schedule() {
 }
 
 #[test]
-fn the_genesis_interval_leaves_the_clearing_poll_alone() {
-    for _interval in [10_u64, 600, SECONDS_PER_DAY] {
-        let configured = active_tasks().expect("nonzero interval");
-        let find = |id: TaskId| {
-            configured
-                .iter()
-                .find(|spec| spec.id == id.as_u32())
-                .expect("task registered")
-        };
-        let clearing = find(TaskId::CompleteAuctions);
-        assert_eq!(
-            clearing.period_seconds(),
-            find(TaskId::AdvanceAuctions).period_seconds()
-        );
-        assert_eq!(clearing.period_seconds(), SECONDS_PER_DAY);
-        assert_eq!(
-            clearing.start_offset_seconds,
-            outbe_desis::constants::BIDS_FANIN_TIMEOUT_SECS
-                + outbe_cycle::tasks::PROCESS_EMISSION_DAY_START_OFFSET_SECONDS
-        );
-        assert!(!clearing.requires_accounting_window);
-    }
+fn auction_ticks_advance_at_midnight_and_noon_and_clear_at_one() {
+    let configured = active_tasks().expect("valid schedule");
+    let find = |id: TaskId| {
+        configured
+            .iter()
+            .find(|spec| spec.id == id.as_u32())
+            .expect("task registered")
+    };
+    let advance = find(TaskId::AdvanceAuctions);
+    assert_eq!(advance.period_seconds(), SECONDS_PER_DAY / 2);
+    assert_eq!(
+        advance.start_offset_seconds,
+        outbe_cycle::tasks::PROCESS_EMISSION_DAY_START_OFFSET_SECONDS
+    );
+    let clearing = find(TaskId::CompleteAuctions);
+    assert_eq!(clearing.period_seconds(), SECONDS_PER_DAY);
+    assert_eq!(clearing.start_offset_seconds, 3600);
+    assert!(!clearing.requires_accounting_window);
 }
 
 #[test]

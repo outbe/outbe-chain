@@ -155,7 +155,7 @@ fn a_profile_change_after_the_start_leaves_the_series_conditions_fixed() {
             trigger_of(IntexParams::MAINNET)
         );
 
-        runtime::advance_desis_at(&s, ANCHOR + SECONDS_PER_DAY).unwrap();
+        runtime::advance_desis_at(&s, ANCHOR + crate::constants::COMMIT_WINDOW_SECONDS).unwrap();
         arm_clearing(&s);
         relay_bids(&s, SRC_CHAIN, 2, 200);
         let result = clear(&s);

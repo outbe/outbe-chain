@@ -5,7 +5,7 @@ pub const BID_QUANTITY_FLOOR_BPS: u32 = 400;
 /// BIDS_TOTALS within this window after the start of the hour the collection stage starts in. A repair window
 /// for parked legs. It must stay under 24h so the deadline clear lands on the
 /// same UTC day as the dispatch.
-pub const BIDS_FANIN_TIMEOUT_SECS: u64 = 8 * outbe_primitives::time::SECONDS_PER_HOUR;
+pub const BIDS_FANIN_TIMEOUT_SECS: u64 = outbe_primitives::time::SECONDS_PER_HOUR;
 
 /// Mirrors `outbe_intexfactory::targets::MAX_TARGET_CHAINS`. The work budgets of Desis are measured with this many
 /// targets, so a longer snapshot fails the day instead of the run.
@@ -19,9 +19,9 @@ pub const ADVANCE_FAIL_GAS: u64 = 110_000;
 /// Any small step of a day: a stage flip, a removal from the schedule, or nothing due.
 pub const ADVANCE_DAY_BASE_GAS: u64 = 20_000;
 
-/// Midnight-anchored schedule: the commit, reveal and Intex issuance windows each span one day.
-pub const COMMIT_WINDOW_SECONDS: u64 = outbe_primitives::time::SECONDS_PER_DAY;
-pub const REVEAL_WINDOW_SECONDS: u64 = outbe_primitives::time::SECONDS_PER_DAY;
+/// Midnight-anchored schedule: Commit and Reveal split a day; issuance keeps its own window.
+pub const COMMIT_WINDOW_SECONDS: u64 = 12 * outbe_primitives::time::SECONDS_PER_HOUR;
+pub const REVEAL_WINDOW_SECONDS: u64 = 12 * outbe_primitives::time::SECONDS_PER_HOUR;
 pub const INTEX_ISSUANCE_WINDOW_SECONDS: u64 = outbe_primitives::time::SECONDS_PER_DAY;
 
 /// Desis clears no later than this before the end of the Intex issuance window, so a result
@@ -38,9 +38,6 @@ const _: () = assert!(
     REVEAL_WINDOW_SECONDS + INTEX_ISSUANCE_WINDOW_SECONDS
         <= TARGET_UNFINALIZED_RETURN_DELAY_SECONDS
 );
-
-/// An auction that would start with less commit window than this is canceled.
-pub const MIN_COMMIT_WINDOW_SECONDS: u64 = 16 * outbe_primitives::time::SECONDS_PER_HOUR;
 
 /// `IDesis.DesisCanceled` reason codes. At the start, a missing limit comes first, then a
 /// day with no price, a sub-unit limit and a late start. A cancel after the start whose Desis
