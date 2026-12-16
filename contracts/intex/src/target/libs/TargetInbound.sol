@@ -396,8 +396,7 @@ library TargetInbound {
                         callTrigger: IIntexNFT1155.IntexCallTrigger({
                             callWindow: payload.callWindow,
                             callThreshold: payload.callThreshold,
-                            callNoticePeriod: payload.callNoticePeriod,
-                            transitMargin: payload.transitMargin
+                            callNoticePeriod: payload.callNoticePeriod
                         })
                     })
                 );
@@ -415,8 +414,7 @@ library TargetInbound {
             && a.referenceCurrency == b.referenceCurrency && a.totalUnits == b.totalUnits
             && a.promisLoadMinor == b.promisLoadMinor && a.entryPriceMinor == b.entryPriceMinor
             && a.callPriceMinor == b.callPriceMinor && a.callWindow == b.callWindow
-            && a.callThreshold == b.callThreshold && a.callNoticePeriod == b.callNoticePeriod
-            && a.transitMargin == b.transitMargin;
+            && a.callThreshold == b.callThreshold && a.callNoticePeriod == b.callNoticePeriod;
     }
 
     /// @dev Whether the series this chain holds was created under exactly the chunk's terms.
@@ -431,8 +429,7 @@ library TargetInbound {
             && d.promisLoadMinor == payload.promisLoadMinor && d.entryPriceMinor == payload.entryPriceMinor
             && d.callPriceMinor == payload.callPriceMinor && d.callTrigger.callWindow == payload.callWindow
             && d.callTrigger.callThreshold == payload.callThreshold
-            && d.callTrigger.callNoticePeriod == payload.callNoticePeriod
-            && d.callTrigger.transitMargin == payload.transitMargin;
+            && d.callTrigger.callNoticePeriod == payload.callNoticePeriod;
     }
 
     function _ignoreMessage(uint8 msgType, uint32 emissionDay, uint8 reason) private {

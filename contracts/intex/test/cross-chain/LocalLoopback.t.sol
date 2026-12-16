@@ -244,8 +244,7 @@ contract LocalLoopbackTest is Test {
             referenceCurrency: 840,
             callWindow: 30,
             callThreshold: 21,
-            callPriceMinor: 200,
-            transitMargin: 1 hours
+            callPriceMinor: 200
         });
         _fromOutbe(BridgeMsgCodec.encodeIntexSeries(DAY, 0, 1, IssuanceBatchLib.one(series)), IntexGas.issuance(1));
         assertTrue(intex.seriesExists(OpenSeriesLib.seriesId(DAY)), "series created");

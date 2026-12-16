@@ -226,7 +226,7 @@ contract IntexAuctionClaimsTest is Test {
         _finalize(_winner(alice), 0, 0);
         vm.prank(relayer);
         intex.callSeries(OpenSeriesLib.seriesId(DAY), uint32(block.timestamp));
-        vm.warp(block.timestamp + intex.getIntexSeries(OpenSeriesLib.seriesId(DAY)).callTrigger.transitMargin + 1);
+        vm.warp(block.timestamp + 1);
         assertEq(
             uint8(intex.getIntexSeries(OpenSeriesLib.seriesId(DAY)).state), uint8(IIntexNFT1155.IntexState.Forfeited)
         );

@@ -107,7 +107,7 @@ contract IntexUnitsInTransitTest is CrossChainTest {
             bytes32 idB = _start(k);
             uint256 forfeited = _callCloseAndForfeit();
             IIntexNFT1155.SeriesData memory data = tokenB.getIntexSeries(SERIES);
-            uint64 closeAt = data.calledAt + data.callTrigger.callNoticePeriod + data.callTrigger.transitMargin;
+            uint64 closeAt = data.calledAt + data.callTrigger.callNoticePeriod;
             vm.expectRevert(abi.encodeWithSelector(IIntexNFT1155.BridgeAfterDeadline.selector, ID, closeAt));
             routerB.retryIntexCrosschainReceive(idB, 0);
             assertEq(tokenB.totalSupply(ID), 0);
@@ -125,7 +125,7 @@ contract IntexUnitsInTransitTest is CrossChainTest {
             bytes32 idB = _start(k);
             uint256 forfeited = _callCloseAndForfeit();
             bytes32 idA = _sendBack(idB);
-            assertEq(tokenA.totalSupply(ID), 0, "the source mints nothing past the transit close");
+            assertEq(tokenA.totalSupply(ID), 0, "the source mints nothing at the deadline");
             assertEq(_kept(routerB, idB), 0);
             assertEq(_kept(routerA, idA), k);
             _assertOpenUnits(idB, idA, forfeited);
@@ -155,7 +155,7 @@ contract IntexUnitsInTransitTest is CrossChainTest {
         tokenA.callSeries(SERIES, calledAt);
         tokenB.callSeries(SERIES, calledAt);
         IIntexNFT1155.SeriesData memory data = tokenA.getIntexSeries(SERIES);
-        vm.warp(uint256(calledAt) + data.callTrigger.callNoticePeriod + data.callTrigger.transitMargin + 1);
+        vm.warp(uint256(calledAt) + data.callTrigger.callNoticePeriod + 1);
         assertEq(uint8(tokenA.getIntexSeries(SERIES).state), uint8(IIntexNFT1155.IntexState.Forfeited));
         forfeited = tokenA.balanceOf(user, ID);
         if (forfeited != 0) tokenA.forfeitIntex(user, SERIES);

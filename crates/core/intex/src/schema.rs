@@ -10,7 +10,7 @@ use outbe_system_common::time::{first_full_day, EmissionDate, TimeError};
 use crate::errors::IntexError;
 
 /// Series lifecycle state: `Issued -> Called -> Forfeited`, derived from the series' group.
-/// A Called series becomes Forfeited once the transit margin past its settlement deadline ends.
+/// A Called series becomes Forfeited at its settlement deadline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum IntexState {
@@ -37,28 +37,24 @@ pub struct IntexCallTrigger {
     pub call_threshold_seconds: u32,
     /// Seconds between `called_at` and the settlement deadline.
     pub call_notice_period_seconds: u32,
-    /// Seconds past the settlement deadline a Called unit may still arrive and settle.
-    pub transit_margin_seconds: u32,
 }
 
-/// When a series' group was called, its settlement deadline, and the exclusive cutoff for
-/// delivery and settlement. All are zero while the group is uncalled.
+/// When a series' group was called, and its exclusive settlement deadline. Both are zero while the group is uncalled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CallStamp {
     pub called_at: u64,
     pub deadline: u64,
-    pub close_at: u64,
 }
 
 impl CallStamp {
-    /// The state as of `now`: derived, because no transaction arrives at the transit close
+    /// The state as of `now`: derived, because no transaction arrives at the deadline
     /// to write it.
     pub const fn state(&self, now: u64) -> IntexState {
         use outbe_core_common::settlement::RightState;
         match outbe_core_common::settlement::effective_state(
             false,
             self.called_at,
-            self.close_at,
+            self.deadline,
             now,
         ) {
             RightState::Issued | RightState::Settled => IntexState::Issued,
@@ -143,9 +139,6 @@ pub struct SeriesRecord {
     #[field(bytes = 4)]
     pub emission_day: EmissionDate,
 
-    #[attribute(order = 11)]
-    pub transit_margin_seconds: u32,
-
     #[attribute(order = 12)]
     pub series_id: SeriesId,
 }
@@ -166,7 +159,6 @@ impl SeriesRecord {
             call_window_seconds: self.call_window_seconds,
             call_threshold_seconds: self.call_threshold_seconds,
             call_notice_period_seconds: self.call_notice_period_seconds,
-            transit_margin_seconds: self.transit_margin_seconds,
         }
     }
 }
@@ -257,7 +249,7 @@ pub struct IntexContract {
     pub close_tree_mid: outbe_primitives::storage::dsl::Map<u32, U256>,
     #[attribute(order = 46)]
     pub close_tree_leaf: outbe_primitives::storage::dsl::Map<u32, U256>,
-    /// Group key -> when the group's transit margin past its settlement deadline ends.
+    /// Group key -> exclusive settlement deadline.
     #[attribute(order = 47)]
     pub called_deadline: outbe_primitives::storage::dsl::Map<B256, u64>,
     // Widest terms ever issued in a currency. Both only move outwards, so the range
@@ -336,8 +328,6 @@ pub struct IntexContract {
     pub call_group_threshold_seconds: outbe_primitives::storage::dsl::Map<B256, u32>,
     #[attribute(order = 72)]
     pub call_group_notice_seconds: outbe_primitives::storage::dsl::Map<B256, u32>,
-    #[attribute(order = 77)]
-    pub call_group_transit_seconds: outbe_primitives::storage::dsl::Map<B256, u32>,
 }
 
 impl IntexContract<'_> {

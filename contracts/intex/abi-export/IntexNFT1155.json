@@ -274,11 +274,6 @@
                 "name": "callNoticePeriod",
                 "type": "uint32",
                 "internalType": "uint32"
-              },
-              {
-                "name": "transitMargin",
-                "type": "uint32",
-                "internalType": "uint32"
               }
             ]
           },
@@ -380,11 +375,6 @@
               },
               {
                 "name": "callNoticePeriod",
-                "type": "uint32",
-                "internalType": "uint32"
-              },
-              {
-                "name": "transitMargin",
                 "type": "uint32",
                 "internalType": "uint32"
               }
@@ -616,11 +606,6 @@
               },
               {
                 "name": "callNoticePeriod",
-                "type": "uint32",
-                "internalType": "uint32"
-              },
-              {
-                "name": "transitMargin",
                 "type": "uint32",
                 "internalType": "uint32"
               }
@@ -1189,12 +1174,6 @@
       },
       {
         "name": "callNoticePeriod",
-        "type": "uint64",
-        "indexed": false,
-        "internalType": "uint64"
-      },
-      {
-        "name": "transitMargin",
         "type": "uint64",
         "indexed": false,
         "internalType": "uint64"

@@ -456,8 +456,8 @@ fn settle_rejects_missing_series() {
 
 #[test]
 fn settle_rejects_expired_deadline() {
-    // Late block timestamp so the transit close past the Called deadline is already in the past.
-    let now = ISSUED_AT + (CALL_NOTICE_PERIOD as u64) + (TRANSIT_MARGIN as u64) + 1_000;
+    // The block timestamp is past the settlement deadline.
+    let now = ISSUED_AT + (CALL_NOTICE_PERIOD as u64) + 1_000;
     let mut storage = HashMapStorageProvider::new(CHAIN_ID);
     storage.set_timestamp(U256::from(now));
     storage.stub_sub_call_at(
@@ -466,7 +466,7 @@ fn settle_rejects_expired_deadline() {
     );
     StorageHandle::enter(&mut storage, |s| {
         runtime::open_intex_series(&s, sample(7)).unwrap();
-        // ISSUED_AT + CALL_NOTICE_PERIOD + TRANSIT_MARGIN < now
+        // ISSUED_AT + CALL_NOTICE_PERIOD < now
         outbe_intex::api::call_group_of(&s, sid(7), ISSUED_AT).unwrap();
         let err = runtime::settle_intex(
             &s,
@@ -493,15 +493,13 @@ fn settle_rejects_expired_deadline() {
 }
 
 #[test]
-fn settle_stays_open_through_the_transit_margin() {
+fn settle_stays_open_until_the_deadline() {
     let mut storage = factory_provider();
     StorageHandle::enter(&mut storage, |s| {
         runtime::open_intex_series(&s, sample(7)).unwrap();
         outbe_intex::api::call_group_of(&s, sid(7), ISSUED_AT).unwrap();
     });
-    storage.set_timestamp(U256::from(
-        ISSUED_AT + (CALL_NOTICE_PERIOD as u64) + 59 * 60,
-    ));
+    storage.set_timestamp(U256::from(ISSUED_AT + (CALL_NOTICE_PERIOD as u64) - 1));
     StorageHandle::enter(&mut storage, |s| {
         let err = runtime::settle_intex(
             &s,
@@ -534,9 +532,7 @@ fn a_series_called_past_its_deadline_stays_closed() {
         runtime::open_intex_series(&s, sample(7)).unwrap();
         outbe_intex::api::call_group_of(&s, sid(7), ISSUED_AT).unwrap();
     });
-    storage.set_timestamp(U256::from(
-        ISSUED_AT + (CALL_NOTICE_PERIOD as u64) + (TRANSIT_MARGIN as u64) + 1_000,
-    ));
+    storage.set_timestamp(U256::from(ISSUED_AT + (CALL_NOTICE_PERIOD as u64) + 1_000));
     StorageHandle::enter(&mut storage, |s| {
         let err = runtime::settle_intex(
             &s,

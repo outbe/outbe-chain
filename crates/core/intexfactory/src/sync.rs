@@ -122,6 +122,5 @@ fn payload(record: &SeriesRecord) -> Result<IntexSeriesParams> {
         callWindow: record.call_window_seconds,
         callThreshold: record.call_threshold_seconds,
         callPriceMinor: to_wire_price(record.call_price_minor)?,
-        transitMargin: record.transit_margin_seconds,
     })
 }

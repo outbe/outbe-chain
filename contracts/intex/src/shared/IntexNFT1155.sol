@@ -19,8 +19,7 @@ import {IntexMetadata} from "./libs/IntexMetadata.sol";
  * @dev One auction produces one series with shared parameters for all winners.
  * @dev State transitions affect the entire series simultaneously (O(1) gas).
  * @dev Series lifecycle: Issued -> Called.
- *      Forfeit is not an on-chain state. It is derived against the clock once the transit margin
- *      past `calledAt + callNoticePeriod` ends (issue/bridge gates, metadata rendering).
+ *      Forfeit is not an on-chain state. It is derived against the clock at `calledAt + callNoticePeriod` (issue/bridge gates, metadata rendering).
  * @dev A series' units are the token id `uint256(keccak256(seriesId))`. Settled units live in the Intex
  *      precompile on Outbe: a settlement burns them here.
  */
@@ -155,12 +154,7 @@ contract IntexNFT1155 is ERC1155Upgradeable, OwnableUpgradeable, UUPSUpgradeable
             entryPriceMinor: params.entryPriceMinor,
             callPriceMinor: params.callPriceMinor,
             seriesId: params.seriesId,
-            callTrigger: IIntexNFT1155.IntexCallTrigger({
-                callWindow: params.callTrigger.callWindow,
-                callThreshold: params.callTrigger.callThreshold,
-                callNoticePeriod: params.callTrigger.callNoticePeriod,
-                transitMargin: params.callTrigger.transitMargin
-            }),
+            callTrigger: params.callTrigger,
             issuedAt: params.issuedAt,
             calledAt: 0,
             totalSupply: 0,
@@ -180,7 +174,6 @@ contract IntexNFT1155 is ERC1155Upgradeable, OwnableUpgradeable, UUPSUpgradeable
             params.callTrigger.callWindow,
             params.callTrigger.callThreshold,
             params.callTrigger.callNoticePeriod,
-            params.callTrigger.transitMargin,
             params.totalUnits,
             params.promisLoadMinor
         );
@@ -200,10 +193,10 @@ contract IntexNFT1155 is ERC1155Upgradeable, OwnableUpgradeable, UUPSUpgradeable
             revert IntexNotFound(intexId);
         }
         if (data.state == IIntexNFT1155.IntexState.Called) {
-            uint256 closeAt = _transitCloseAt(data);
-            if (block.timestamp >= closeAt) {
+            uint256 deadline = _settlementDeadline(data);
+            if (block.timestamp >= deadline) {
                 // forge-lint: disable-next-line(unsafe-typecast) -- below block.timestamp, so within uint64
-                revert IssueAfterDeadline(intexId, uint64(closeAt));
+                revert IssueAfterDeadline(intexId, uint64(deadline));
             }
         }
 
@@ -267,7 +260,6 @@ contract IntexNFT1155 is ERC1155Upgradeable, OwnableUpgradeable, UUPSUpgradeable
         if (from == address(0)) revert ZeroAddress("from", from);
 
         if (data.state == IIntexNFT1155.IntexState.Called) {
-            // A hop leaves before the deadline, and the transit margin past it lets the hop land and settle.
             uint256 deadline = _settlementDeadline(data);
             if (block.timestamp >= deadline) {
                 // forge-lint: disable-next-line(unsafe-typecast) -- below block.timestamp, so within uint64
@@ -283,18 +275,17 @@ contract IntexNFT1155 is ERC1155Upgradeable, OwnableUpgradeable, UUPSUpgradeable
     }
 
     /// @inheritdoc IERC1155Bridgeable
-    /// @dev Bridge crosschainMint mirrors `crosschainBurn`: IntexNFT1155Router only. Until the transit
-    ///      margin past the deadline ends, the bridge may still mint into a Called series so a hop lands.
+    /// @dev Bridge crosschainMint mirrors `crosschainBurn`: IntexNFT1155Router only. Both operations require an open settlement window.
     function crosschainMint(address to, uint256 tokenId, uint256 amount) external onlyFrom(INTEX_NFT1155_ROUTER) {
         if (to == address(0)) revert ZeroAddress("to", to);
         IIntexNFT1155.SeriesData storage data = _s().seriesData[tokenId];
         if (data.issuedAt == 0) revert IntexNotFound(tokenId);
 
         if (data.state == IIntexNFT1155.IntexState.Called) {
-            uint256 closeAt = _transitCloseAt(data);
-            if (block.timestamp >= closeAt) {
+            uint256 deadline = _settlementDeadline(data);
+            if (block.timestamp >= deadline) {
                 // forge-lint: disable-next-line(unsafe-typecast) -- below block.timestamp, so within uint64
-                revert BridgeAfterDeadline(tokenId, uint64(closeAt));
+                revert BridgeAfterDeadline(tokenId, uint64(deadline));
             }
         }
 
@@ -374,11 +365,6 @@ contract IntexNFT1155 is ERC1155Upgradeable, OwnableUpgradeable, UUPSUpgradeable
         return uint256(data.calledAt) + data.callTrigger.callNoticePeriod;
     }
 
-    /// @dev Exclusive cutoff for a `Called` unit to land and settle: the deadline plus the transit margin.
-    function _transitCloseAt(IIntexNFT1155.SeriesData storage data) internal view returns (uint256) {
-        return _settlementDeadline(data) + data.callTrigger.transitMargin;
-    }
-
     /// @inheritdoc IIntexNFT1155
     function getIntexSeries(bytes14 seriesId) external view returns (IIntexNFT1155.SeriesData memory) {
         return getIntex(_issuedIntexId(seriesId));
@@ -397,12 +383,11 @@ contract IntexNFT1155 is ERC1155Upgradeable, OwnableUpgradeable, UUPSUpgradeable
         return data;
     }
 
-    /// @dev Derived, never stored: no transaction arrives at the transit close to write it.
+    /// @dev Derived, never stored: no transaction arrives at the deadline to write it.
     function _effectiveState(IIntexNFT1155.SeriesData memory data) private view returns (IIntexNFT1155.IntexState) {
         if (
             data.state == IIntexNFT1155.IntexState.Called
-                && block.timestamp
-                    >= uint256(data.calledAt) + data.callTrigger.callNoticePeriod + data.callTrigger.transitMargin
+                && block.timestamp >= uint256(data.calledAt) + data.callTrigger.callNoticePeriod
         ) {
             return IIntexNFT1155.IntexState.Forfeited;
         }

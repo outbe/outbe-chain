@@ -159,7 +159,7 @@ mod group_scans {
             );
 
             let record = outbe_intex::api::get_series(&s, id).unwrap();
-            let close_at = outbe_intex::api::call_stamp(&s, &record).unwrap().close_at;
+            let close_at = outbe_intex::api::call_stamp(&s, &record).unwrap().deadline;
             let due = IntexContract::day_end(IntexContract::deadline_day(close_at));
             let ctx = outbe_primitives::block::BlockRuntimeContext::new(
                 outbe_primitives::block::BlockContext {
@@ -220,7 +220,7 @@ mod group_scans {
             outbe_intex::api::record_mined_units(&s, id, owner, 60).unwrap();
 
             let record = outbe_intex::api::get_series(&s, id).unwrap();
-            let close_at = outbe_intex::api::call_stamp(&s, &record).unwrap().close_at;
+            let close_at = outbe_intex::api::call_stamp(&s, &record).unwrap().deadline;
             let due = IntexContract::day_end(IntexContract::deadline_day(close_at));
             let ctx = outbe_primitives::block::BlockRuntimeContext::new(
                 outbe_primitives::block::BlockContext {

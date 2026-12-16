@@ -47,8 +47,8 @@ contract CallNoticeBatchWireTest is CrossChainTest {
 
     function _createBoth() internal {
         vm.prank(address(bnbRouter));
-        intex.openSeries(OpenSeriesLib.params(EMISSION_DAY, 10_000, 0));
-        IIntexNFT1155.OpenSeriesParams memory eur = OpenSeriesLib.params(EMISSION_DAY, 10_000, 0);
+        intex.openSeries(OpenSeriesLib.params(EMISSION_DAY, 10_000, 1 days));
+        IIntexNFT1155.OpenSeriesParams memory eur = OpenSeriesLib.params(EMISSION_DAY, 10_000, 1 days);
         eur.seriesId = EUR_SERIES;
         vm.prank(address(bnbRouter));
         intex.openSeries(eur);
@@ -76,7 +76,7 @@ contract CallNoticeBatchWireTest is CrossChainTest {
     /// @notice One series missing on the target must not cost the rest of its batch.
     function test_aMissingSeriesParksAloneWhileTheRestApply() public {
         vm.prank(address(bnbRouter));
-        intex.openSeries(OpenSeriesLib.params(EMISSION_DAY, 10_000, 0));
+        intex.openSeries(OpenSeriesLib.params(EMISSION_DAY, 10_000, 1 days));
 
         _deliver(
             OUTBE_CHAIN_ID,

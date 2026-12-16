@@ -63,7 +63,6 @@ fn record_on(handle: &StorageHandle<'_>, series_id: SeriesId, emission_day: Emis
                 call_window_seconds: 1,
                 call_threshold_seconds: 1,
                 call_notice_period_seconds: 1,
-                transit_margin_seconds: 0,
             },
             issued_at: CALLED_AT,
             issuance_currency: 840,
