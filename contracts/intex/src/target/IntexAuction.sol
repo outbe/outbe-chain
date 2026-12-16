@@ -309,10 +309,6 @@ contract IntexAuction is
             revert IntexAuctionBidAlreadyCommitted();
         }
 
-        if ($.auctionRunningCounts[emissionDay].committedBidsCount >= BridgeMsgCodec.MAX_BIDS_PER_DAY) {
-            revert IntexAuctionBidCapacityReached(emissionDay);
-        }
-
         $.committedIntexAuctionBidsByHash[emissionDay][msg.sender] = commitHash;
         $.auctionRunningCounts[emissionDay].committedBidsCount += 1;
 
@@ -373,6 +369,9 @@ contract IntexAuction is
         // the first reveal frees the commit slot.
         if ($.revealedBidIndex[emissionDay][msg.sender] != 0) revert IntexAuctionBidAlreadyRevealed();
         if (committedHash == bytes32(0)) revert IntexAuctionBidNotFound();
+        if ($.auctionRunningCounts[emissionDay].revealedBidsCount >= BridgeMsgCodec.MAX_BIDS_PER_DAY) {
+            revert IntexAuctionBidCapacityReached(emissionDay);
+        }
         if (quantity == 0 || bidRate == 0) revert ZeroValue("quantity/bidRate");
         if (quantity < a.params.minBidQuantity) revert IntexAuctionBidBelowMinBidQuantity();
         if (bidRate < a.params.minBidRate) revert IntexAuctionBidBelowMinBidRate();
@@ -460,8 +459,9 @@ contract IntexAuction is
 
         // A bond that outlives its reveal window belongs to a no-reveal. It waits until the end of
         // the penalty window anchored at the (possibly snapped-forward) `revealEnd`. A canceled
-        // day has no reveal to miss.
-        if (a.dayState != IIntexAuction.DayState.Canceled) {
+        // day or a full day has no remaining opportunity to reveal.
+        bool full = $.auctionRunningCounts[emissionDay].revealedBidsCount >= BridgeMsgCodec.MAX_BIDS_PER_DAY;
+        if (a.dayState != IIntexAuction.DayState.Canceled && !full) {
             uint32 unlockableAt = a.schedule.revealEnd + UNREVEALED_BOND_LOCK_PERIOD;
             if (uint32(block.timestamp) < unlockableAt) {
                 revert IntexAuctionBidBondNotYetUnlockable(unlockableAt, uint32(block.timestamp));

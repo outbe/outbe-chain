@@ -106,7 +106,7 @@ library BridgeMsgCodec {
     ///      headroom, and the outbound encoder already rejects anything larger.
     uint256 internal constant MAX_BIDS_PAGE = MAX_PAYLOAD_ARRAY_LEN;
 
-    /// @dev Reserve one slot per commit so every bidder can reveal within the Desis page bitmap.
+    /// @dev Only revealed bids consume slots in the Desis page bitmap.
     uint256 internal constant MAX_BIDS_PER_DAY = MAX_PAGES * MAX_BIDS_PAGE;
 
     /// @notice Body decoded with an unsupported `bodyVersion` byte.
