@@ -37,14 +37,15 @@ concurrency:
 # `container.image` does not accept the `env` context, so the digest is repeated
 # per job rather than defined once here.
 
-# Lightweight checks run on GitHub-hosted runners; Rust compilation and
-# coverage stay on the on-premise pool. Containers preserve the pinned tools.
+# Lightweight checks run on dedicated self-hosted `ci-light` slots; Rust
+# compilation and coverage run on `ci-heavy`. Containers preserve pinned tools.
 jobs:
   fmt:
     name: fmt
-    runs-on: ubuntu-24.04
+    runs-on: ci-light
     container:
       image: ghcr.io/outbe/project-toolchain-ci@sha256:53a15e0f8121aaae68bcf2eac3bbf09554f730d59de01fc41fb3d14be99f7a0e
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-mise
@@ -54,7 +55,7 @@ jobs:
   clippy:
     name: clippy
     if: github.event_name == 'push' || !github.event.pull_request.draft
-    runs-on: testnet-release-sgx
+    runs-on: ci-heavy
     container:
       image: ghcr.io/outbe/project-toolchain-ci@sha256:53a15e0f8121aaae68bcf2eac3bbf09554f730d59de01fc41fb3d14be99f7a0e
       volumes:
@@ -93,8 +94,13 @@ jobs:
           touch "$cache_dir/.last-used"
           test ! -e "$GITHUB_WORKSPACE/target"
           ln -s "$cache_dir/target" "$GITHUB_WORKSPACE/target"
-          printf 'CARGO_HOME=%s\nCARGO_TARGET_DIR=%s\n' \
-            "$cache_dir/cargo" "$GITHUB_WORKSPACE/target" >> "$GITHUB_ENV"
+          cpus="$(nproc)"
+          build_jobs="$(( (cpus - 2) / 2 ))"
+          if (( build_jobs < 2 )); then
+            build_jobs=2
+          fi
+          printf 'CARGO_HOME=%s\nCARGO_TARGET_DIR=%s\nCARGO_BUILD_JOBS=%s\n' \
+            "$cache_dir/cargo" "$GITHUB_WORKSPACE/target" "$build_jobs" >> "$GITHUB_ENV"
       # The image always carries /usr/include/sgx_dcap_quoteverify.h, so
       # `mise run lint` also runs its native-dcap clippy pass. On the host that
       # header was only present when something else had installed the Intel
@@ -112,7 +118,7 @@ jobs:
   test:
     name: test
     if: github.event_name == 'push' || !github.event.pull_request.draft
-    runs-on: testnet-release-sgx
+    runs-on: ci-heavy
     container:
       image: ghcr.io/outbe/project-toolchain-ci@sha256:53a15e0f8121aaae68bcf2eac3bbf09554f730d59de01fc41fb3d14be99f7a0e
       volumes:
@@ -152,8 +158,13 @@ jobs:
           touch "$cache_dir/.last-used"
           test ! -e "$GITHUB_WORKSPACE/target"
           ln -s "$cache_dir/target" "$GITHUB_WORKSPACE/target"
-          printf 'CARGO_HOME=%s\nCARGO_TARGET_DIR=%s\n' \
-            "$cache_dir/cargo" "$GITHUB_WORKSPACE/target" >> "$GITHUB_ENV"
+          cpus="$(nproc)"
+          build_jobs="$(( (cpus - 2) / 2 ))"
+          if (( build_jobs < 2 )); then
+            build_jobs=2
+          fi
+          printf 'CARGO_HOME=%s\nCARGO_TARGET_DIR=%s\nCARGO_BUILD_JOBS=%s\n' \
+            "$cache_dir/cargo" "$GITHUB_WORKSPACE/target" "$build_jobs" >> "$GITHUB_ENV"
       - name: Trust the container checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Install LLVM coverage tools
@@ -186,7 +197,7 @@ jobs:
   no-test-deps:
     name: no-test-deps
     if: github.event_name == 'push' || !github.event.pull_request.draft
-    runs-on: ubuntu-24.04
+    runs-on: ci-light
     container:
       image: ghcr.io/outbe/project-toolchain-ci@sha256:53a15e0f8121aaae68bcf2eac3bbf09554f730d59de01fc41fb3d14be99f7a0e
     timeout-minutes: 10
@@ -289,7 +300,7 @@ jobs:
   deny:
     name: cargo deny
     if: github.event_name == 'push' || !github.event.pull_request.draft
-    runs-on: ubuntu-24.04
+    runs-on: ci-light
     container:
       image: ghcr.io/outbe/project-toolchain-ci@sha256:53a15e0f8121aaae68bcf2eac3bbf09554f730d59de01fc41fb3d14be99f7a0e
     timeout-minutes: 15
@@ -311,7 +322,7 @@ jobs:
   machete:
     name: cargo machete
     if: github.event_name == 'push' || !github.event.pull_request.draft
-    runs-on: ubuntu-24.04
+    runs-on: ci-light
     container:
       image: ghcr.io/outbe/project-toolchain-ci@sha256:53a15e0f8121aaae68bcf2eac3bbf09554f730d59de01fc41fb3d14be99f7a0e
     timeout-minutes: 10
@@ -325,7 +336,7 @@ jobs:
   miri:
     name: cargo miri
     if: contains(github.event.head_commit.message, '[miri]')
-    runs-on: testnet-release-sgx
+    runs-on: ci-heavy
     container:
       image: ghcr.io/outbe/project-toolchain-ci@sha256:53a15e0f8121aaae68bcf2eac3bbf09554f730d59de01fc41fb3d14be99f7a0e
     timeout-minutes: 60
@@ -350,7 +361,7 @@ jobs:
 
   ci-success:
     name: ci success
-    runs-on: ubuntu-24.04
+    runs-on: ci-light
     if: always()
     needs:
       - fmt
@@ -362,6 +373,15 @@ jobs:
       - miri
     timeout-minutes: 5
     steps:
+      - name: Expose python3 as python on self-hosted runners
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v python >/dev/null 2>&1; then
+            mkdir -p "${RUNNER_TEMP}/python-bin"
+            ln -sf "$(command -v python3)" "${RUNNER_TEMP}/python-bin/python"
+            echo "${RUNNER_TEMP}/python-bin" >> "${GITHUB_PATH}"
+          fi
       - name: Decide whether all jobs succeeded or failed
         uses: re-actors/alls-green@release/v1
         with:
@@ -377,7 +397,7 @@ jobs:
   preview-version:
     name: preview next version
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
-    runs-on: ubuntu-24.04
+    runs-on: ci-light
     env:
       GITHUB_TOKEN: ${{ github.token }}
     container:
@@ -420,7 +440,7 @@ jobs:
     name: bump version & tag
     needs: [ci-success]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, 'chore(version):')
-    runs-on: ubuntu-24.04
+    runs-on: ci-light
     container:
       image: ghcr.io/outbe/project-toolchain-ci@sha256:53a15e0f8121aaae68bcf2eac3bbf09554f730d59de01fc41fb3d14be99f7a0e
     timeout-minutes: 10

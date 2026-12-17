@@ -23,7 +23,9 @@ concurrency:
 jobs:
   smells:
     name: qlty smells
-    runs-on: ubuntu-24.04
+    runs-on: ci-light
+    container:
+      image: ghcr.io/outbe/project-toolchain-ci@sha256:53a15e0f8121aaae68bcf2eac3bbf09554f730d59de01fc41fb3d14be99f7a0e
     timeout-minutes: 20
     permissions:
       contents: read
@@ -35,6 +37,9 @@ jobs:
           # qlty compares against the base branch, so the job needs its history.
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Trust the container checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - uses: qltysh/qlty-action/install@c9b09987143d1e4ac955f4803c7bea742102feb5 # v2.4.0
 
