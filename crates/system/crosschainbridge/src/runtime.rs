@@ -47,8 +47,9 @@ impl<'a> CrosschainBridgeContract<'a> {
         })
     }
 
-    /// Runs `calls` on `domain` through the Interchain Account. The owner
-    /// balance pays the dispatch fee for `gas_limit` destination gas.
+    /// Runs `calls` on `domain` through the Interchain Account, with `gas_limit`
+    /// destination gas. The router quotes no fee for this address. A fee that is
+    /// not zero needs the owner balance, which nothing tops up.
     pub fn call_remote(&mut self, domain: u32, calls: &[Call], gas_limit: U256) -> Result<B256> {
         self.require_remote(domain)?;
         if calls.is_empty() {
@@ -59,17 +60,6 @@ impl<'a> CrosschainBridgeContract<'a> {
         }
         let storage = self.storage.clone();
         storage.with_checkpoint(|| self.dispatch(domain, calls, gas_limit))
-    }
-
-    /// Records a top-up. The payable route credits the value itself.
-    pub fn fund(&mut self, from: Address, amount: U256) -> Result<()> {
-        if amount.is_zero() {
-            return Err(CrosschainBridgeError::ZeroFund.into());
-        }
-        self.emit(ICrosschainBridge::RemoteCallFeeAdded {
-            from,
-            amountMinor: amount,
-        })
     }
 
     fn dispatch(&mut self, domain: u32, calls: &[Call], gas_limit: U256) -> Result<B256> {

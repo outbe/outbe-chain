@@ -5,9 +5,9 @@
 //! contracts: on Outbe directly, on every other chain through its Interchain
 //! Account.
 //!
-//! - `runtime` runs the owner calls (`call_local`, `call_remote`) and pays
-//!   remote dispatch fees from the address balance. `fund` adds value
-//!   to that balance.
+//! - `runtime` runs the owner calls (`call_local`, `call_remote`). A remote
+//!   call pays no dispatch fee: the HyperlaneRelay of Outbe asks none for the
+//!   Interchain Account router, and only this address sends through it.
 //! - Node code makes the owner calls through `outbe_system_common::crosschain_bridge`:
 //!   the HyperlaneController (`0x...EE14`) for its ISM rotation, bootstrap and
 //!   Hyperlane chain votes, Update for an approved `upgradeContracts` proposal,

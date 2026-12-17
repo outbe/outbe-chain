@@ -8,6 +8,6 @@ permissions: {}
 jobs:
   separator:
     if: ${{ false }}
-    runs-on: ubuntu-latest
+    runs-on: ci-light
     steps:
       - run: true

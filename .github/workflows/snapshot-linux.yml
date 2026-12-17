@@ -24,15 +24,10 @@ concurrency:
 
 jobs:
   snapshot-linux:
-    runs-on: ubuntu-24.04
+    runs-on: ci-heavy
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
-      # These are preinstalled SDKs in the disposable hosted runner, not repo data.
-      - name: Make room for the pinned Rust toolchain container
-        run: |
-          sudo rm -rf /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
       - name: Restore circuit compilers and mise metadata
         uses: actions/cache@v4
         with:
