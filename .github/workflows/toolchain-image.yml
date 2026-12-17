@@ -61,7 +61,7 @@ jobs:
   verify-pull-request:
     name: verify toolchain on pull request
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ci-heavy
     timeout-minutes: 90
     permissions:
       contents: read
@@ -69,19 +69,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          path: ${{ env.TOOLCHAIN_CHECKOUT }}
 
       - name: Verify the toolchain recipe against the version pin
-        run: |
-          set -euo pipefail
-          curl -fsSL --proto '=https' --tlsv1.2 \
-            https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init \
-            -o /tmp/rustup-init
-          chmod 0755 /tmp/rustup-init
-          /tmp/rustup-init -y --default-toolchain none --profile minimal
-          export PATH="${HOME}/.cargo/bin:${PATH}"
-          cargo xtask release toolchain verify-repo
+        working-directory: ${{ env.TOOLCHAIN_CHECKOUT }}
+        run: cargo xtask release toolchain verify-repo
 
       - name: Build the CI stage without publishing
+        working-directory: ${{ env.TOOLCHAIN_CHECKOUT }}
         run: |
           set -euo pipefail
           docker build --platform linux/amd64 --target ci \
@@ -92,7 +87,7 @@ jobs:
     if: github.event_name != 'pull_request'
     # Keep the toolchain image build on the on-premise pool. It has no
     # dependency on the image it produces, so there is no bootstrap cycle.
-    runs-on: testnet-release-sgx
+    runs-on: ci-heavy
     timeout-minutes: 90
     permissions:
       contents: read
