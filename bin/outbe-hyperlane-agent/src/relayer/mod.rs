@@ -24,13 +24,13 @@ use eyre::Result;
 use futures::stream::{self, Stream, StreamExt};
 use tracing::{debug, error, info, warn};
 
-use crate::abi::{IHyperlaneController, IValidatorSet};
+use crate::abi::{IHyperlaneRelay, IValidatorSet};
 use crate::client::eth_call;
 use crate::errors::RelayError;
 use crate::http::health::ValidatorHealth;
 use crate::store::{RelayRow, Store};
 use crate::sync::{finalized_block, Origin};
-use crate::validator::liveness::{HYPERLANE_CONTROLLER_ADDRESS, VALIDATOR_SET_ADDRESS};
+use crate::validator::liveness::VALIDATOR_SET_ADDRESS;
 use crate::validator::signer::DomainSigner;
 
 use deliver::{
@@ -68,8 +68,7 @@ struct Round<'a> {
     now: u64,
     /// The active validators: they give the delivery order.
     active: &'a [Address],
-    /// The sender whose messages need no payment: the ICA router of Outbe
-    /// sends the messages of the controller.
+    /// Sender exempt from payment on this origin chain.
     free_sender: Option<B256>,
 }
 
@@ -199,7 +198,9 @@ impl Relayer {
             let round = &Round {
                 now,
                 active: &active,
-                free_sender: self.free_sender(&chain).await?,
+                free_sender: Self::free_sender(&chain)
+                    .await
+                    .inspect_err(|_| chain.rotate())?,
             };
             // The looks run at the same time: the reads of one message do
             // not delay the next one. The results come back in the queue
@@ -415,21 +416,20 @@ impl Relayer {
         }
     }
 
-    /// The sender whose messages from `origin` need no payment: the ICA
-    /// router of Outbe. It sends the messages of the controller.
-    async fn free_sender(&self, origin: &Chain) -> Result<Option<B256>> {
-        if !origin.outbe {
+    /// Read the origin relay once per round, including on external chains.
+    async fn free_sender(origin: &Chain) -> Result<Option<B256>> {
+        let Some(relay) = origin.relay else {
             return Ok(None);
-        }
-        let call = IHyperlaneController::icaRouterCall {}.abi_encode();
+        };
         let out = eth_call(
-            &self.outbe,
-            HYPERLANE_CONTROLLER_ADDRESS,
-            call,
+            origin.provider(),
+            relay,
+            IHyperlaneRelay::FREE_SENDERCall {}.abi_encode(),
             BlockId::latest(),
-        );
-        let router = IHyperlaneController::icaRouterCall::abi_decode_returns(&out.await?)?;
-        Ok(Some(router.into_word()))
+        )
+        .await?;
+        let sender = IHyperlaneRelay::FREE_SENDERCall::abi_decode_returns(&out)?;
+        Ok((!sender.is_zero()).then_some(sender.into_word()))
     }
 
     /// The destination gas that the sender of the message at `index` paid to

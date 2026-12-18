@@ -3,7 +3,7 @@ use alloy_sol_types::SolEvent;
 use serde_json::{json, Value};
 
 use super::*;
-use crate::abi::{IHyperlaneRelay, IInterchainGasPaymaster, IMailbox, IPostDispatchHook};
+use crate::abi::{IInterchainGasPaymaster, IMailbox, IPostDispatchHook};
 use crate::store::Leaf;
 use crate::sync::connect;
 use crate::sync::tests::{receipt_json, serve_json_rpc};
@@ -11,10 +11,14 @@ use crate::sync::tests::{receipt_json, serve_json_rpc};
 const MAILBOX: Address = Address::repeat_byte(0xb2);
 
 fn raw(origin: u32, nonce: u32) -> Vec<u8> {
+    raw_from(origin, nonce, Address::repeat_byte(0xaa))
+}
+
+fn raw_from(origin: u32, nonce: u32, sender: Address) -> Vec<u8> {
     let mut raw = vec![3u8];
     raw.extend_from_slice(&nonce.to_be_bytes());
     raw.extend_from_slice(&origin.to_be_bytes());
-    raw.extend_from_slice(&[0xaa; 32]);
+    raw.extend_from_slice(sender.into_word().as_slice());
     raw.extend_from_slice(&97u32.to_be_bytes());
     raw.extend_from_slice(&[0xbb; 32]);
     raw.extend_from_slice(b"body");
@@ -149,6 +153,7 @@ const VA: Address = Address::repeat_byte(0xa1);
 const MAILBOX_97: Address = Address::repeat_byte(0xb9);
 const ISM: Address = Address::repeat_byte(0x15);
 const IGP: Address = Address::repeat_byte(0x19);
+const ORIGIN_RELAY: Address = Address::repeat_byte(0x1d);
 const RELAY: Address = Address::repeat_byte(0x1e);
 const V: Address = Address::repeat_byte(0x77);
 const W: Address = Address::repeat_byte(0x78);
@@ -160,6 +165,7 @@ struct Seen {
     estimate: Option<Bytes>,
     sent: u32,
     delivered: bool,
+    free_sender: Address,
     /// The destination gas of the `GasPayment` log of each message. 0: the
     /// IGP has no log.
     paid: u64,
@@ -247,6 +253,9 @@ async fn chains_rpc(
                 let selector: [u8; 4] = data[..4].try_into().unwrap();
                 let out = match (to, selector) {
                     (VALIDATOR_SET_ADDRESS, _) => vec![V, W].abi_encode(),
+                    (ORIGIN_RELAY, IHyperlaneRelay::FREE_SENDERCall::SELECTOR) => {
+                        seen.free_sender.abi_encode()
+                    }
                     // The IGP is the required hook of the origin Mailbox.
                     (MAILBOX, IMailbox::requiredHookCall::SELECTOR) => IGP.abi_encode(),
                     (MAILBOX, IMailbox::defaultHookCall::SELECTOR) => IGP.abi_encode(),
@@ -300,6 +309,16 @@ async fn bucket(key: &alloy_signer_local::PrivateKeySigner, want: &Want) -> Stri
 
 #[tokio::test]
 async fn a_message_goes_from_the_leaf_to_a_final_delivery() {
+    // The gas estimate of the mock is 100,000: one half is paid.
+    relay_delivery(Address::ZERO, 50_000).await;
+}
+
+#[tokio::test]
+async fn only_the_external_relays_free_sender_can_skip_payment() {
+    relay_delivery(Address::repeat_byte(0xaa), 0).await;
+}
+
+async fn relay_delivery(free_sender: Address, paid: u64) {
     use alloy_signer_local::PrivateKeySigner;
 
     use crate::config::ReorgPeriod;
@@ -322,13 +341,13 @@ async fn a_message_goes_from_the_leaf_to_a_final_delivery() {
         vec!["s3+http://127.0.0.1:1/b/5".to_owned()],
         vec![bucket(&keys[2], &want).await],
     ];
-    // The gas estimate of the mock is 100,000: one half is paid.
     let seen = Arc::new(std::sync::Mutex::new(Seen {
-        paid: 50_000,
+        free_sender,
+        paid,
         ..Seen::default()
     }));
     let other_message = raw(5, 1);
-    let unpaid_message = raw(5, 2);
+    let unpaid_message = raw_from(5, 2, Address::repeat_byte(0xab));
     let logs = json!([
         log(&message, 10),
         log(&other_message, 11),
@@ -350,8 +369,8 @@ async fn a_message_goes_from_the_leaf_to_a_final_delivery() {
         mailbox,
         start_block: 1,
     };
-    // The chains with the controller ISM `ism` and the HyperlaneRelay `relay`.
-    let chains_with = |ism, relay| {
+    // A separate origin relay makes a lookup on the destination fail the test.
+    let chains_with = |ism, relay: Option<Address>| {
         let chains = Chains::default();
         for (domain, mailbox) in [(5, MAILBOX), (97, MAILBOX_97)] {
             let mut chain = Chain::new(
@@ -361,7 +380,11 @@ async fn a_message_goes_from_the_leaf_to_a_final_delivery() {
                 ism,
                 false,
             );
-            chain.relay = relay;
+            chain.relay = if domain == 5 {
+                relay.map(|_| ORIGIN_RELAY)
+            } else {
+                relay
+            };
             chains.insert(Arc::new(chain));
         }
         chains

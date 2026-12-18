@@ -121,6 +121,9 @@ interface IHyperlaneRelay {
     /// @dev `relayer` tried to deliver the message `id`, and the Mailbox call reverted.
     event Failed(bytes32 indexed id, address indexed relayer);
 
+    /// @dev Origin sender exempt from IGP payment. Zero disables the exemption.
+    function FREE_SENDER() external view returns (address);
+
     /// @dev Delivers `messages` to the Mailbox, each one with its `metadata`.
     function deliver(bytes[] calldata metadata, bytes[] calldata messages) external;
 }

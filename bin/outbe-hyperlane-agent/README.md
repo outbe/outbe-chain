@@ -455,7 +455,7 @@ When the first relayer works, the others send nothing.
 | Storage locations | Only `s3+http://` and `s3+https://` locations. Only status 200 is an object. No redirect, a 10 second timeout, a 50 KiB body. An ISM validator chooses its location: the relayer does not refuse a private address. |
 | Largest delivery | 3,000,000 gas. `H` pays each delivery, and `H` also pays the liveness transactions. |
 | ISM limits | At most 13 ISMs in a row. The validator set must have 1 to 50 validators and a threshold above 0. |
-| Payment | The relayer delivers a message only when its sender paid the IGP of the origin chain for one half of the gas of the delivery or more. It drops a message with a smaller payment. The messages of the ICA router of Outbe need no payment. |
+| Payment | The relayer delivers a message only when its sender paid the IGP of the origin chain for one half of the gas of the delivery or more. It drops a message with a smaller payment. The origin chain’s `HyperlaneRelay.FREE_SENDER` is exempt. A zero address disables this exemption. |
 
 ## Limits
 
