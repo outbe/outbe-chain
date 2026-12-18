@@ -3,6 +3,7 @@ pragma solidity 0.8.30;
 
 import {ReferenceCurrencyPriceLib} from "./utils/ReferenceCurrencyPriceLib.sol";
 import {Test} from "forge-std/Test.sol";
+import {StdStorage, stdStorage} from "forge-std/StdStorage.sol";
 import {BridgeMsgCodec} from "@contracts/shared/libs/BridgeMsgCodec.sol";
 import {IERC6909} from "@openzeppelin/contracts/interfaces/IERC6909.sol";
 import {IntexAuction} from "@contracts/target/IntexAuction.sol";
@@ -18,6 +19,8 @@ import {MockWCOEN} from "@test-mocks/MockWCOEN.sol";
 ///      - reveal/cancel return it.
 ///      - a commit with no reveal waits for the full `UNREVEALED_BOND_LOCK_PERIOD`.
 contract IntexAuctionBondTest is Test {
+    using stdStorage for StdStorage;
+
     uint16 internal constant ISSUANCE_CCY = 840;
     uint16 internal constant REFERENCE_CCY = 840;
 
@@ -127,6 +130,56 @@ contract IntexAuctionBondTest is Test {
     }
 
     // --- commitIntexAuctionBid ---
+
+    function test_RevealCapacityDoesNotReserveCommitSlotsOrPenalizeOverflow() public {
+        uint256 capacity = BridgeMsgCodec.MAX_BIDS_PER_DAY;
+        assertEq(capacity, 16_384);
+        stdstore.enable_packed_slots()
+            .target(address(auction))
+            .sig(auction.auctionRunningCounts.selector)
+            .with_key(uint256(emissionDay))
+            .depth(0)
+            .checked_write(capacity);
+        _commit();
+        _enterRevealStage();
+        stdstore.enable_packed_slots()
+            .target(address(auction))
+            .sig(auction.auctionRunningCounts.selector)
+            .with_key(uint256(emissionDay))
+            .depth(1)
+            .checked_write(capacity);
+        bytes memory signature = _signature();
+        vm.expectRevert(abi.encodeWithSelector(IIntexAuction.IntexAuctionBidCapacityReached.selector, emissionDay));
+        vm.prank(iba1);
+        auction.revealIntexAuctionBid(
+            emissionDay, QTY, RATE, ISSUANCE_CCY, REFERENCE_CCY, uint64(block.chainid), signature
+        );
+        (uint32 committed, uint32 revealed) = auction.auctionRunningCounts(emissionDay);
+        assertEq(committed, capacity + 1);
+        assertEq(revealed, capacity);
+        assertEq(auction.committedIntexAuctionBidsByHash(emissionDay, iba1), keccak256(signature));
+        assertEq(escrow.getIntexAuctionBidLock(emissionDay, iba1).lockedAmount, 0);
+        assertEq(escrow.getIntexAuctionBidBond(emissionDay, iba1).amount, BOND);
+        auction.unlockIntexAuctionBidBond(emissionDay, iba1);
+        assertEq(paymentToken.balanceOf(iba1), 1000e18);
+    }
+
+    function test_LastRevealFits() public {
+        _commit();
+        _enterRevealStage();
+        stdstore.enable_packed_slots()
+            .target(address(auction))
+            .sig(auction.auctionRunningCounts.selector)
+            .with_key(uint256(emissionDay))
+            .depth(1)
+            .checked_write(BridgeMsgCodec.MAX_BIDS_PER_DAY - 1);
+        vm.prank(iba1);
+        auction.revealIntexAuctionBid(
+            emissionDay, QTY, RATE, ISSUANCE_CCY, REFERENCE_CCY, uint64(block.chainid), _signature()
+        );
+        (, uint32 revealed) = auction.auctionRunningCounts(emissionDay);
+        assertEq(revealed, BridgeMsgCodec.MAX_BIDS_PER_DAY);
+    }
 
     function test_CommitBid_TakesBond() public {
         _commit();

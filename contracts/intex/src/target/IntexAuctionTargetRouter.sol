@@ -50,9 +50,6 @@ contract IntexAuctionTargetRouter is
 
     error InvalidDesisResponse();
 
-    /// @notice Max BIDS_BATCH count per day's relay. The receiver's 256-bit arrival mask bounds it.
-    uint16 internal constant MAX_BIDS_PAGES = 256;
-
     /// @notice Destination chainId of Outbe. It is the sole peer for every outbound send and the
     ///         only accepted source.
     uint32 public immutable OUTBE_CHAIN_ID;
@@ -293,11 +290,11 @@ contract IntexAuctionTargetRouter is
         uint256 bidsCount = INTEX_AUCTION.revealedIntexAuctionBidsCount(emissionDay);
         uint16 totalPages = progress.totalPages;
         if (totalPages == 0) {
-            uint256 maxPage = BridgeMsgCodec.MAX_PAYLOAD_ARRAY_LEN;
+            uint256 maxPage = BridgeMsgCodec.MAX_BIDS_PAGE;
             totalPages = bidsCount == 0 ? 1 : SafeCast.toUint16((bidsCount + maxPage - 1) / maxPage);
             // The receiver tracks page arrival in a 256-bit mask, so it rejects any relay with
             // more than 256 pages. Fail here instead of sending a doomed relay it drops page by page.
-            if (totalPages > MAX_BIDS_PAGES) revert TooManyIntexAuctionBidsPages(emissionDay, totalPages);
+            if (totalPages > BridgeMsgCodec.MAX_PAGES) revert TooManyIntexAuctionBidsPages(emissionDay, totalPages);
             progress.totalPages = totalPages;
         }
 
@@ -328,7 +325,7 @@ contract IntexAuctionTargetRouter is
 
     /// @dev Read and send one chunk: pull from the auction only the bids it carries.
     function _sendBidsPage(uint32 emissionDay, uint16 pageIndex, uint16 totalPages, uint256 bidsCount) private {
-        uint256 maxPage = BridgeMsgCodec.MAX_PAYLOAD_ARRAY_LEN;
+        uint256 maxPage = BridgeMsgCodec.MAX_BIDS_PAGE;
         uint256 offset = uint256(pageIndex) * maxPage;
         uint256 pageLen = bidsCount > offset ? bidsCount - offset : 0;
         if (pageLen > maxPage) pageLen = maxPage;

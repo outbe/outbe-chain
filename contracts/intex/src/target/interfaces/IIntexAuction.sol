@@ -186,6 +186,8 @@ interface IIntexAuction {
     error StageRequired(AuctionStage requiredStage, AuctionStage currentStage);
     /// @notice Commit already registered for this bidder in this auction.
     error IntexAuctionBidAlreadyCommitted();
+    /// @notice All reveal slots for this day on this chain are full.
+    error IntexAuctionBidCapacityReached(uint32 emissionDay);
     /// @notice Commit not found for this bidder in this auction.
     error IntexAuctionBidNotFound();
     /// @notice Bid already revealed for this bidder in this auction.

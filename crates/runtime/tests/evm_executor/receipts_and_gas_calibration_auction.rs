@@ -38,7 +38,7 @@ fn calibration_populated_auction_handlers() {
 }
 
 #[test]
-fn oversized_clearing_defers_atomically_and_deterministically_without_blocking_user() {
+fn large_clearing_completes_deterministically_without_blocking_user() {
     let first = populated_auction(128);
     let second = populated_auction(128);
     assert_eq!(
@@ -396,7 +396,7 @@ fn due_auctions(steps: &[DueStep]) -> (u64, Vec<Log>) {
 }
 
 /// The steps that send nothing stay inside the Desis base bound, and one run moves all four days
-/// that are due at 00:00 inside the `advance_auctions` budget.
+/// that are due at 00:00 under the system transaction meter.
 #[test]
 fn calibration_four_due_auctions_at_midnight() {
     use outbe_desis::constants::ADVANCE_DAY_BASE_GAS;
@@ -413,7 +413,8 @@ fn calibration_four_due_auctions_at_midnight() {
         .find(|spec| spec.id == outbe_cycle::tasks::TaskId::AdvanceAuctions.as_u32())
         .unwrap()
         .work_budget_gas();
-    assert!(gross <= budget, "gross={gross}, budget={budget}");
+    assert_eq!(budget, None);
+    assert!(gross < outbe_primitives::system_tx::SYSTEM_TX_ARTIFACT_GAS_LIMIT);
     let created = logs
         .iter()
         .filter(|log| {
@@ -651,21 +652,16 @@ fn calibration_desis_cleanup_max_page_and_four_headers() {
     }
 }
 
-/// The delivery of the last bids at both caps: 1,024 bids on 16 chains in 8 currency pairs, every
-/// bid winning, metered as in production.
+/// A marker completes intake for all 16 chains without charging the relayer for clearing.
 #[test]
-fn the_last_bids_delivery_at_the_event_caps_fits_in_20m_gas() {
+fn the_last_bids_delivery_only_records_the_marker() {
     use outbe_evm::gas::SubcallGasMeter;
     use outbe_evm::storage::CtxStorageProvider;
     const ISSUANCE: [u64; 8] = [840, 978, 826, 392, 756, 124, 36, 156];
     let proposer = test_evm_signer().address();
     let timestamp = GENESIS + SECONDS_PER_DAY + 60;
-    let bids = outbe_desis::constants::EVENT_CLEARING_MAX_BIDS;
+    let bids = 1_024u32;
     let chains = u32::try_from(outbe_desis::constants::MAX_TARGET_CHAINS).unwrap();
-    assert_eq!(
-        outbe_desis::constants::EVENT_CLEARING_MAX_PAIRS,
-        ISSUANCE.len()
-    );
     let batches = u16::try_from(bids / 64 / chains).unwrap();
     let day = EmissionDate::new(20240101);
     let mut state =
@@ -732,10 +728,11 @@ fn the_last_bids_delivery_at_the_event_caps_fits_in_20m_gas() {
         let auction = outbe_desis::DesisContract::new(storage);
         assert_eq!(
             auction.auction_stage.read(&day).unwrap(),
-            outbe_desis::AuctionStage::Completed as u8
+            outbe_desis::AuctionStage::CollectingBids as u8
         );
-        assert_eq!(auction.last_clearing_issued_count.read().unwrap(), bids);
-        eprintln!("EVENT CAPS delivery gross={cost}");
-        assert!(cost <= 20_000_000, "delivery gross {cost}");
+        let last = outbe_desis::DesisContract::chain_key(day, chains);
+        assert_eq!(auction.bids_completed.read(&last).unwrap(), 1);
+        assert_eq!(auction.last_clearing_issued_count.read().unwrap(), 0);
+        assert!(cost < 1_000_000, "marker delivery gross {cost}");
     });
 }

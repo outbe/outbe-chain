@@ -40,9 +40,9 @@ pub struct TaskSpec {
     /// Slot length in seconds. `period_seconds = 86_400` => daily.
     /// [`Self::new`] rejects zero. Callers read the value through [`Self::period_seconds`].
     period_seconds: u64,
-    /// Nonzero gross handler allowance, in the enclosing meter's `u64` gas units.
+    /// Optional local allowance in gas units. Auction tasks share the enclosing meter.
     /// Private so all values pass the constructor's configuration validation.
-    work_budget_gas: u64,
+    work_budget_gas: Option<u64>,
     /// First schedule anchor, in seconds after unix epoch zero.
     /// A value greater than or equal to the period stays valid.
     /// `period_seconds = 86_400, start_offset_seconds = 0` => UTC
@@ -121,10 +121,26 @@ impl TaskSpec {
         work_budget_gas: u64,
         handler: TaskHandler,
     ) -> core::result::Result<Self, CycleError> {
+        Self::build(
+            id,
+            label,
+            (period_seconds, start_offset_seconds),
+            Some(work_budget_gas),
+            handler,
+        )
+    }
+
+    const fn build(
+        id: u32,
+        label: &'static str,
+        (period_seconds, start_offset_seconds): (u64, u64),
+        work_budget_gas: Option<u64>,
+        handler: TaskHandler,
+    ) -> core::result::Result<Self, CycleError> {
         if period_seconds == 0 {
             return Err(CycleError::ZeroTaskPeriod);
         }
-        if work_budget_gas == 0 {
+        if let Some(0) = work_budget_gas {
             return Err(CycleError::ZeroTaskWorkBudget);
         }
         Ok(Self {
@@ -146,8 +162,8 @@ impl TaskSpec {
         self.period_seconds
     }
 
-    /// Gross handler gas allowance. The value is greater than zero.
-    pub const fn work_budget_gas(self) -> u64 {
+    /// Local gas allowance, or `None` for a task metered only by its system transaction.
+    pub const fn work_budget_gas(self) -> Option<u64> {
         self.work_budget_gas
     }
 }
@@ -199,6 +215,28 @@ pub const PROCESS_EMISSION_DAY_PERIOD_SECONDS: u64 = 3_600;
 /// start.
 pub const PROCESS_EMISSION_DAY_START_OFFSET_SECONDS: u64 = 1;
 
+/// Share the system transaction meter and process accumulated days in one sweep.
+const fn auction_task(
+    id: TaskId,
+    label: &'static str,
+    offset: u64,
+    handler: TaskHandler,
+    depends_on: &'static [TaskId],
+) -> core::result::Result<TaskSpec, CycleError> {
+    let mut spec = const_spec!(TaskSpec::build(
+        id.as_u32(),
+        label,
+        (AUCTION_TICK_PERIOD_SECONDS, offset),
+        None,
+        handler,
+    ));
+    spec.requires_accounting_window = matches!(id, TaskId::AdvanceAuctions);
+    spec.coalesces_backlog = true;
+    spec.isolates_panic = true;
+    spec.depends_on = depends_on;
+    Ok(spec)
+}
+
 /// Active task table in permanent numeric-id order.
 /// The dispatcher walks this array in order inside one block.
 /// A handler revert records the slot and continues the walk.
@@ -213,7 +251,7 @@ pub const PROCESS_EMISSION_DAY_START_OFFSET_SECONDS: u64 = 1;
 /// `an_emission_day_run_stays_within_its_measured_maximum` pins the first one.
 /// The supported nested bridge profile performs calldata copy/hash, persistent
 /// reads/writes, logs, and a real relay call. It is not a universal contract bound.
-/// `advance_auctions` takes the step bounds of Desis, measured on the deployed bridge.
+/// Both auction tasks share the enclosing system transaction meter.
 pub const fn active_tasks() -> core::result::Result<[TaskSpec; 7], CycleError> {
     Ok([
         // ProcessEmissionDay settles a contiguous completed UTC day. It MUST
@@ -257,24 +295,14 @@ pub const fn active_tasks() -> core::result::Result<[TaskSpec; 7], CycleError> {
         // Gated like `process_emission_day`, so the day it starts and this auction start
         // land in the same slot.
         // The handler reads the block clock and sweeps every scheduled day, so a missed
-        // slot collapses to one sweep. A sweep the budget stops runs on in the next block.
-        {
-            let mut spec = const_spec!(TaskSpec::new(
-                TaskId::AdvanceAuctions.as_u32(),
-                "advance_auctions",
-                (
-                    AUCTION_TICK_PERIOD_SECONDS,
-                    PROCESS_EMISSION_DAY_START_OFFSET_SECONDS
-                ),
-                outbe_desis::constants::ADVANCE_AUCTIONS_BUDGET_GAS,
-                TaskHandler::AdvanceAuctions,
-            ));
-            spec.requires_accounting_window = true;
-            spec.coalesces_backlog = true;
-            spec.isolates_panic = true;
-            spec.depends_on = &[TaskId::ProcessEmissionDay];
-            spec
-        },
+        // slot collapses to one sweep.
+        const_spec!(auction_task(
+            TaskId::AdvanceAuctions,
+            "advance_auctions",
+            PROCESS_EMISSION_DAY_START_OFFSET_SECONDS,
+            TaskHandler::AdvanceAuctions,
+            &[TaskId::ProcessEmissionDay],
+        )),
         // Reads finalized oracle VWAP history to force-call gems. It has
         // no dependency on the parent block's settlement accounting.
         // The sweeps take their day from the block clock, so a missed slot
@@ -295,23 +323,13 @@ pub const fn active_tasks() -> core::result::Result<[TaskSpec; 7], CycleError> {
         // Clears the days that `advance_auctions` armed at 00:00, one per block, from the bids
         // already ingested and the router's frozen target list. It has no dependency on the
         // parent block's settlement accounting. A gap collapses to one clearing sweep.
-        {
-            let mut spec = const_spec!(TaskSpec::new(
-                TaskId::CompleteAuctions.as_u32(),
-                "complete_auctions",
-                (
-                    AUCTION_TICK_PERIOD_SECONDS,
-                    COMPLETE_AUCTIONS_START_OFFSET_SECONDS
-                ),
-                10_333_000,
-                TaskHandler::CompleteAuctions,
-            ));
-            spec.requires_accounting_window = false;
-            spec.coalesces_backlog = true;
-            spec.isolates_panic = true;
-            spec.depends_on = &[TaskId::AdvanceAuctions];
-            spec
-        },
+        const_spec!(auction_task(
+            TaskId::CompleteAuctions,
+            "complete_auctions",
+            COMPLETE_AUCTIONS_START_OFFSET_SECONDS,
+            TaskHandler::CompleteAuctions,
+            &[TaskId::AdvanceAuctions],
+        )),
         // Reads finalized oracle VWAP history to call credis
         // positions. It has no dependency on the parent block's settlement
         // accounting.
@@ -471,25 +489,17 @@ mod protocol_parameter_tests {
     #[test]
     fn calibrated_budgets_are_nonzero_and_follow_checked_headroom_rule() {
         let maxima = [
-            720_000u64, 50_300, 991_492, 50_300, 2_583_089, 50_300, 50_300,
+            Some(720_000u64),
+            Some(50_300),
+            None,
+            Some(50_300),
+            None,
+            Some(50_300),
+            Some(50_300),
         ];
-        let tasks = active_tasks().expect("calibrated task table");
-        let mut total = 0u64;
-        for (spec, measured) in tasks.iter().zip(maxima) {
-            let rounded = measured
-                .checked_mul(4)
-                .and_then(|gas| gas.checked_add(999))
-                .map(|gas| gas / 1_000)
-                .and_then(|units| units.checked_mul(1_000))
-                .expect("measured handler headroom fits u64");
-            assert!(spec.work_budget_gas() > 0);
-            if spec.id != TaskId::AdvanceAuctions.as_u32() {
-                assert_eq!(spec.work_budget_gas(), rounded, "task {}", spec.id);
-            }
-            total = total
-                .checked_add(spec.work_budget_gas())
-                .expect("combined allowances fit u64");
+        for (spec, measured) in ACTIVE_TASKS.iter().zip(maxima) {
+            let expected = measured.map(|gas| (gas * 4).div_ceil(1_000) * 1_000);
+            assert_eq!(spec.work_budget_gas(), expected, "task {}", spec.id);
         }
-        assert_eq!(total, 23_447_000);
     }
 }

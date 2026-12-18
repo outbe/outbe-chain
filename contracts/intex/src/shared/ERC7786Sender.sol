@@ -70,7 +70,7 @@ abstract contract ERC7786Sender {
     }
 
     /// @dev Require that `msg.value` covers `fee`, and return the excess to the caller.
-    function _takeFeeFromCaller(uint256 fee) private {
+    function _takeFeeFromCaller(uint256 fee) internal {
         if (msg.value < fee) revert MsgValueBelowFee(msg.value, fee);
         uint256 excess = msg.value - fee;
         if (excess > 0) {

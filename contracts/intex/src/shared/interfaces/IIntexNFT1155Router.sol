@@ -42,6 +42,11 @@ struct RemoteRouter {
 ///      return the bridge `sendId`. `quote*` return the native fee.
 interface IIntexNFT1155Router {
     // --- Events ---
+    /// @notice One parked item expired. No tokens were minted and no reverse message was sent.
+    event IntexCrosschainReceiveForfeited(
+        bytes32 indexed receiveId, uint256 indexed idx, uint256 indexed intexId, uint256 units
+    );
+
     /// @notice Emitted when units of one series leave for one recipient.
     /// @param owner The account whose units this chain burned.
     event IntexCrosschainSent(

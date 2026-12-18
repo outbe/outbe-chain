@@ -106,13 +106,10 @@ contract IntexUnitsInTransitTest is CrossChainTest {
             uint256 snap = vm.snapshotState();
             bytes32 idB = _start(k);
             uint256 forfeited = _callCloseAndForfeit();
-            IIntexNFT1155.SeriesData memory data = tokenB.getIntexSeries(SERIES);
-            uint64 closeAt = data.calledAt + data.callTrigger.callNoticePeriod + data.callTrigger.transitMargin;
-            vm.expectRevert(abi.encodeWithSelector(IIntexNFT1155.BridgeAfterDeadline.selector, ID, closeAt));
             routerB.retryIntexCrosschainReceive(idB, 0);
             assertEq(tokenB.totalSupply(ID), 0);
-            assertEq(_kept(routerB, idB), k, "a refused retry keeps the failed receive");
-            _assertOpenUnits(idB, bytes32(0), forfeited);
+            assertEq(_kept(routerB, idB), 0);
+            _assertOpenUnits(idB, bytes32(0), forfeited + k);
             vm.revertToState(snap);
         }
     }
@@ -124,11 +121,10 @@ contract IntexUnitsInTransitTest is CrossChainTest {
             uint256 snap = vm.snapshotState();
             bytes32 idB = _start(k);
             uint256 forfeited = _callCloseAndForfeit();
-            bytes32 idA = _sendBack(idB);
-            assertEq(tokenA.totalSupply(ID), 0, "the source mints nothing past the transit close");
+            assertEq(routerB.sendBackToSource(idB, 0), bytes32(0));
+            assertEq(tokenA.totalSupply(ID), 0);
             assertEq(_kept(routerB, idB), 0);
-            assertEq(_kept(routerA, idA), k);
-            _assertOpenUnits(idB, idA, forfeited);
+            _assertOpenUnits(idB, bytes32(0), forfeited + k);
             vm.revertToState(snap);
         }
     }
