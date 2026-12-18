@@ -16,7 +16,7 @@ import {IIntexNFT1155} from "@contracts/shared/interfaces/IIntexNFT1155.sol";
 ///   - SI-09: a `crosschainBurn` of `amount` on the source mints exactly `amount` on the
 ///     destination, even when the inbound crosschainMint fails. In that case the parked-amount
 ///     `failedCrosschainReceives[receiveId][idx].units` holds the in-flight units until retry. Thus
-///     the source-burned amount equals `destination-minted + destination-parked` at every step.
+///     the source-burned amount equals `destination-minted + destination-parked` until forfeiture.
 contract CrossChainSupplyConservationTest is CrossChainTest {
     uint32 private constant A_CHAIN_ID = 1;
     uint32 private constant B_CHAIN_ID = 2;
@@ -172,7 +172,43 @@ contract CrossChainSupplyConservationTest is CrossChainTest {
         adapterB.sendBackToSource(receiveId, 0);
     }
 
-    function test_LateSendBackParksOnTheCalledOriginAndConservesSupply() public {
+    function test_LateReceiveExpiresOnlyTheConfirmedBatchItem() public {
+        bytes14 series = "20260602-USD-U";
+        uint256 id = uint256(keccak256(abi.encodePacked(series)));
+        tokenA.openSeries(OpenSeriesLib.params(20260602, TOTAL_UNITS, 60));
+        tokenA.issueIntex(user, 5, series);
+        uint256[] memory ids = new uint256[](2);
+        ids[0] = id;
+        ids[1] = INTEX_ID;
+        uint256[] memory amounts = new uint256[](2);
+        amounts[0] = 5;
+        amounts[1] = 2;
+        tokenA.issueIntex(user, 2, SERIES_ID);
+        BatchSendParam memory params = BatchSendParam(B_CHAIN_ID, bytes32(uint256(uint160(user))), ids, amounts);
+        vm.prank(user);
+        adapterA.batchSend(params);
+        bytes memory payload = bridge.lastPayload();
+        bytes32 receiveId = keccak256(abi.encode(_interop(A_CHAIN_ID, address(adapterA)), payload));
+        tokenB.openSeries(OpenSeriesLib.params(20260602, TOTAL_UNITS, 60));
+        tokenB.callSeries(series, uint32(block.timestamp));
+        vm.warp(block.timestamp + 1 days);
+        _deliver(A_CHAIN_ID, address(adapterA), address(adapterB), payload);
+        adapterB.retryIntexCrosschainReceive(receiveId, 0);
+        (,,, bool exists) = adapterB.getFailedCrosschainReceive(receiveId, 0);
+        assertFalse(exists);
+        assertEq(tokenB.totalSupply(id), 0);
+        assertEq(tokenB.balanceOf(user, INTEX_ID), 2);
+    }
+
+    function test_RetryConsumesForfeitedItemOnce() public {
+        _assertForfeitedReceive(false);
+    }
+
+    function test_SendBackConsumesForfeitedItemAndRefundsStaleFee() public {
+        _assertForfeitedReceive(true);
+    }
+
+    function _assertForfeitedReceive(bool sendBack) private {
         uint32 day = 20260602;
         bytes14 series = "20260602-USD-U";
         uint256 id = uint256(keccak256(abi.encodePacked(series)));
@@ -190,31 +226,31 @@ contract CrossChainSupplyConservationTest is CrossChainTest {
         uint32 calledAt = uint32(block.timestamp);
         tokenA.callSeries(series, calledAt);
         tokenB.callSeries(series, calledAt);
-        uint32 closeAt = calledAt + 60 + tokenB.getIntexSeries(series).callTrigger.transitMargin;
-        vm.warp(uint256(closeAt) + 1);
-        vm.expectRevert(abi.encodeWithSelector(IIntexNFT1155.BridgeAfterDeadline.selector, id, closeAt));
-        adapterB.retryIntexCrosschainReceive(receiveId, 0);
-
-        // Past the transit close the Called origin refuses the reclaim's mint, so it parks on A.
-        adapterB.sendBackToSource(receiveId, 0);
-        bytes memory reclaim = bridge.lastPayload();
-        bytes32 reclaimId = keccak256(abi.encode(_interop(B_CHAIN_ID, address(adapterB)), reclaim));
-        _deliver(B_CHAIN_ID, address(adapterB), address(adapterA), reclaim);
+        vm.warp(uint256(calledAt) + 1 days);
+        assertEq(adapterB.quoteSendBackToSource(receiveId, 0), 0);
+        bytes memory beforePayload = bridge.lastPayload();
+        address caller = makeAddr("caller");
+        vm.deal(caller, 1 ether);
+        vm.expectEmit(true, true, true, true, address(adapterB));
+        emit IIntexNFT1155Router.IntexCrosschainReceiveForfeited(receiveId, 0, id, 60);
+        if (sendBack) {
+            vm.prank(caller);
+            assertEq(adapterB.sendBackToSource{value: 1 ether}(receiveId, 0), bytes32(0));
+            assertEq(caller.balance, 1 ether);
+        } else {
+            adapterB.retryIntexCrosschainReceive(receiveId, 0);
+        }
         (,,, exists) = adapterB.getFailedCrosschainReceive(receiveId, 0);
-        assertFalse(exists, "entry consumed on reclaim");
-        uint256 parkedOnA;
-        (,, parkedOnA, exists) = adapterA.getFailedCrosschainReceive(reclaimId, 0);
-        assertTrue(exists, "late reclaim parks on A");
-        assertEq(parkedOnA, 60);
-        assertEq(tokenA.totalSupply(id), 40, "A regains no supply past the transit close");
-        assertEq(tokenA.balanceOf(user, id), 40);
+        assertFalse(exists);
+        assertEq(bridge.lastPayload(), beforePayload);
+        assertEq(tokenA.totalSupply(id), 40);
         assertEq(tokenB.totalSupply(id), 0);
-        assertEq(tokenA.totalSupply(id) + tokenB.totalSupply(id) + parkedOnA, 100);
-
-        vm.expectRevert(
-            abi.encodeWithSelector(IIntexNFT1155Router.NoSuchFailedCrosschainReceive.selector, receiveId, 0)
-        );
+        bytes memory missing =
+            abi.encodeWithSelector(IIntexNFT1155Router.NoSuchFailedCrosschainReceive.selector, receiveId, 0);
+        vm.expectRevert(missing);
         adapterB.sendBackToSource(receiveId, 0);
+        vm.expectRevert(missing);
+        adapterB.retryIntexCrosschainReceive(receiveId, 0);
     }
 
     /// A hop inside the call window carries the units but never the clock. `calledAt` and the

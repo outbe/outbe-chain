@@ -9,6 +9,7 @@ import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/Reentrancy
 import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 
+import {IIntexNFT1155} from "./interfaces/IIntexNFT1155.sol";
 import {IERC1155Bridgeable} from "./interfaces/IERC1155Bridgeable.sol";
 import {
     IIntexNFT1155Router,
@@ -377,28 +378,47 @@ contract IntexNFT1155Router is
         token.crosschainMint(to, intexId, units);
     }
 
-    /// @notice Permissionless retry of a previously-failed crosschainMint. A success clears the
-    ///         entry.
-    function retryIntexCrosschainReceive(bytes32 receiveId, uint256 idx) external nonReentrant {
+    /// @dev A failed lookup (e.g. a series not synced yet) never proves forfeiture.
+    function _isForfeited(uint256 intexId) private view returns (bool) {
+        try IIntexNFT1155(address(token)).getIntex(intexId) returns (IIntexNFT1155.SeriesData memory series) {
+            return series.state == IIntexNFT1155.IntexState.Forfeited;
+        } catch {
+            return false;
+        }
+    }
+
+    function _consumeFailedReceive(bytes32 receiveId, uint256 idx)
+        private
+        returns (FailedCrosschainReceive memory f, bool forfeited)
+    {
         IntexNFT1155RouterStorage storage $ = _bs();
-        FailedCrosschainReceive memory f = $.failedCrosschainReceives[receiveId][idx];
+        f = $.failedCrosschainReceives[receiveId][idx];
         if (!f.exists) revert NoSuchFailedCrosschainReceive(receiveId, idx);
         delete $.failedCrosschainReceives[receiveId][idx];
+        forfeited = _isForfeited(f.intexId);
+        if (forfeited) emit IntexCrosschainReceiveForfeited(receiveId, idx, f.intexId, f.units);
+    }
+
+    /// @notice Permissionless retry of a previously-failed crosschainMint. A forfeited item is consumed without minting.
+    function retryIntexCrosschainReceive(bytes32 receiveId, uint256 idx) external nonReentrant {
+        (FailedCrosschainReceive memory f, bool forfeited) = _consumeFailedReceive(receiveId, idx);
+        if (forfeited) return;
         token.crosschainMint(f.to, f.intexId, f.units);
         emit IntexCrosschainReceived(receiveId, f.srcChainId, f.to, f.intexId, _units32(f.units));
     }
 
     /// @notice Permissionless send-back of a batch item that the destination gate rejects
-    ///         terminally. It re-mints the owner on the origin chain via a reverse one-item
-    ///         transfer. This is the only exit that does not re-hit the destination lifecycle gate.
+    ///         terminally. A forfeited item returns zero and refunds the caller. Otherwise the reverse
+    ///         transfer re-mints the owner on the origin chain.
     ///         The caller pays the fee (see `quoteSendBackToSource`). It consumes the entry once (CEI delete first).
     /// @param receiveId Inbound message id where the item's crosschainMint is stranded.
     /// @param idx Position of the stranded item in that batch.
     function sendBackToSource(bytes32 receiveId, uint256 idx) external payable nonReentrant returns (bytes32 sendId) {
-        IntexNFT1155RouterStorage storage $ = _bs();
-        FailedCrosschainReceive memory f = $.failedCrosschainReceives[receiveId][idx];
-        if (!f.exists) revert NoSuchFailedCrosschainReceive(receiveId, idx);
-        delete $.failedCrosschainReceives[receiveId][idx];
+        (FailedCrosschainReceive memory f, bool forfeited) = _consumeFailedReceive(receiveId, idx);
+        if (forfeited) {
+            _takeFeeFromCaller(0);
+            return bytes32(0);
+        }
 
         sendId = _sendPaidByCaller(f.srcChainId, _buildSendBackMsg(f), IntexGas.nftMint(1));
         emit IntexCrosschainSentBack(
@@ -424,6 +444,7 @@ contract IntexNFT1155Router is
     function quoteSendBackToSource(bytes32 receiveId, uint256 idx) external view returns (uint256) {
         FailedCrosschainReceive memory f = _bs().failedCrosschainReceives[receiveId][idx];
         if (!f.exists) revert NoSuchFailedCrosschainReceive(receiveId, idx);
+        if (_isForfeited(f.intexId)) return 0;
         return _quoteFee(f.srcChainId, _buildSendBackMsg(f), IntexGas.nftMint(1));
     }
 
