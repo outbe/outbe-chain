@@ -11,6 +11,8 @@ import {InterchainGasPaymaster} from "@hyperlane-xyz/core/contracts/hooks/igp/In
 import {StorageGasOracle} from "@hyperlane-xyz/core/contracts/hooks/igp/StorageGasOracle.sol";
 import {IGasOracle} from "@hyperlane-xyz/core/contracts/interfaces/IGasOracle.sol";
 import {HYPERLANE_CONTROLLER} from "@precompiles/IHyperlaneController.sol";
+import {CROSSCHAIN_BRIDGE} from "@shared/DeployScript.sol";
+import {ZeroFeeIcaHook} from "../src/ZeroFeeIcaHook.sol";
 import {HyperlaneRelay} from "../src/HyperlaneRelay.sol";
 import {OwnedGasOracle} from "../src/Owned.sol";
 import {IIsm, IMailbox} from "../src/interfaces/IHyperlane.sol";
@@ -18,7 +20,7 @@ import {Config, Core, HyperlaneCreate3, HyperlaneStep} from "./HyperlaneCreate3.
 
 /// @dev Deploys the hooks of the Mailbox and sets them:
 ///
-///   * required hook: an aggregation of the MerkleTreeHook and the HyperlaneRelay (the IGP),
+///   * required hook: ICA authorization, MerkleTreeHook and HyperlaneRelay (IGP),
 ///   * default hook: a ProtocolFee with a fee of 0.
 ///
 /// The gas oracle of each other chain is the HyperlaneController on Outbe, and a StorageGasOracle
@@ -44,12 +46,20 @@ contract DeployHooks is HyperlaneStep {
                 abi.encodePacked(type(MerkleTreeHook).creationCode, abi.encode(a.mailbox))
             );
         }
+        if (a.zeroFeeIcaHook.code.length == 0) {
+            _create3(
+                factory,
+                salt,
+                HyperlaneCreate3.ZERO_FEE_ICA_HOOK,
+                abi.encodePacked(type(ZeroFeeIcaHook).creationCode, abi.encode(a.icaRouter, icaOwner(a, c)))
+            );
+        }
         if (a.relay.code.length == 0) {
             _proxy(
                 factory,
                 salt,
                 HyperlaneCreate3.RELAY,
-                address(new HyperlaneRelay(IMailbox(a.mailbox), IIsm(a.ism), freeSender(a, c))),
+                address(new HyperlaneRelay(IMailbox(a.mailbox), IIsm(a.ism), a.icaRouter)),
                 a.proxyAdmin,
                 // The beneficiary is the HyperlaneRelay: see the contract.
                 abi.encodeCall(InterchainGasPaymaster.initialize, (c.owner, a.relay))
@@ -101,12 +111,8 @@ contract DeployHooks is HyperlaneStep {
         return StaticAggregationHookFactory(a.hookFactory).getAddress(_requiredHooks(a));
     }
 
-    /// @dev The gas oracle of `domain` on this chain.
-    /// @dev The sender whose messages pay no fee to the HyperlaneRelay: on Outbe the Interchain
-    ///      Account router, which takes messages from CrosschainBridge only. No sender on the
-    ///      other chains.
-    function freeSender(Core memory a, Config memory c) public pure returns (address) {
-        return c.outbe ? a.icaRouter : address(0);
+    function icaOwner(Core memory a, Config memory c) public pure returns (address) {
+        return c.outbe ? CROSSCHAIN_BRIDGE : a.intexAuctionTargetRouter;
     }
 
     function gasOracle(Core memory a, Config memory c, uint32 domain) public view returns (address) {
@@ -114,8 +120,8 @@ contract DeployHooks is HyperlaneStep {
     }
 
     function _requiredHooks(Core memory a) private pure returns (address[] memory hooks) {
-        hooks = new address[](2);
-        (hooks[0], hooks[1]) = (a.merkleTreeHook, a.relay);
+        hooks = new address[](3);
+        (hooks[0], hooks[1], hooks[2]) = (a.zeroFeeIcaHook, a.merkleTreeHook, a.relay);
     }
 
     /// @dev The gas configs that the HyperlaneRelay does not have: the other chains, and on Outbe

@@ -6,11 +6,12 @@ import {ZeroFeeIcaHook} from "src/ZeroFeeIcaHook.sol";
 
 /// @dev The hook passes only a call message of an Interchain Account of CrosschainBridge.
 contract ZeroFeeIcaHookTest is Test {
+    address router = makeAddr("ICA router");
     address bridge = makeAddr("crosschain bridge");
     ZeroFeeIcaHook hook;
 
     function setUp() public {
-        hook = new ZeroFeeIcaHook(bridge);
+        hook = new ZeroFeeIcaHook(router, bridge);
     }
 
     function test_PassesACallMessageOfCrosschainBridge() public {
@@ -18,25 +19,25 @@ contract ZeroFeeIcaHookTest is Test {
     }
 
     function test_RevertsForAnotherOwner() public {
-        vm.expectRevert(ZeroFeeIcaHook.NotCrosschainBridge.selector);
+        vm.expectRevert(ZeroFeeIcaHook.UnauthorizedIcaCall.selector);
         hook.postDispatch("", _message(_body(0, makeAddr("stranger"))));
     }
 
     function test_RevertsForACommitmentMessage() public {
-        vm.expectRevert(ZeroFeeIcaHook.NotCrosschainBridge.selector);
+        vm.expectRevert(ZeroFeeIcaHook.UnauthorizedIcaCall.selector);
         hook.postDispatch("", _message(_body(1, bridge)));
     }
 
     function test_RevertsForARevealMessage() public {
         // A reveal message has no owner: the type, the ISM and the commitment.
-        vm.expectRevert(ZeroFeeIcaHook.NotCrosschainBridge.selector);
+        vm.expectRevert(ZeroFeeIcaHook.UnauthorizedIcaCall.selector);
         hook.postDispatch("", _message(abi.encodePacked(uint8(2), bytes32(uint256(uint160(bridge))), bytes32(0))));
     }
 
     function test_RevertsForAShortBody() public {
-        vm.expectRevert(ZeroFeeIcaHook.NotCrosschainBridge.selector);
+        vm.expectRevert(ZeroFeeIcaHook.UnauthorizedIcaCall.selector);
         hook.postDispatch("", _message(abi.encodePacked(uint8(0), bytes31(0))));
-        vm.expectRevert(ZeroFeeIcaHook.NotCrosschainBridge.selector);
+        vm.expectRevert(ZeroFeeIcaHook.UnauthorizedIcaCall.selector);
         hook.postDispatch("", _message(""));
     }
 
@@ -57,7 +58,9 @@ contract ZeroFeeIcaHookTest is Test {
     }
 
     /// @dev A Hyperlane message with `body`.
-    function _message(bytes memory body) private pure returns (bytes memory) {
-        return abi.encodePacked(uint8(3), uint32(0), uint32(1), bytes32(0), uint32(2), bytes32(0), body);
+    function _message(bytes memory body) private view returns (bytes memory) {
+        return abi.encodePacked(
+            uint8(3), uint32(0), uint32(1), bytes32(uint256(uint160(router))), uint32(2), bytes32(0), body
+        );
     }
 }

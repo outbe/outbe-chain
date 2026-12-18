@@ -34,7 +34,7 @@ struct Core {
     address protocolFee;
     address validatorAnnounce;
     address icaRouter;
-    /// @dev On Outbe only: the hook of the Interchain Account router.
+    address intexAuctionTargetRouter;
     address zeroFeeIcaHook;
 }
 
@@ -61,6 +61,9 @@ abstract contract HyperlaneStep is Script {
             protocolFee: Create3Label.predict(factory, deployer, HyperlaneCreate3.PROTOCOL_FEE, salt),
             validatorAnnounce: Create3Label.predict(factory, deployer, HyperlaneCreate3.VALIDATOR_ANNOUNCE, salt),
             icaRouter: Create3Label.predict(factory, deployer, HyperlaneCreate3.ICA_ROUTER, salt),
+            intexAuctionTargetRouter: Create3Label.predict(
+                factory, deployer, Create3Label.INTEX_AUCTION_TARGET_ROUTER, salt
+            ),
             zeroFeeIcaHook: Create3Label.predict(factory, deployer, HyperlaneCreate3.ZERO_FEE_ICA_HOOK, salt)
         });
     }

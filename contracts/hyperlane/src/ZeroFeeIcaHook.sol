@@ -5,34 +5,24 @@ pragma solidity ^0.8.30;
 import {IPostDispatchHook} from "@hyperlane-xyz/core/contracts/interfaces/hooks/IPostDispatchHook.sol";
 import {Message} from "@hyperlane-xyz/core/contracts/libs/Message.sol";
 
-/**
- * @dev The hook of the Interchain Account router of Outbe. Only the CrosschainBridge precompile
- * can send a message through that router.
- *
- * The HyperlaneRelay of Outbe asks no fee for a message of the router: see
- * {HyperlaneRelay-FREE_SENDER}. The sender of such a message is the router, for each caller of the
- * router. This hook makes "the sender is the router" equal to "the caller is CrosschainBridge".
- *
- * The Mailbox calls this hook in the place of its default hook, for the messages of the router.
- * It calls its required hook for each message.
- */
+import {InterchainAccountMessage} from "@hyperlane-xyz/core/contracts/middleware/libs/InterchainAccountMessage.sol";
+
+/// @dev Required Mailbox hook. The relay exempts the ICA router from IGP, so authorize the
+///      original caller on every ICA dispatch, independently of any sender-selected hook.
 contract ZeroFeeIcaHook is IPostDispatchHook {
     using Message for bytes;
+    using InterchainAccountMessage for bytes;
 
-    /// @dev `MessageType.CALLS` of the InterchainAccountMessage of Hyperlane.
-    bytes1 private constant CALLS = 0x00;
+    address public immutable ICA_ROUTER;
+    address public immutable ALLOWED_OWNER;
 
-    /// @dev The only owner of an Interchain Account that can send through the router.
-    address public immutable CROSSCHAIN_BRIDGE;
-
-    /// @dev The message is not a call message of an Interchain Account of {CROSSCHAIN_BRIDGE}.
-    error NotCrosschainBridge();
-
-    /// @dev The hook takes no payment.
+    error UnauthorizedIcaCall();
     error ValueNotZero();
 
-    constructor(address crosschainBridge) {
-        CROSSCHAIN_BRIDGE = crosschainBridge;
+    constructor(address icaRouter, address allowedOwner) {
+        require(icaRouter != address(0) && allowedOwner != address(0), UnauthorizedIcaCall());
+        ICA_ROUTER = icaRouter;
+        ALLOWED_OWNER = allowedOwner;
     }
 
     /// @inheritdoc IPostDispatchHook
@@ -45,22 +35,18 @@ contract ZeroFeeIcaHook is IPostDispatchHook {
         return true;
     }
 
-    /**
-     * @inheritdoc IPostDispatchHook
-     * @dev The body of a call message: byte 0 is the message type, bytes 1 to 33 are the owner of
-     * the Interchain Account. The router writes its caller there.
-     */
+    /// @inheritdoc IPostDispatchHook
     function postDispatch(bytes calldata, bytes calldata message) external payable {
         require(msg.value == 0, ValueNotZero());
+        if (message.senderAddress() != ICA_ROUTER) return;
         bytes calldata body = message.body();
         require(
-            body.length >= 33 && body[0] == CALLS
-                && bytes32(body[1:33]) == bytes32(uint256(uint160(CROSSCHAIN_BRIDGE))),
-            NotCrosschainBridge()
+            body.length >= 33 && body[0] == bytes1(uint8(InterchainAccountMessage.MessageType.CALLS))
+                && body.owner() == bytes32(uint256(uint160(ALLOWED_OWNER))),
+            UnauthorizedIcaCall()
         );
     }
 
-    /// @inheritdoc IPostDispatchHook
     /// @dev The router gives an empty body for a quote, so the hook does not read it.
     function quoteDispatch(bytes calldata, bytes calldata) external pure returns (uint256) {
         return 0;

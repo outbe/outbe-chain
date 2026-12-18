@@ -10,6 +10,7 @@ import {IGasOracle} from "@hyperlane-xyz/core/contracts/interfaces/IGasOracle.so
 import {InterchainAccountRouter} from "@hyperlane-xyz/core/contracts/middleware/InterchainAccountRouter.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {DeployScript} from "@shared/DeployScript.sol";
+import {ZeroFeeIcaHook} from "../src/ZeroFeeIcaHook.sol";
 import {HyperlaneRelay} from "../src/HyperlaneRelay.sol";
 import {DeployMailbox} from "./1_DeployMailbox.s.sol";
 import {DeployHooks} from "./2_DeployHooks.s.sol";
@@ -87,7 +88,6 @@ contract DeployAll is DeployScript, DeployMailbox, DeployHooks, DeployRouter {
         _logAddress("HYPERLANE_PROTOCOL_FEE_ADDRESS", a.protocolFee);
         _logAddress("HYPERLANE_VALIDATOR_ANNOUNCE_ADDRESS", a.validatorAnnounce);
         _logAddress("HYPERLANE_ICA_ROUTER_ADDRESS", a.icaRouter);
-        // Deployed on Outbe only.
         _logAddress("HYPERLANE_ZERO_FEE_ICA_HOOK_ADDRESS", a.zeroFeeIcaHook);
     }
 
@@ -114,13 +114,16 @@ contract DeployAll is DeployScript, DeployMailbox, DeployHooks, DeployRouter {
         _check(a.relay, address(relay.MAILBOX()) == a.mailbox, "MAILBOX");
         _check(a.relay, address(relay.ISM()) == a.ism, "ISM");
         _check(a.relay, relay.beneficiary() == a.relay, "beneficiary");
-        _check(a.relay, relay.FREE_SENDER() == freeSender(a, c), "FREE_SENDER");
+        _check(a.relay, relay.FREE_SENDER() == a.icaRouter, "FREE_SENDER");
+        ZeroFeeIcaHook guard = ZeroFeeIcaHook(a.zeroFeeIcaHook);
+        _check(a.zeroFeeIcaHook, guard.ICA_ROUTER() == a.icaRouter, "ICA_ROUTER");
+        _check(a.zeroFeeIcaHook, guard.ALLOWED_OWNER() == icaOwner(a, c), "ALLOWED_OWNER");
         _check(a.merkleTreeHook, address(MerkleTreeHook(a.merkleTreeHook).mailbox()) == a.mailbox, "mailbox");
         _check(a.validatorAnnounce, address(ValidatorAnnounce(a.validatorAnnounce).mailbox()) == a.mailbox, "mailbox");
 
         InterchainAccountRouter router = InterchainAccountRouter(payable(a.icaRouter));
         _check(a.icaRouter, address(router.mailbox()) == a.mailbox, "mailbox");
-        _check(a.icaRouter, address(router.hook()) == routerHook(a, c), "hook");
+        _check(a.icaRouter, address(router.hook()) == address(0), "hook");
         for (uint256 i = 0; i < c.domains.length; i++) {
             uint32 domain = c.domains[i];
             _check(a.icaRouter, router.routers(domain) == bytes32(uint256(uint160(a.icaRouter))), "router");

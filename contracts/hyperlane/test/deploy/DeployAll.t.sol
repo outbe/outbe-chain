@@ -85,21 +85,23 @@ contract DeployAllTest is Test {
         router.callRemote(ORIGIN, _calls());
         assertEq(Mailbox(a.mailbox).nonce(), count + 1);
 
-        vm.expectRevert(ZeroFeeIcaHook.NotCrosschainBridge.selector);
+        vm.expectRevert(ZeroFeeIcaHook.UnauthorizedIcaCall.selector);
         router.callRemote(ORIGIN, _calls());
     }
 
-    function test_OnAnotherChainTheRouterIsOpenAndItsMessagesPay() public {
+    function test_TargetOnlyAcceptsIntexAsIcaOwnerAndStillChargesOtherTransports() public {
         script.deployAll(factory, SALT, address(script), c);
         Core memory a = script.addresses(factory, SALT, address(script));
         InterchainAccountRouter router = InterchainAccountRouter(payable(a.icaRouter));
-        assertEq(a.zeroFeeIcaHook.code.length, 0, "no hook");
-
-        uint256 fee = router.quoteGasPayment(DESTINATION);
-        assertGt(fee, 0);
-        vm.expectRevert("StaticAggregationHook: insufficient value");
+        assertEq(router.quoteGasPayment(DESTINATION), 0);
+        assertEq(address(router.hook()), address(0));
+        vm.expectRevert(ZeroFeeIcaHook.UnauthorizedIcaCall.selector);
         router.callRemote(DESTINATION, _calls());
-        router.callRemote{value: fee}(DESTINATION, _calls());
+        assertEq(Mailbox(a.mailbox).nonce(), 0);
+        vm.prank(a.intexAuctionTargetRouter);
+        router.callRemote(DESTINATION, _calls());
+        assertEq(Mailbox(a.mailbox).nonce(), 1);
+        assertGt(Mailbox(a.mailbox).quoteDispatch(DESTINATION, _toBytes32(address(this)), "paid"), 0);
     }
 
     function test_MessageGoesFromOutbeToOutbe() public {
