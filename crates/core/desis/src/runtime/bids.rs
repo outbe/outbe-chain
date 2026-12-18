@@ -233,7 +233,7 @@ fn require_nonzero_emission_day(emission_day: EmissionDate) -> Result<()> {
 }
 
 /// Takes a message of a target chain from the ERC-7786 hub. Only a caller other than the hub
-/// reverts, and a day before its reveal, so the hub delivers the message again later. Any other
+/// reverts, or a day before reveal that can still accept a retry. Any other
 /// message that Desis cannot use is ignored with `IntexAuctionBidsIgnored`.
 pub fn receive_bids_message(
     storage: StorageHandle<'_>,
@@ -273,6 +273,14 @@ pub fn receive_bids_message(
         return ignore(&mut contract, day, src_chain_id, IGNORED_NOT_FOUND);
     }
     let stage = contract.read_stage(emission_day)?;
+    // Cycle can lag behind the clock. A retry cannot make a late message valid.
+    if matches!(
+        stage,
+        AuctionStage::CommittingBids | AuctionStage::RevealingBids | AuctionStage::CollectingBids
+    ) && storage.now_secs()? >= super::schedule::collection_deadline(emission_day)?
+    {
+        return ignore(&mut contract, day, src_chain_id, IGNORED_OBSOLETE);
+    }
     intake_state(stage)?;
     let inbound = Inbound {
         receive_id,

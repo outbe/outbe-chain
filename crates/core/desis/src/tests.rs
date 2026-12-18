@@ -1518,6 +1518,7 @@ fn a_started_day_with_no_result_fails_at_its_last_clearing_time_without_a_messag
     StorageHandle::enter(&mut storage, |s| {
         brief(&s, true);
         runtime::advance_desis_at(&s, NOW).unwrap();
+        runtime::advance_desis_at(&s, REVEAL_END).unwrap();
         runtime::advance_desis_at(&s, LAST_CLEARING - 1).unwrap();
         assert_eq!(
             s.contract::<DesisContract>()

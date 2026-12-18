@@ -319,6 +319,13 @@ pub(super) fn fail_day(storage: &StorageHandle<'_>, emission_day: EmissionDate) 
     fail_intex_auction(storage, &mut contract, emission_day, stage)
 }
 
+pub(super) fn collection_deadline(emission_day: EmissionDate) -> Result<u64> {
+    Ok(day_windows(emission_day)?
+        .1
+        .reveal_end
+        .saturating_add(BIDS_FANIN_TIMEOUT_SECS))
+}
+
 /// The last moment a started day may still clear: early enough that its result reaches every
 /// chain before the day ends there.
 pub(super) fn last_clearing(emission_day: EmissionDate) -> Result<u64> {
@@ -467,11 +474,18 @@ fn return_unused_desis_limit(
     Ok(())
 }
 
-/// Arm the clearing from the Desis Limit: convert raw PROMIS to whole Intex
-/// units, start the fan-in gate and broadcast the collecting-bids stage. The fan-in ends at the
-/// 08:00 tick, [`BIDS_FANIN_TIMEOUT_SECS`] after the reveal end. A day armed after that, once the
-/// chain stood still over 08:00, has no fan-in end. Cycle waits for all chains until the last clearing time.
+/// Broadcast once, with a fixed intake cutoff even when Cycle catches up late.
 fn arm_clearing(storage: &StorageHandle<'_>, emission_day: EmissionDate, now: u64) -> Result<()> {
+    let fanin_end = collection_deadline(emission_day)?;
+    if now >= fanin_end {
+        // No target could report on time. Skip the dispatch and return the reservation.
+        return fail_intex_auction(
+            storage,
+            &mut storage.contract::<DesisContract>(),
+            emission_day,
+            AuctionStage::RevealingBids,
+        );
+    }
     let contract = storage.contract::<DesisContract>();
     let config = contract.read_auction_config(emission_day)?;
     if config.promis_load_minor == 0 {
@@ -486,14 +500,7 @@ fn arm_clearing(storage: &StorageHandle<'_>, emission_day: EmissionDate, now: u6
     contract
         .pending_desis_limit_units
         .write(&emission_day, desis_limit_units)?;
-    let fanin_end = day_windows(emission_day)?
-        .1
-        .reveal_end
-        .saturating_add(BIDS_FANIN_TIMEOUT_SECS);
-    contract.clearing_deadline.write(
-        &emission_day,
-        if now < fanin_end { fanin_end } else { u64::MAX },
-    )?;
+    contract.clearing_deadline.write(&emission_day, fanin_end)?;
     contract.write_stage(emission_day, AuctionStage::CollectingBids)?;
 
     let targets = fetch_targets(storage, emission_day)?;

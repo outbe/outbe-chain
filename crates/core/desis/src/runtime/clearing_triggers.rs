@@ -3,8 +3,8 @@
 use super::clearing::force_clear;
 use super::*;
 
-/// Cycle `force_clear_desis` trigger, at 08:00: a day that collects bids clears with the chains
-/// that sent them, one day per run. A clearing that reverts fails the day, since it would revert
+/// Cycle `force_clear_desis` trigger at 08:00:01 UTC. Clear one day with the chains
+/// that sent all bids. A clearing that reverts fails the day, since it would revert
 /// again. Returns `false` while another collecting day is left, so the Cycle runs it again in the
 /// next block.
 pub fn force_clear_desis(ctx: &BlockRuntimeContext) -> Result<bool> {
@@ -16,12 +16,11 @@ pub fn force_clear_desis(ctx: &BlockRuntimeContext) -> Result<bool> {
             continue;
         }
         // An older pending Cycle slot can also see a newly collecting day.
-        // Late starts use MAX and can settle as soon as all targets report.
         let deadline = storage
             .contract::<DesisContract>()
             .clearing_deadline
             .read(&day)?;
-        if deadline != u64::MAX && ctx.block.timestamp < deadline {
+        if ctx.block.timestamp < deadline {
             continue;
         }
         if done {
@@ -30,8 +29,6 @@ pub fn force_clear_desis(ctx: &BlockRuntimeContext) -> Result<bool> {
         done = match try_clear(&storage, day, ctx.block.timestamp)? {
             Clearing::Cleared => true,
             Clearing::NotDue => {
-                // A late start can share the 08:00 slot with this task. Keep the slot
-                // until all targets report or the result delivery window closes.
                 pending |= ctx.block.timestamp < schedule::last_clearing(day)?;
                 false
             }

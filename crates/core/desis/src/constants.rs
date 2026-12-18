@@ -1,10 +1,8 @@
 /// Minimum-bid-quantity floor: 4% of the prior series' issued count (basis points).
 pub const BID_QUANTITY_FLOOR_BPS: u32 = 400;
 
-/// Bid fan-in deadline: clearing proceeds without chains that have not reported
-/// BIDS_TOTALS within this window after the start of the hour the collection stage starts in. A repair window
-/// for parked legs. It must stay under 24h so the deadline clear lands on the
-/// same UTC day as the dispatch.
+/// Time from the scheduled end of reveal to the exclusive bid cutoff.
+/// A delayed request does not extend the window.
 pub const BIDS_FANIN_TIMEOUT_SECS: u64 = 8 * outbe_primitives::time::SECONDS_PER_HOUR;
 
 /// Mirrors `outbe_intexfactory::targets::MAX_TARGET_CHAINS`. The work budgets of Desis are measured with this many
