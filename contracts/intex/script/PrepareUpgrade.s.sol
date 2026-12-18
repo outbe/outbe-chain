@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity 0.8.30;
 
-import {CROSSCHAIN_BRIDGE} from "@shared/DeployScript.sol";
-
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {UpgradeProposal} from "@shared/UpgradeProposal.sol";
 import {IntexNFT1155} from "@contracts/shared/IntexNFT1155.sol";
@@ -66,7 +64,7 @@ contract PrepareUpgrade is IntexScript, UpgradeProposal {
                 address(router.intexAuction()),
                 address(router.intexNFT1155()),
                 address(router.escrowAdapter()),
-                router.OUTBE_CHAIN_ID() == block.chainid ? CROSSCHAIN_BRIDGE : router.outbeIca()
+                router.outbeIca()
             )
         );
     }
