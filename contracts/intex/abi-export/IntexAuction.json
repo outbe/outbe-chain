@@ -1510,6 +1510,17 @@
   },
   {
     "type": "error",
+    "name": "IntexAuctionBidCapacityReached",
+    "inputs": [
+      {
+        "name": "emissionDay",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "IntexAuctionBidNotFound",
     "inputs": []
   },
