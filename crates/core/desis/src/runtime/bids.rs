@@ -246,7 +246,43 @@ pub fn receive_bids_message(
         return Err(DesisError::UnauthorizedOrigin(caller).into());
     }
     let src_chain_id = evm_chain_of(sender, INTEX_AUCTION_TARGET_ROUTER_ADDRESS);
-    let message = decode_bids_message(payload);
+    if src_chain_id.map(u64::from) == Some(storage.chain_id()?) {
+        return Err(DesisError::UnauthorizedOrigin(caller).into());
+    }
+    apply_bids(
+        storage,
+        receive_id,
+        src_chain_id,
+        decode_bids_message(payload),
+    )
+}
+
+/// The local router must finish its round before the enclosing ClearingStart returns.
+pub fn receive_from_target(
+    storage: StorageHandle<'_>,
+    caller: Address,
+    payload: &[u8],
+) -> Result<()> {
+    let local = storage.chain_id()?;
+    if caller != INTEX_AUCTION_TARGET_ROUTER_ADDRESS {
+        return Err(DesisError::UnauthorizedOrigin(caller).into());
+    }
+    let Some(message) = decode_bids_message(payload) else {
+        return Err(DesisError::InvalidStageTransition.into());
+    };
+    let chain = message.src_chain_id();
+    if u64::from(chain) != local || matches!(message, BidsMessage::Pause { .. }) {
+        return Err(DesisError::UnauthorizedOrigin(caller).into());
+    }
+    apply_bids(storage, B256::ZERO, Some(chain), Some(message))
+}
+
+fn apply_bids(
+    storage: StorageHandle<'_>,
+    receive_id: B256,
+    src_chain_id: Option<u32>,
+    message: Option<BidsMessage>,
+) -> Result<()> {
     let mut contract = storage.contract::<DesisContract>();
     let ignore = |contract: &mut DesisContract<'_>, day: u32, chain: u32, reason: u8| {
         contract.emit(IDesis::IntexAuctionBidsIgnored {
@@ -307,6 +343,8 @@ pub fn receive_bids_message(
             ignore(&mut contract, day, src_chain_id, IGNORED_CONFLICT)
         }
         Err(error) => Err(error),
+        // Do not call back into the non-reentrant local router during ClearingStart.
+        Ok(()) if u64::from(src_chain_id) == storage.chain_id()? => Ok(()),
         Ok(()) => super::clearing_triggers::clear_on_last_bids(&storage, emission_day),
     }
 }

@@ -20,12 +20,6 @@ import {IEscrowAdapter} from "@contracts/target/interfaces/IEscrowAdapter.sol";
 import {IntexNFT1155} from "@contracts/shared/IntexNFT1155.sol";
 import {DeployProxy} from "../utils/DeployProxy.sol";
 import {CROSSCHAIN_BRIDGE} from "@shared/DeployScript.sol";
-import {ERC7786Bridge} from "@crosschain/ERC7786Bridge.sol";
-import {OutbeAdapter} from "@crosschain/adapters/OutbeAdapter.sol";
-import {IERC7786Recipient} from "@crosschain/interfaces/IERC7786.sol";
-import {GasLimitAttribute} from "@crosschain/libs/GasLimitAttribute.sol";
-import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
-import {MockERC7786Bridge} from "@test-mocks/MockERC7786Bridge.sol";
 import {MockDesis} from "@test-mocks/MockDesis.sol";
 import {MockWCOEN} from "@test-mocks/MockWCOEN.sol";
 import {MockTheCompact} from "@test-mocks/MockTheCompact.sol";
@@ -57,11 +51,7 @@ contract LocalTokenBridge {
     }
 }
 
-/// @dev Outbe as its own target. The Interchain Account of Outbe hands every message to IntexAuctionTargetRouter
-///      under its IntexGas budget, and the bids relay that fires from inside the CLEARING delivery
-///      reaches Desis through a synchronous in-process bridge under its executionGasLimit attribute.
-///      An undersized budget makes a delivery run out of gas and fails the walk. Thus the test is
-///      also the budget check.
+/// @dev CrosschainBridge delivers directly on Outbe. The router returns bids in the same call.
 contract LocalLoopbackTest is Test {
     uint32 internal constant DAY = 20260714;
     uint128 internal constant PROMIS_LOAD_MINOR = 1e6;
@@ -71,11 +61,6 @@ contract LocalLoopbackTest is Test {
         "RevealBid(uint32 emissionDay,address bidder,uint16 quantity,uint32 bidRate,uint16 issuanceCurrency,uint16 referenceCurrency)"
     );
 
-    function _localHub() internal virtual returns (address) {
-        MockERC7786Bridge bridge = new MockERC7786Bridge();
-        bridge.setEnforceGasAttribute(true);
-        return address(bridge);
-    }
     IntexAuctionTargetRouter internal target;
     IntexAuction internal auction;
     EscrowAdapter internal escrow;
@@ -83,7 +68,6 @@ contract LocalLoopbackTest is Test {
     MockWCOEN internal wcoen;
     LocalTokenBridge internal tokenBridge;
     MockTheCompact internal compact;
-    address internal outbeIca = makeAddr("outbeIca");
 
     uint32 internal local;
     uint256 internal startTs;
@@ -100,7 +84,6 @@ contract LocalLoopbackTest is Test {
         iba1 = vm.addr(iba1Pk);
         iba2 = vm.addr(iba2Pk);
 
-        address bridge = _localHub();
         vm.etch(DESIS, address(new MockDesis()).code);
         vm.etch(INTEX_FACTORY, hex"00");
         vm.mockCall(INTEX_FACTORY, abi.encodeWithSelector(IIntexFactory.receiveLocalProceeds.selector), "");
@@ -118,10 +101,10 @@ contract LocalLoopbackTest is Test {
         auction = DeployProxy.intexAuctionAt(auctionProxy, address(this), targetProxy, address(escrow), address(intex));
         target = DeployProxy.targetRouterAt(
             targetProxy,
-            bridge,
+            makeAddr("unusedHub"),
             address(this),
             DeployProxy.TargetRouterLinks(
-                local, address(tokenBridge), address(auction), address(intex), address(escrow), outbeIca
+                local, address(tokenBridge), address(auction), address(intex), address(escrow), CROSSCHAIN_BRIDGE
             )
         );
 
@@ -133,9 +116,8 @@ contract LocalLoopbackTest is Test {
         wcoen.approve(address(escrow), type(uint256).max);
     }
 
-    /// @dev The Interchain Account of Outbe hands `message` over under `gasLimit`.
-    function _fromOutbe(bytes memory message, uint256 gasLimit) internal virtual {
-        vm.prank(outbeIca);
+    function _fromOutbe(bytes memory message, uint256 gasLimit) internal {
+        vm.prank(CROSSCHAIN_BRIDGE);
         target.receiveFromOutbe{gas: gasLimit}(message);
     }
 
@@ -200,10 +182,28 @@ contract LocalLoopbackTest is Test {
         assertEq(uint256(escrow.getIntexAuctionBidLock(DAY, iba2).lockedAmount), 28e18, "iba2 lock");
     }
 
+    function test_RejectedTotalsRevertThePageAndAuctionTransition() public {
+        _openAndReveal();
+        vm.warp(startTs + 201);
+        IIntexAuction.AuctionStage beforeStage = auction.auctionStage(DAY);
+        vm.etch(DESIS, address(new RejectTotals()).code);
+        bytes memory start = BridgeMsgCodec.encodeIntexAuctionClearingStart(DAY);
+        vm.expectRevert(RejectTotals.Rejected.selector);
+        _fromOutbe(start, IntexGas.INTEX_AUCTION_CLEARING_START);
+        assertEq(RejectTotals(DESIS).received(), 0);
+        assertEq(uint8(auction.auctionStage(DAY)), uint8(beforeStage));
+        (uint16 nextPage,, bool done) = target.getIntexAuctionBidsSendState(DAY);
+        assertEq(nextPage, 0);
+        assertFalse(done);
+        vm.etch(DESIS, address(new MockDesis()).code);
+        _fromOutbe(start, IntexGas.INTEX_AUCTION_CLEARING_START);
+        assertEq(MockDesis(DESIS).received(), 2);
+    }
+
     function test_FullWalk_OutbeAsTarget() public {
         _openAndReveal();
         // 4. CLEARING: the delivery itself fires the nested bids relay (BIDS_PAGE + BIDS_TOTALS)
-        //    through the bridge to Desis on this chain.
+        //    directly to Desis on this chain.
         vm.warp(startTs + 201);
         _fromOutbe(BridgeMsgCodec.encodeIntexAuctionClearingStart(DAY), IntexGas.INTEX_AUCTION_CLEARING_START);
         MockDesis desis = MockDesis(DESIS);
@@ -277,52 +277,12 @@ contract LocalLoopbackTest is Test {
 }
 
 /// @dev Accept the page and reject its totals marker.
-contract RejectTotals is IERC7786Recipient {
+contract RejectTotals {
     error Rejected();
     uint256 public received;
 
-    function receiveMessage(bytes32, bytes calldata, bytes calldata) external payable returns (bytes4) {
+    function receiveFromTarget(bytes calldata) external returns (bytes4) {
         if (++received == 2) revert Rejected();
-        return this.receiveMessage.selector;
-    }
-}
-
-contract OutbeAdapterWalkTest is LocalLoopbackTest {
-    function test_RejectedTotalsRevertThePageAndAuctionTransition() public {
-        _openAndReveal();
-        vm.warp(startTs + 201);
-        IIntexAuction.AuctionStage beforeStage = auction.auctionStage(DAY);
-        vm.etch(DESIS, address(new RejectTotals()).code);
-        bytes memory start = BridgeMsgCodec.encodeIntexAuctionClearingStart(DAY);
-        vm.expectRevert(RejectTotals.Rejected.selector);
-        _fromOutbe(start, 0);
-        assertEq(RejectTotals(DESIS).received(), 0);
-        assertEq(uint8(auction.auctionStage(DAY)), uint8(beforeStage));
-        (uint16 nextPage,, bool done) = target.getIntexAuctionBidsSendState(DAY);
-        assertEq(nextPage, 0);
-        assertFalse(done);
-        vm.etch(DESIS, address(new MockDesis()).code);
-        _fromOutbe(start, 0);
-        assertEq(MockDesis(DESIS).received(), 2);
-    }
-
-    function _localHub() internal override returns (address) {
-        outbeIca = CROSSCHAIN_BRIDGE;
-        bytes memory init =
-            abi.encodeCall(ERC7786Bridge.initialize, (address(this), address(0), new bytes[](0), address(0)));
-        ERC7786Bridge hub = ERC7786Bridge(address(new ERC1967Proxy(address(new ERC7786Bridge()), init)));
-        bytes memory adapterInit = abi.encodeCall(OutbeAdapter.initialize, (address(this)));
-        OutbeAdapter adapter =
-            OutbeAdapter(address(new ERC1967Proxy(address(new OutbeAdapter(address(hub))), adapterInit)));
-        hub.setRemoteBridge(InteroperableAddress.formatEvmV1(block.chainid, address(hub)));
-        hub.setGateway(block.chainid, address(adapter));
-        assertEq(adapter.HUB(), address(hub));
-        assertTrue(adapter.supportsAttribute(GasLimitAttribute.SELECTOR));
-        return address(hub);
-    }
-
-    function _fromOutbe(bytes memory message, uint256) internal override {
-        vm.prank(CROSSCHAIN_BRIDGE);
-        target.receiveFromOutbe(message);
+        return this.receiveFromTarget.selector;
     }
 }

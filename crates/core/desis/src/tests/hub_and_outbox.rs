@@ -116,6 +116,37 @@ fn chain_bids(s: &StorageHandle, chain: u32) -> u32 {
 }
 
 #[test]
+fn only_the_local_router_can_return_local_bids() {
+    let local = u32::try_from(CHAIN_ID).unwrap();
+    let mut provider = mixed_delivery_provider(local, SRC_CHAIN);
+    StorageHandle::enter(&mut provider, |s| {
+        open_revealing(&s);
+        let send = |caller, chain| {
+            let call = IDesis::receiveFromTargetCall {
+                payload: bids_page(chain, 2).into(),
+            };
+            dispatch(s.clone(), &call.abi_encode(), caller, U256::ZERO)
+        };
+        assert!(send(ERC7786_HUB_ADDRESS, local).is_err());
+        assert!(send(INTEX_AUCTION_TARGET_ROUTER_ADDRESS, SRC_CHAIN).is_err());
+        assert!(deliver(
+            &s,
+            ERC7786_HUB_ADDRESS,
+            interop(local, INTEX_AUCTION_TARGET_ROUTER_ADDRESS),
+            bids_page(local, 2)
+        )
+        .is_err());
+        let answer = send(INTEX_AUCTION_TARGET_ROUTER_ADDRESS, local).unwrap();
+        assert_eq!(
+            IDesis::receiveFromTargetCall::abi_decode_returns(&answer).unwrap(),
+            IDesis::receiveFromTargetCall::SELECTOR
+        );
+        assert_eq!(chain_bids(&s, local), 2);
+        assert_eq!(chain_bids(&s, SRC_CHAIN), 0);
+    });
+}
+
+#[test]
 fn the_hub_delivers_a_page_and_its_totals_from_intex_auction_target_router() {
     with_targets(&[SRC_CHAIN], |s| {
         open_revealing(&s);

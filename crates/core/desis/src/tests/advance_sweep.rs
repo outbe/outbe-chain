@@ -150,22 +150,6 @@ fn a_day_above_the_target_cap_reverts_and_the_other_days_move() {
     });
 }
 
-fn mixed_delivery_provider(own_chain: u32, other_chain: u32) -> HashMapStorageProvider {
-    let mut provider = fixture_provider(&[own_chain, other_chain]);
-    provider.stub_sub_call_at(
-        outbe_system_common::addresses::CROSSCHAIN_BRIDGE_ADDRESS,
-        Bytes::from(vec![0xCD; 32]),
-    );
-    StorageHandle::enter(&mut provider, |s| {
-        s.set_code(
-            outbe_core_common::addresses::INTEX_AUCTION_TARGET_ROUTER_ADDRESS,
-            outbe_primitives::storage::Bytecode::new_raw(Bytes::from_static(&[0])),
-        )
-        .unwrap();
-    });
-    provider
-}
-
 #[test]
 fn a_local_receipt_without_the_bids_rolls_back_clearing_start() {
     let own_chain = u32::try_from(CHAIN_ID).unwrap();

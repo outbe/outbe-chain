@@ -40,8 +40,6 @@ contract DeployAllTest is Test {
 
         script.checkHub(hub, c);
         assertEq(hub.gateway, hub.hl, "the active gateway");
-        assertEq(hub.outbeAdapter, address(0));
-        assertEq(ERC7786Bridge(hub.bridge).getGateway(block.chainid), hub.hl);
         assertEq(LayerZeroGatewayAdapter(hub.lz).chainIdToEid(REMOTE), REMOTE_EID, "LayerZero chain");
         assertEq(HyperlaneGatewayAdapter(hub.hl).chainIdToDomain(REMOTE), REMOTE, "Hyperlane domain");
         assertEq(
@@ -56,28 +54,7 @@ contract DeployAllTest is Test {
         );
     }
 
-    function test_OutbeUsesLoopbackOnlyForTheLocalDomain() public {
-        c.deployOutbe = true;
-        DeployAll.Hub memory hub = script.deployHub(factory, SALT, address(script), c);
-        script.checkHub(hub, c);
-        ERC7786Bridge bridge = ERC7786Bridge(hub.bridge);
-        assertEq(hub.outbeAdapter, script.addresses(factory, SALT, address(script)).outbeAdapter);
-        assertEq(bridge.getGateway(block.chainid), hub.outbeAdapter);
-        assertNotEq(hub.outbeAdapter, hub.hl);
-        assertEq(bridge.getGateway(REMOTE), hub.hl);
-        address local = bridge.getGateway(block.chainid);
-        script.deployHub(factory, SALT, address(script), c);
-        assertEq(bridge.getGateway(block.chainid), local);
-    }
-
-    function test_LoopbackIncludesOwnHubWhenOnlyExternalDomainsAreListed() public {
-        c.deployOutbe = true;
-        c.remoteChainIds = [uint256(REMOTE)];
-        c.remoteEids = [REMOTE_EID];
-        DeployAll.Hub memory hub = script.deployHub(factory, SALT, address(script), c);
-        script.checkHub(hub, c);
-    }
-
+    /// @dev PredictAddresses prints what the deploy prints.
     function test_Predict_MatchesTheDeploy() public {
         DeployAll.Hub memory hub = script.deployHub(factory, SALT, address(script), c);
         DeployAll.Hub memory predicted = script.addresses(factory, SALT, address(script));

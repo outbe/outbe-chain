@@ -13,7 +13,7 @@ import {IIntexNFT1155} from "../shared/interfaces/IIntexNFT1155.sol";
 import {IEscrowAdapter} from "./interfaces/IEscrowAdapter.sol";
 import {IERC20Router} from "@tokens/interfaces/IERC20Router.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
-import {DESIS} from "@precompiles/IDesis.sol";
+import {DESIS, IDesis} from "@precompiles/IDesis.sol";
 import {IIntexFactory, INTEX_FACTORY} from "@precompiles/IIntexFactory.sol";
 import {IIntexAuctionTargetRouter} from "./interfaces/IIntexAuctionTargetRouter.sol";
 import {ERC7786Sender} from "../shared/ERC7786Sender.sol";
@@ -47,6 +47,8 @@ contract IntexAuctionTargetRouter is
     UUPSUpgradeable
 {
     using SafeERC20 for IERC20;
+
+    error InvalidDesisResponse();
 
     /// @notice Max BIDS_BATCH count per day's relay. The receiver's 256-bit arrival mask bounds it.
     uint16 internal constant MAX_BIDS_PAGES = 256;
@@ -248,7 +250,7 @@ contract IntexAuctionTargetRouter is
         IntexAuctionBidsSendState storage p = _ts().intexAuctionBidsSendState[emissionDay];
         bytes memory message =
             BridgeMsgCodec.encodeBidsPause(emissionDay, uint32(block.chainid), p.nextPage, p.totalPages);
-        bytes32 sendId = _sendTo(_desis(), message, IntexGas.BIDS_PAUSE);
+        bytes32 sendId = _sendToDesis(message, IntexGas.BIDS_PAUSE);
         emit IntexAuctionBidsPauseSent(sendId, emissionDay, p.nextPage, p.totalPages);
     }
 
@@ -353,7 +355,7 @@ contract IntexAuctionTargetRouter is
     function _sendIntexAuctionBidsTotals(uint32 emissionDay, uint16 totalPages, uint32 totalBids) internal {
         bytes memory message =
             BridgeMsgCodec.encodeBidsTotals(emissionDay, uint32(block.chainid), totalPages, totalBids);
-        bytes32 sendId = _sendTo(_desis(), message, IntexGas.BIDS_TOTALS);
+        bytes32 sendId = _sendToDesis(message, IntexGas.BIDS_TOTALS);
         emit IntexAuctionBidsTotalsSent(sendId, emissionDay, totalPages, totalBids);
     }
 
@@ -370,7 +372,7 @@ contract IntexAuctionTargetRouter is
         bytes memory message = BridgeMsgCodec.encodeBidsPage(
             emissionDay, uint32(block.chainid), pageIndex, totalPages, bidders, packedBids
         );
-        sendId = _sendTo(_desis(), message, IntexGas.bidsPage(bidders.length));
+        sendId = _sendToDesis(message, IntexGas.bidsPage(bidders.length));
         emit IntexAuctionBidsSent(sendId, emissionDay, pageIndex, totalPages, uint32(bidders.length));
     }
 
@@ -407,6 +409,14 @@ contract IntexAuctionTargetRouter is
         if (p.done) revert AlreadyResolved(idx);
         p.done = true;
         _sendIntexAuctionProceeds(p.emissionDay, p.pageIndex, p.amount);
+    }
+
+    /// @dev Local delivery has no transport id. A failed delivery unwinds the whole local round.
+    function _sendToDesis(bytes memory message, uint256 gasLimit) private returns (bytes32) {
+        if (block.chainid != OUTBE_CHAIN_ID) return _sendTo(_desis(), message, gasLimit);
+        bytes4 ack = IDesis(DESIS).receiveFromTarget(message);
+        if (ack != IDesis.receiveFromTarget.selector) revert InvalidDesisResponse();
+        return bytes32(0);
     }
 
     /// @dev Desis on Outbe, the recipient of the bids.

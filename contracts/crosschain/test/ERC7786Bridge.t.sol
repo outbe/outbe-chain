@@ -4,7 +4,6 @@ pragma solidity ^0.8.30;
 
 import {Test} from "forge-std/Test.sol";
 import {Vm} from "forge-std/Vm.sol";
-import {OutbeAdapter} from "src/adapters/OutbeAdapter.sol";
 import {ERC7786Bridge} from "src/ERC7786Bridge.sol";
 import {ERC7786GatewayMock} from "@openzeppelin/contracts/mocks/crosschain/ERC7786GatewayMock.sol";
 import {ERC7786RecipientMock} from "@openzeppelin/contracts/mocks/crosschain/ERC7786RecipientMock.sol";
@@ -86,71 +85,7 @@ contract GasLimitAttributeHarness {
     }
 }
 
-contract LoopbackRecipient is IERC7786Recipient {
-    error Rejected();
-    bytes32 public lastId;
-    bytes public sender;
-    address public caller;
-    bool public reject = true;
-
-    function accept() external {
-        reject = false;
-    }
-
-    function receiveMessage(bytes32 id, bytes calldata from, bytes calldata) external payable returns (bytes4) {
-        lastId = id;
-        sender = from;
-        caller = msg.sender;
-        if (reject) revert Rejected();
-        return IERC7786Recipient.receiveMessage.selector;
-    }
-}
-
 contract ERC7786BridgeTest is Test {
-    function _wireLoopback() internal {
-        OutbeAdapter adapter = Proxies.outbeAdapter(address(bridge), owner);
-        vm.startPrank(owner);
-        bridge.setRemoteBridge(_interop(address(bridge)));
-        bridge.setGateway(block.chainid, address(adapter));
-        vm.stopPrank();
-    }
-
-    function test_LoopbackDeliversSynchronouslyAndRollsBackFailedSends() public {
-        _wireLoopback();
-        LoopbackRecipient target = new LoopbackRecipient();
-        bytes memory recipient = _interop(address(target));
-        assertEq(bridge.getGateway(block.chainid + 1), gw);
-        assertEq(bridge.quote(recipient, "test", _noAttrs()), 0);
-        vm.expectRevert(LoopbackRecipient.Rejected.selector);
-        bridge.sendMessage(recipient, "test", _noAttrs());
-        assertEq(target.lastId(), bytes32(0));
-
-        target.accept();
-        bytes32 id = bridge.sendMessage(recipient, "test", _noAttrs());
-        bytes memory wrapped = _wrap(1, address(this), address(target), "test");
-        assertEq(id, keccak256(abi.encode(_interop(address(bridge)), wrapped)));
-        assertEq(target.lastId(), id);
-        assertEq(target.caller(), address(bridge));
-        assertEq(target.sender(), _interop(address(this)));
-        address adapter = bridge.getGateway(block.chainid);
-        vm.prank(adapter);
-        vm.expectRevert(ERC7786Bridge.ERC7786BridgeAlreadyExecuted.selector);
-        bridge.receiveMessage(id, _interop(address(bridge)), wrapped);
-        assertNotEq(bridge.sendMessage(recipient, "test", _noAttrs()), id);
-    }
-
-    function test_LoopbackOnlyAcceptsLocalHubAndZeroFee() public {
-        _wireLoopback();
-        OutbeAdapter adapter = OutbeAdapter(bridge.getGateway(block.chainid));
-        vm.expectRevert(OutbeAdapter.OnlyHub.selector);
-        adapter.sendMessage(_interop(address(bridge)), "", _noAttrs());
-        vm.prank(address(bridge));
-        vm.expectRevert(OutbeAdapter.WrongHub.selector);
-        adapter.sendMessage(_interop(app), "", _noAttrs());
-        vm.expectRevert(OutbeAdapter.NonZeroValue.selector);
-        bridge.sendMessage{value: 1}(_interop(app), "", _noAttrs());
-    }
-
     ERC7786Bridge internal bridge;
 
     address internal owner = makeAddr("owner");

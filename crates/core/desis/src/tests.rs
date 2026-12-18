@@ -186,6 +186,22 @@ fn sent_of_type(storage: &mut HashMapStorageProvider, msg_type: u8) -> Vec<SentM
         .collect()
 }
 
+fn mixed_delivery_provider(own_chain: u32, other_chain: u32) -> HashMapStorageProvider {
+    let mut provider = fixture_provider(&[own_chain, other_chain]);
+    provider.stub_sub_call_at(
+        outbe_system_common::addresses::CROSSCHAIN_BRIDGE_ADDRESS,
+        Bytes::from(vec![0xCD; 32]),
+    );
+    StorageHandle::enter(&mut provider, |s| {
+        s.set_code(
+            outbe_core_common::addresses::INTEX_AUCTION_TARGET_ROUTER_ADDRESS,
+            outbe_primitives::storage::Bytecode::new_raw(Bytes::from_static(&[0])),
+        )
+        .unwrap();
+    });
+    provider
+}
+
 fn with_targets<R>(chains: &[u32], f: impl FnOnce(StorageHandle) -> R) -> R {
     let mut storage = fixture_provider(chains);
     StorageHandle::enter(&mut storage, f)

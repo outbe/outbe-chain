@@ -77,15 +77,10 @@ contract ERC7786Bridge is
     }
 
     /// @param remoteBridges_ The ERC-7930 address of the hub on each remote chain, this one included.
-    /// @param localGateway_ Optional gateway for this chain only. Zero keeps the default route.
-    function initialize(address owner_, address gateway_, bytes[] calldata remoteBridges_, address localGateway_)
-        external
-        initializer
-    {
+    function initialize(address owner_, address gateway_, bytes[] calldata remoteBridges_) external initializer {
         __Ownable_init(owner_);
         __Pausable_init();
         if (gateway_ != address(0)) _setGateway(gateway_);
-        if (localGateway_ != address(0)) _setChainGateway(block.chainid, localGateway_);
         for (uint256 i = 0; i < remoteBridges_.length; i++) {
             _setRemoteBridge(remoteBridges_[i]);
         }
@@ -259,10 +254,6 @@ contract ERC7786Bridge is
 
     /// @dev Sets the gateway override for `chainId`. The zero address clears it back to the default gateway.
     function setGateway(uint256 chainId, address gateway) public virtual onlyOwner {
-        _setChainGateway(chainId, gateway);
-    }
-
-    function _setChainGateway(uint256 chainId, address gateway) private {
         require(chainId <= type(uint32).max, ERC7786BridgeChainIdTooLarge(chainId));
         _s().gateways[chainId] = gateway;
         // forge-lint: disable-next-line(unsafe-typecast) -- checked above to fit uint32
