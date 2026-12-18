@@ -70,8 +70,7 @@ contract IntexAuctionTargetRouterInboundIdempotencyTest is CrossChainTest {
             0,
             0,
             0,
-            1,
-            0
+            1
         );
     }
 
@@ -145,8 +144,7 @@ contract IntexAuctionTargetRouterInboundIdempotencyTest is CrossChainTest {
             0,
             0,
             0,
-            1,
-            0
+            1
         );
         _expectIgnored(BridgeMsgCodec.MSG_INTEX_AUCTION_START, InboundReason.INVALID);
         _deliver(packet);

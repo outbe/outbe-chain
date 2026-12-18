@@ -62,7 +62,6 @@ pub struct IntexAuctionStart {
     pub call_window: u32,
     pub call_threshold: u32,
     pub min_bid_quantity: u16,
-    pub bid_bond_minor: u128,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,7 +123,6 @@ pub fn encode_intex_auction_start(start: &IntexAuctionStart) -> Result<Bytes, Pr
     out.extend_from_slice(&start.call_window.to_be_bytes());
     out.extend_from_slice(&start.call_threshold.to_be_bytes());
     out.extend_from_slice(&start.min_bid_quantity.to_be_bytes());
-    out.extend_from_slice(&start.bid_bond_minor.to_be_bytes());
     out.push(rows);
     for price in &start.prices {
         out.extend_from_slice(&price.iso_code.to_be_bytes());

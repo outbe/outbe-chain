@@ -208,7 +208,7 @@ library TargetInbound {
     }
 
     /// @notice Decode INTEX_AUCTION_CANCEL, cancel the day on the Auction contract and close it in the escrow as a
-    ///         result of zero units does, so every lock and bond is returned at once.
+    ///         result of zero units does, so every lock is returned at once.
     /// @dev The handler acknowledges these cases without effect:
     ///      - a day that is already canceled (duplicate)
     ///      - a day with a result, or one that failed (obsolete)

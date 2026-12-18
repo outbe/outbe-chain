@@ -133,8 +133,7 @@ contract LocalDeliveryTest is Test {
             0,
             0,
             0,
-            1,
-            0
+            1
         );
     }
 

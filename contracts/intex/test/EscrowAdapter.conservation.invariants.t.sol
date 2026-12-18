@@ -65,29 +65,14 @@ contract EscrowConservationHandler is Test {
         try escrow.returnIntexAuctionAsset(_series(seriesSeed), _bidder(bidderSeed)) {} catch {}
     }
 
-    function lockBond(uint256 seriesSeed, uint256 bidderSeed, uint128 amountSeed) external {
-        uint128 amount = uint128(bound(amountSeed, 1, 1_000_000e6));
-        vm.prank(auction);
-        try escrow.lockIntexAuctionBidBond(_series(seriesSeed), _bidder(bidderSeed), amount) {} catch {}
-    }
-
-    function releaseBond(uint256 seriesSeed, uint256 bidderSeed) external {
-        vm.prank(auction);
-        try escrow.unlockIntexAuctionBidBond(_series(seriesSeed), _bidder(bidderSeed), 0) {} catch {}
-    }
-
-    function claimBondAfterTimeout(uint256 seriesSeed, uint256 bidderSeed) external {
-        try escrow.unlockIntexAuctionBidBondAfterTimeout(_series(seriesSeed), _bidder(bidderSeed)) {} catch {}
-    }
-
     function warp(uint256 secondsSeed) external {
         skip(bound(secondsSeed, 1 hours, 10 days));
     }
 }
 
-/// @dev The sum of every live series' `totalLocked` plus every live commit bond equals the single
+/// @dev The sum of every live series' `totalLocked` equals the single
 ///      pooled ERC6909 balance the adapter holds in The Compact, across randomized
-///      lock/finalize/claim/bond actions.
+///      lock/finalize/claim actions.
 contract EscrowAdapterConservationInvariantTest is StdInvariant, Test {
     EscrowAdapter internal escrow;
     MockTheCompact internal compact;
@@ -122,14 +107,11 @@ contract EscrowAdapterConservationInvariantTest is StdInvariant, Test {
 
         handler = new EscrowConservationHandler(escrow, auction, bridger, bidders, emissionDays);
 
-        bytes4[] memory selectors = new bytes4[](7);
+        bytes4[] memory selectors = new bytes4[](4);
         selectors[0] = EscrowConservationHandler.lock.selector;
         selectors[1] = EscrowConservationHandler.finalize.selector;
         selectors[2] = EscrowConservationHandler.claim.selector;
         selectors[3] = EscrowConservationHandler.warp.selector;
-        selectors[4] = EscrowConservationHandler.lockBond.selector;
-        selectors[5] = EscrowConservationHandler.releaseBond.selector;
-        selectors[6] = EscrowConservationHandler.claimBondAfterTimeout.selector;
         targetSelector(FuzzSelector({addr: address(handler), selectors: selectors}));
         targetContract(address(handler));
     }
@@ -140,15 +122,8 @@ contract EscrowAdapterConservationInvariantTest is StdInvariant, Test {
             (,, uint128 totalLocked) = escrow.auctionStatus(emissionDays[i]);
             sumTotalLocked += totalLocked;
         }
-        // Commit bonds share the pooled lockId with bid escrow but are accounted separately.
-        uint256 sumBonds;
-        for (uint256 i = 0; i < emissionDays.length; i++) {
-            for (uint256 j = 0; j < bidders.length; j++) {
-                sumBonds += escrow.getIntexAuctionBidBond(emissionDays[i], bidders[j]).amount;
-            }
-        }
         uint256 pooled = compact.balanceOf(address(escrow), escrow.lockId());
-        assertEq(sumTotalLocked + sumBonds, pooled, "sum(totalLocked) + sum(bonds) != pooled Compact balance");
+        assertEq(sumTotalLocked, pooled, "sum(totalLocked) != pooled Compact balance");
     }
 
     /// @dev A winner's payment left with the proceeds, so its lock still holds only the change.

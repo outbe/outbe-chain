@@ -396,5 +396,4 @@ fn a_live_start_announces_the_windows_and_the_folded_profile() {
     );
     assert_eq!(created.minBidRate, config.min_bid_rate);
     assert_eq!(created.minBidQuantity, u32::from(config.min_bid_quantity));
-    assert_eq!(created.bidBondMinor, U256::from(config.bid_bond_minor));
 }

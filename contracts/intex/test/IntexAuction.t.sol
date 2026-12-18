@@ -79,8 +79,7 @@ contract AuctionTest is Test {
             minBidRate: minBidRate,
             prices: ReferenceCurrencyPriceLib.onePriced(840, entryPrice, 200),
             callTrigger: IIntexAuction.IntexCallTrigger({callWindow: 0, callThreshold: 0, callNoticePeriod: 0}),
-            minBidQuantity: minBidQuantity,
-            bidBondMinor: 0
+            minBidQuantity: minBidQuantity
         });
     }
 

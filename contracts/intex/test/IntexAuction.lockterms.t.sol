@@ -71,8 +71,7 @@ contract IntexAuctionLockTermsTest is Test {
                 minBidRate: 50,
                 prices: ReferenceCurrencyPriceLib.onePriced(840, 1e6, 200),
                 callTrigger: IIntexAuction.IntexCallTrigger({callWindow: 0, callThreshold: 0, callNoticePeriod: 0}),
-                minBidQuantity: 1,
-                bidBondMinor: 0
+                minBidQuantity: 1
             })
         );
 

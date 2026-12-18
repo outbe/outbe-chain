@@ -54,7 +54,7 @@ contract BridgeMsgCodecMinLengthTest is Test {
         pure
         returns (bytes memory)
     {
-        return BridgeMsgCodec.encodeIntexAuctionStart(20_250_101, 100, 200, 300, 1e6, 1e6, rows, 5, 6, 7, 1, 9e6);
+        return BridgeMsgCodec.encodeIntexAuctionStart(20_250_101, 100, 200, 300, 1e6, 1e6, rows, 5, 6, 7, 1);
     }
 
     function test_EveryFloorAdmitsWhatTheEncoderProduces() public pure {

@@ -26,7 +26,7 @@ contract BridgeMsgCodecValidationTest is Test {
 
     function test_AuctionStageStart_OverLong_Reverts() public {
         bytes memory packet = BridgeMsgCodec.encodeIntexAuctionStart(
-            1, 100, 200, 300, 1e6, 1e6, ReferenceCurrencyPriceLib.one(840, 2e6, 4e6), 5, 6, 7, 1, 9e6
+            1, 100, 200, 300, 1e6, 1e6, ReferenceCurrencyPriceLib.one(840, 2e6, 4e6), 5, 6, 7, 1
         );
         bytes memory tooLong = abi.encodePacked(packet, hex"00");
         vm.expectRevert(
@@ -57,7 +57,7 @@ contract BridgeMsgCodecValidationTest is Test {
 
     function test_AuctionStageStart_Truncated_RevertsTyped() public {
         bytes memory packet = BridgeMsgCodec.encodeIntexAuctionStart(
-            1, 100, 200, 300, 1e6, 1e6, ReferenceCurrencyPriceLib.one(840, 2e6, 4e6), 5, 6, 7, 1, 9e6
+            1, 100, 200, 300, 1e6, 1e6, ReferenceCurrencyPriceLib.one(840, 2e6, 4e6), 5, 6, 7, 1
         );
         bytes memory truncated = new bytes(packet.length - 1);
         for (uint256 i = 0; i < truncated.length; i++) {
@@ -138,7 +138,7 @@ contract BridgeMsgCodecValidationTest is Test {
     function test_FixedWidth_RoundTrips_StillPass() public view {
         (uint32 s,,) = BridgeMsgCodec.decodeAuctionParams(
             BridgeMsgCodec.encodeIntexAuctionStart(
-                42, 1, 2, 3, 1e6, 1, ReferenceCurrencyPriceLib.one(840, 2, 4e6), 5, 6, 7, 1, 9e6
+                42, 1, 2, 3, 1e6, 1, ReferenceCurrencyPriceLib.one(840, 2, 4e6), 5, 6, 7, 1
             )
         );
         assertEq(s, 42, "stageStart");

@@ -66,7 +66,7 @@ library BridgeMsgCodec {
     uint16 internal constant HEADER_LEN = 2;
 
     // Fixed head of AUCTION_STAGE_START; the price rows follow it.
-    uint16 internal constant MIN_LEN_INTEX_AUCTION_START = 69;
+    uint16 internal constant MIN_LEN_INTEX_AUCTION_START = 53;
     /// @notice Bytes per reference-price row: [iso(2)][entry(8)][call(8)].
     uint16 internal constant REFERENCE_PRICE_LEN = 18;
     uint16 internal constant MIN_LEN_INTEX_AUCTION_CLEARING_START = 6;
@@ -263,10 +263,10 @@ library BridgeMsgCodec {
     }
 
     /// @notice Encodes AUCTION_STAGE_START message.
-    /// @dev encodePacked layout, 69 bytes of head plus 18 per priced currency:
+    /// @dev encodePacked layout, 53 bytes of head plus 18 per priced currency:
     ///      [bodyVersion(1)][msgType(1)][emissionDay(4)][commitEnd(4)][revealEnd(4)][issuanceEnd(4)]
     ///      [promisLoadMinor(16)][minBidRate(4)][callNoticePeriod(4)][callWindow(4)]
-    ///      [callThreshold(4)][minBidQuantity(2)][bidBondMinor(16)][priceCount(1)]
+    ///      [callThreshold(4)][minBidQuantity(2)][priceCount(1)]
     ///      then [isoCode(2)][entryPrice(8)][callPrice(8)] per currency.
     /// @param _emissionDay The emission day (yyyymmdd).
     /// @param _commitEnd The commit-stage end timestamp.
@@ -279,8 +279,6 @@ library BridgeMsgCodec {
     /// @param _callWindow The call-trigger observation window in seconds.
     /// @param _callThreshold The call-trigger threshold in seconds.
     /// @param _minBidQuantity The minimum acceptable intex bid quantity.
-    /// @param _bidBondMinor The commit-entry bond (payment-token minor units). 0 disables the
-    ///        bond.
     /// @return The wire-encoded AUCTION_STAGE_START message.
     function encodeIntexAuctionStart(
         uint32 _emissionDay,
@@ -293,8 +291,7 @@ library BridgeMsgCodec {
         uint32 _callNoticePeriod,
         uint32 _callWindow,
         uint32 _callThreshold,
-        uint16 _minBidQuantity,
-        uint128 _bidBondMinor
+        uint16 _minBidQuantity
     ) internal pure returns (bytes memory) {
         // The row count is one byte on the wire.
         if (_prices.length > type(uint8).max) {
@@ -323,7 +320,6 @@ library BridgeMsgCodec {
             _callWindow,
             _callThreshold,
             _minBidQuantity,
-            _bidBondMinor,
             rows
         );
     }
@@ -410,7 +406,7 @@ library BridgeMsgCodec {
     ///         router's runtime size (EIP-170). Mirrors `encodeIntexAuctionStart`'s layout:
     ///         [bodyVersion(1)][msgType(1)][emissionDay(4)][commitEnd(4)][revealEnd(4)][issuanceEnd(4)]
     ///         [promisLoadMinor(16)][minBidRate(4)][callNoticePeriod(4)][callWindow(4)]
-    ///         [callThreshold(4)][minBidQuantity(2)][bidBondMinor(16)][priceCount(1)]
+    ///         [callThreshold(4)][minBidQuantity(2)][priceCount(1)]
     /// @param _msg The wire-encoded AUCTION_STAGE_START message.
     /// @return emissionDay The emission day (yyyymmdd).
     /// @return schedule The decoded commit/reveal/issuance schedule.
@@ -441,8 +437,7 @@ library BridgeMsgCodec {
             }),
             minBidRate: uint32(bytes4(_msg[34:38])),
             minBidQuantity: uint16(bytes2(_msg[50:52])),
-            prices: new IIntexAuction.ReferenceCurrencyPrice[](0),
-            bidBondMinor: uint128(bytes16(_msg[52:68]))
+            prices: new IIntexAuction.ReferenceCurrencyPrice[](0)
         });
 
         params.prices = _referencePrices(_msg);
@@ -454,7 +449,7 @@ library BridgeMsgCodec {
         pure
         returns (IIntexAuction.ReferenceCurrencyPrice[] memory rows)
     {
-        uint256 count = uint8(_msg[68]);
+        uint256 count = uint8(_msg[52]);
         if (_msg.length != MIN_LEN_INTEX_AUCTION_START + count * REFERENCE_PRICE_LEN) {
             revert InvalidPayloadLength(MSG_INTEX_AUCTION_START, _msg.length, MIN_LEN_INTEX_AUCTION_START);
         }

@@ -408,7 +408,7 @@ fn start_intex_auction(
     .collect();
     let promis_load_minor = set_intex_promis_load(contract, emission_day, &rows)?;
     let mut config = AuctionConfig::from_reference_prices(rows, promis_load_minor);
-    fold_profile(storage, contract, &mut config)?;
+    fold_profile(contract, &mut config)?;
     fix_call_terms(storage, &mut config)?;
     contract.write_auction_config(emission_day, &config)?;
     let start = IntexAuctionStart {
@@ -447,7 +447,6 @@ fn start_intex_auction(
         unitPromisLoadMinor: U256::from(config.promis_load_minor),
         minBidRate: config.min_bid_rate,
         minBidQuantity: u32::from(config.min_bid_quantity),
-        bidBondMinor: U256::from(config.bid_bond_minor),
     })?;
     Ok(StartOutcome::Started)
 }

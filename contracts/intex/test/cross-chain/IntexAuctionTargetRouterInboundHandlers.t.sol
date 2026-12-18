@@ -323,8 +323,7 @@ contract IntexAuctionTargetRouterInboundHandlersTest is CrossChainTest {
                 0,
                 0,
                 0,
-                1,
-                0
+                1
             )
         );
         assertEq(uint8(auction.auctionStage(EMISSION_DAY)), uint8(IIntexAuction.AuctionStage.Canceled));
@@ -344,8 +343,7 @@ contract IntexAuctionTargetRouterInboundHandlersTest is CrossChainTest {
             minBidRate: 60e6,
             prices: ReferenceCurrencyPriceLib.onePriced(840, ENTRY_PRICE, ENTRY_PRICE),
             callTrigger: IIntexAuction.IntexCallTrigger({callWindow: 0, callThreshold: 0, callNoticePeriod: 0}),
-            minBidQuantity: 1,
-            bidBondMinor: 0
+            minBidQuantity: 1
         });
         vm.prank(address(bnbRouter));
         auction.startAuction(EMISSION_DAY, schedule, params);
