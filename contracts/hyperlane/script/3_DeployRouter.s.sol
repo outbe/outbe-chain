@@ -8,6 +8,8 @@ import {Config, Core, HyperlaneCreate3, HyperlaneStep} from "./HyperlaneCreate3.
 /// @dev Deploys the ValidatorAnnounce and the Interchain Account router, and enrolls the router of
 ///      each chain of the deployment, this one included. The router has the same address on every
 ///      chain, so a chain that has no deploy yet is enrolled too.
+///
+///      The required Mailbox hook checks the ICA owner on every chain. DeployAll runs it.
 contract DeployRouter is HyperlaneStep {
     // The values of the Hyperlane CLI.
     uint256 constant COMMIT_TX_GAS_USAGE = 50_000;

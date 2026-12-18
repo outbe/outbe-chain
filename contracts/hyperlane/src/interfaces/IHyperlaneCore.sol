@@ -22,6 +22,12 @@ interface IInterchainAccountRouter {
         payable
         returns (bytes32);
 
+    /// @dev Local account for calls from the enrolled remote router with the default salt.
+    function getLocalInterchainAccount(uint32 origin, address owner, address router, address ism)
+        external
+        view
+        returns (address);
+
     /// @dev Native fee required by {callRemote} for `_destination` and `_gasLimit`.
     function quoteGasPayment(uint32 _destination, uint256 _gasLimit) external view returns (uint256);
 

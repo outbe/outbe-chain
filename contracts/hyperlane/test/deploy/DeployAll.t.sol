@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
+import {Vm} from "forge-std/Vm.sol";
 import {Test} from "forge-std/Test.sol";
 import {Mailbox} from "@hyperlane-xyz/core/contracts/Mailbox.sol";
 import {MerkleTreeHook} from "@hyperlane-xyz/core/contracts/hooks/MerkleTreeHook.sol";
@@ -104,6 +105,48 @@ contract DeployAllTest is Test {
         assertGt(Mailbox(a.mailbox).quoteDispatch(DESTINATION, _toBytes32(address(this)), "paid"), 0);
     }
 
+    address private deliveredBy;
+
+    function receiveFromTarget(bytes calldata payload) external returns (bytes4) {
+        require(keccak256(payload) == keccak256("bids"));
+        deliveredBy = msg.sender;
+        return this.receiveFromTarget.selector;
+    }
+
+    function test_TargetIcaMatchesTheCallerOnOutbe() public {
+        // Restore the pre-deploy state between domains to reproduce equal CREATE3 addresses.
+        uint256 beforeDeployment = vm.snapshotState();
+        script.deployAll(factory, SALT, address(script), c);
+        Core memory a = script.addresses(factory, SALT, address(script));
+        InterchainAccountRouter router = InterchainAccountRouter(payable(a.icaRouter));
+        CallLib.Call[] memory calls = _calls();
+        calls[0].data = abi.encodeCall(this.receiveFromTarget, ("bids"));
+        bytes memory hook = abi.encodePacked(uint16(1), uint256(0), uint256(500_000), a.intexAuctionTargetRouter);
+        vm.recordLogs();
+        vm.prank(a.intexAuctionTargetRouter);
+        bytes32 id = router.callRemote(DESTINATION, calls, hook);
+        bytes memory message;
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; ++i) {
+            if (
+                logs[i].emitter == a.mailbox && logs[i].topics[0] == keccak256("Dispatch(address,uint32,bytes32,bytes)")
+            ) {
+                message = abi.decode(logs[i].data, (bytes));
+            }
+        }
+        assertEq(keccak256(message), id);
+        bytes memory metadata = _sign(a, ORIGIN, id);
+
+        assertTrue(vm.revertToState(beforeDeployment));
+        vm.chainId(DESTINATION);
+        c.outbe = true;
+        script.deployAll(factory, SALT, address(script), c);
+        address account =
+            address(router.getLocalInterchainAccount(ORIGIN, a.intexAuctionTargetRouter, a.icaRouter, address(0)));
+        _relay(a, id, message, metadata);
+        assertEq(deliveredBy, account);
+    }
+
     function test_MessageGoesFromOutbeToOutbe() public {
         vm.chainId(DESTINATION);
         c.outbe = true;
@@ -180,14 +223,20 @@ contract DeployAllTest is Test {
         bytes32 id,
         bytes memory message
     ) private {
+        _relay(destination, id, message, _sign(origin, originDomain, id));
+    }
+
+    function _sign(Core memory origin, uint32 originDomain, bytes32 id) private view returns (bytes memory metadata) {
         bytes32 root = MerkleTreeHook(origin.merkleTreeHook).root();
         bytes32 digest = CheckpointLib.digest(originDomain, _toBytes32(origin.merkleTreeHook), root, 0, id);
-        bytes memory metadata = abi.encodePacked(_toBytes32(origin.merkleTreeHook), root, uint32(0));
+        metadata = abi.encodePacked(_toBytes32(origin.merkleTreeHook), root, uint32(0));
         for (uint256 i = 0; i < keys.length; i++) {
             (uint8 v, bytes32 r, bytes32 s) = vm.sign(keys[i], digest);
             metadata = abi.encodePacked(metadata, r, s, v);
         }
+    }
 
+    function _relay(Core memory destination, bytes32 id, bytes memory message, bytes memory metadata) private {
         vm.fee(4 gwei);
         vm.deal(destination.relay, 1 ether);
         bytes[] memory metadatas = new bytes[](1);

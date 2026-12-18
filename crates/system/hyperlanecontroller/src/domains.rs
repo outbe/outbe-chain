@@ -16,7 +16,7 @@ use crate::errors::HyperlaneControllerError;
 use crate::precompile::IHyperlaneController;
 use crate::runtime::{call, call_local, call_remote, validate_validators};
 use crate::schema::HyperlaneControllerContract;
-use crate::sol_ext::{IHyperlaneRouter, IStorageMultisigIsm};
+use crate::sol_ext::{IHyperlaneRouter, IInterchainAccountRouter, IStorageMultisigIsm};
 
 /// The contracts of one domain that the controller stores.
 #[derive(Clone, Copy, Debug)]
@@ -64,6 +64,29 @@ impl HyperlaneControllerContract<'_> {
         IHyperlaneRouter::routersCall::abi_decode_returns(&ret).map_err(|_| {
             HyperlaneControllerError::UndecodableReturn("InterchainAccountRouter routers").into()
         })
+    }
+
+    /// Address that executes default-salt calls from an EVM owner on an enrolled domain.
+    pub fn local_ica_for(&self, domain: u32, owner: Address) -> Result<Address> {
+        let local = self.ica_router.read()?;
+        if local.is_zero() {
+            return Err(HyperlaneControllerError::NotInitialized.into());
+        }
+        let enrolled = self.enrolled_ica_router(domain)?;
+        let router = Address::from_word(enrolled);
+        if router.is_zero() || router.into_word() != enrolled {
+            return Err(HyperlaneControllerError::UnknownDomain { domain }.into());
+        }
+        let input = IInterchainAccountRouter::getLocalInterchainAccountCall {
+            origin: domain,
+            owner,
+            router,
+            ism: Address::ZERO,
+        };
+        let ret = self.storage.staticcall(local, input.abi_encode().into())?;
+        IInterchainAccountRouter::getLocalInterchainAccountCall::abi_decode_returns(&ret).map_err(
+            |_| HyperlaneControllerError::UndecodableReturn("getLocalInterchainAccount").into(),
+        )
     }
 
     /// Current set as stored by the local ISM (the source of truth).
