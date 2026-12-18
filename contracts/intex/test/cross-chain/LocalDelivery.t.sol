@@ -52,7 +52,7 @@ contract LocalTokenBridge {
 }
 
 /// @dev CrosschainBridge delivers directly on Outbe. The router returns bids in the same call.
-contract LocalLoopbackTest is Test {
+contract LocalDeliveryTest is Test {
     uint32 internal constant DAY = 20260714;
     uint128 internal constant PROMIS_LOAD_MINOR = 1e6;
     uint256 internal constant INITIAL_WCOEN_BALANCE = 100e18;
