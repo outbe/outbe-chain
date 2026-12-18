@@ -78,13 +78,14 @@ contract DeployAll is
     function config(address deployer) public returns (Config memory) {
         uint256[] memory remoteChainIds = vm.envUint("REMOTE_CHAIN_IDS", ",");
         _requireDeclaredChain(remoteChainIds);
+        Transport memory t = transport(deployer);
         return Config({
-            owner: vm.envOr("KEEP_DEPLOYER_AS_OWNER", false) ? deployer : governanceOwner(),
+            owner: vm.envOr("KEEP_DEPLOYER_AS_OWNER", false) ? deployer : t.outbeIca,
             outbe: onOutbe(),
             compact: vm.envAddress("COMPACT_ADDRESS"),
             wcoen: vm.envAddress("WCOEN_ADDRESS"),
             remoteChainIds: remoteChainIds,
-            transport: transport(deployer)
+            transport: t
         });
     }
 
