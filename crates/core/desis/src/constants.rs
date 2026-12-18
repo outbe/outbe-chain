@@ -1,20 +1,9 @@
 /// Minimum-bid-quantity floor: 4% of the prior series' issued count (basis points).
 pub const BID_QUANTITY_FLOOR_BPS: u32 = 400;
 
-/// Bid fan-in deadline: clearing proceeds without chains that have not reported
-/// BIDS_TOTALS within this window after the start of the hour the collection stage starts in. A repair window
-/// for parked legs. It must stay under 24h so the deadline clear lands on the
-/// same UTC day as the dispatch.
+/// Time from the scheduled end of reveal to the exclusive bid cutoff.
+/// A delayed request does not extend the window.
 pub const BIDS_FANIN_TIMEOUT_SECS: u64 = 8 * outbe_primitives::time::SECONDS_PER_HOUR;
-
-/// Most bids of a day that clear in the delivery of its last bids. With every bid winning, 1,024
-/// bids on 16 chains in one currency pair clear for about 9,000,000 gas. A larger day waits for
-/// the tick at 08:00, which clears it only within the budget of the tick.
-pub const EVENT_CLEARING_MAX_BIDS: u32 = 1_024;
-
-/// Most currency pairs of a day that clear in the delivery of its last bids. Each winning pair
-/// opens a series on up to 16 chains for about 1,100,000 gas.
-pub const EVENT_CLEARING_MAX_PAIRS: usize = 8;
 
 /// Mirrors `outbe_intexfactory::targets::MAX_TARGET_CHAINS`. The work budgets of Desis are measured with this many
 /// targets, so a longer snapshot fails the day instead of the run.
@@ -27,11 +16,6 @@ pub const ADVANCE_REVEAL_END_GAS: u64 = 5_102_000;
 pub const ADVANCE_FAIL_GAS: u64 = 110_000;
 /// Any small step of a day: a stage flip, a removal from the schedule, or nothing due.
 pub const ADVANCE_DAY_BASE_GAS: u64 = 20_000;
-
-/// The steps due at one midnight: a start, a commit end and a reveal end. A day that failed to
-/// clear the day before fails in the next block.
-pub const ADVANCE_AUCTIONS_BUDGET_GAS: u64 =
-    ADVANCE_START_GAS + ADVANCE_REVEAL_END_GAS + 5 * ADVANCE_DAY_BASE_GAS;
 
 /// Midnight-anchored schedule: the commit, reveal and Intex issuance windows each span one day.
 pub const COMMIT_WINDOW_SECONDS: u64 = outbe_primitives::time::SECONDS_PER_DAY;

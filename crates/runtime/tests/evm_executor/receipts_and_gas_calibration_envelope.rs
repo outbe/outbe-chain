@@ -56,7 +56,8 @@ fn calibration_supported_liveness_overlap() {
 fn calibrated_canonical_envelope_fits_artifact_limit() {
     let handlers = outbe_cycle::tasks::ACTIVE_TASKS
         .iter()
-        .try_fold(0u64, |sum, spec| sum.checked_add(spec.work_budget_gas()))
+        .filter_map(|spec| spec.work_budget_gas())
+        .try_fold(0u64, u64::checked_add)
         .unwrap();
     let artifact_limit = outbe_primitives::system_tx::SYSTEM_TX_ARTIFACT_GAS_LIMIT;
     assert!(handlers < artifact_limit / 2);

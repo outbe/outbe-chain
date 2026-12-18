@@ -107,7 +107,7 @@ pub fn handle_cycle_tick_with_tasks(
 }
 
 /// Dispatches every active task whose `next_fire_at` is `<=
-/// ctx.block.timestamp`. Each handler runs in an atomic work-budget scope.
+/// ctx.block.timestamp`. Each handler runs in a checkpoint with an optional local gas limit.
 /// Ordinary reverts consume the slot; budget exhaustion rolls back the handler
 /// and leaves it and its due dependents pending. Independent work can continue.
 /// Isolated economic panics, halts, and write protection also consume the slot.
@@ -179,7 +179,7 @@ fn run_due_task(
     handler_gas: &mut u64,
 ) -> Result<WalkOutcome> {
     let before = ctx.storage.gas_used()?;
-    let result = ctx.storage.with_trigger_budget(spec.work_budget_gas(), || {
+    let run = || {
         if !spec.isolates_panic {
             return spec.handler.run(ctx);
         }
@@ -191,7 +191,11 @@ fn run_due_task(
                 Err(PrecompileError::revert("cycle task panicked"))
             }
         }
-    });
+    };
+    let result = match spec.work_budget_gas() {
+        Some(budget) => ctx.storage.with_trigger_budget(budget, run),
+        None => ctx.storage.with_checkpoint(run),
+    };
     let consumed = ctx
         .storage
         .gas_used()?
