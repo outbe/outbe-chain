@@ -16,7 +16,7 @@ interface IInterchainAccountRouter {
 
     /// @dev Dispatches `_calls` for the caller's Interchain Account on `_destination` to execute.
     /// `_hookMetadata` (StandardHookMetadata) carries the gas limit that the IGP charges for.
-    /// A system router exempt from IGP sends zero native value.
+    /// The caller must supply the IGP fee (see {quoteGasPayment}) as `msg.value`.
     function callRemote(uint32 _destination, Call[] calldata _calls, bytes calldata _hookMetadata)
         external
         payable

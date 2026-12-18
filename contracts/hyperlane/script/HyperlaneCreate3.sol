@@ -35,6 +35,7 @@ struct Core {
     address validatorAnnounce;
     address icaRouter;
     address intexAuctionTargetRouter;
+    /// @dev The required hook that checks the owner of Interchain Account calls.
     address zeroFeeIcaHook;
 }
 

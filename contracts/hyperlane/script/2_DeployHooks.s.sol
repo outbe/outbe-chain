@@ -111,10 +111,12 @@ contract DeployHooks is HyperlaneStep {
         return StaticAggregationHookFactory(a.hookFactory).getAddress(_requiredHooks(a));
     }
 
+    /// @dev The only caller authorized to dispatch through the zero-fee ICA router on this chain.
     function icaOwner(Core memory a, Config memory c) public pure returns (address) {
         return c.outbe ? CROSSCHAIN_BRIDGE : a.intexAuctionTargetRouter;
     }
 
+    /// @dev The gas oracle of `domain` on this chain.
     function gasOracle(Core memory a, Config memory c, uint32 domain) public view returns (address) {
         return c.outbe && domain != block.chainid ? HYPERLANE_CONTROLLER : a.gasOracle;
     }
