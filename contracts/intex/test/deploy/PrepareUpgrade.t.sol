@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity 0.8.30;
 
-import {CROSSCHAIN_BRIDGE} from "@shared/DeployScript.sol";
 import {Test} from "forge-std/Test.sol";
 import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
@@ -43,16 +42,13 @@ contract PrepareUpgradeTest is Test {
             bridge: address(0xB0B),
             outbeChainId: uint32(block.chainid),
             wcoenBridge: address(0xC0E),
-            outbeIca: address(0x1CA)
+            outbeIca: deploy.outbeAccount()
         });
         deploy.deployWith(PK, config);
-        // A legacy local router trusts the ICA. The new implementation must trust
-        // the native bridge instead, in both the direct and governance upgrades.
-        config.transport.outbeIca = CROSSCHAIN_BRIDGE;
         s = deploy.addresses(deploy.create3Factory(), deploy.saltVersion(), vm.addr(PK));
     }
 
-    function test_DeployerOwned_MigratesLocalSenderAndKeepsOtherLinks() public {
+    function test_DeployerOwned_UpgradesWithTheKeyAndKeepsEveryLink() public {
         address[5] memory proxies = deploy.proxies(s);
         address[5] memory oldImpls;
         for (uint256 i = 0; i < proxies.length; i++) {
@@ -68,7 +64,7 @@ contract PrepareUpgradeTest is Test {
         assertEq(bytes(script.proposal()).length, 0, "no payload");
     }
 
-    function test_GovernanceOwned_MigratesLocalSenderInOnePayload() public {
+    function test_GovernanceOwned_PrintsOnePayloadWithTheLiveLinks() public {
         _handOver();
         script.setSourceCommit("abc123");
         address oldImpl = _implementation(s.intexAuctionTargetRouter);
