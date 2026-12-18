@@ -131,35 +131,6 @@
   },
   {
     "type": "function",
-    "name": "receiveMessage",
-    "inputs": [
-      {
-        "name": "receiveId",
-        "type": "bytes32",
-        "internalType": "bytes32"
-      },
-      {
-        "name": "sender",
-        "type": "bytes",
-        "internalType": "bytes"
-      },
-      {
-        "name": "payload",
-        "type": "bytes",
-        "internalType": "bytes"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "",
-        "type": "bytes4",
-        "internalType": "bytes4"
-      }
-    ],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
     "name": "supportsInterface",
     "inputs": [
       {

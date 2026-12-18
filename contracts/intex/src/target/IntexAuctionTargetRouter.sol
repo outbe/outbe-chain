@@ -12,11 +12,10 @@ import {IIntexAuction} from "./interfaces/IIntexAuction.sol";
 import {IIntexNFT1155} from "../shared/interfaces/IIntexNFT1155.sol";
 import {IEscrowAdapter} from "./interfaces/IEscrowAdapter.sol";
 import {IERC20Router} from "@tokens/interfaces/IERC20Router.sol";
-import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
+import {IInterchainAccountRouter} from "@hyperlane/interfaces/IHyperlaneCore.sol";
 import {DESIS, IDesis} from "@precompiles/IDesis.sol";
 import {IIntexFactory, INTEX_FACTORY} from "@precompiles/IIntexFactory.sol";
 import {IIntexAuctionTargetRouter} from "./interfaces/IIntexAuctionTargetRouter.sol";
-import {ERC7786Sender} from "../shared/ERC7786Sender.sol";
 import {BridgeMsgCodec} from "../shared/libs/BridgeMsgCodec.sol";
 import {IntexGas} from "../shared/libs/IntexGas.sol";
 import {TargetInbound} from "./libs/TargetInbound.sol";
@@ -31,17 +30,10 @@ import {
 
 /// @title IntexAuctionTargetRouter
 /// @author Outbe
-/// @notice BNB-side router: sends BIDS_BATCH to Outbe over the protocol-agnostic ERC-7786 bridge (the
-///         `crosschain` hub), which selects the active transport, and receives auction/series messages
-///         from the Interchain Account of Outbe.
-/// @dev UUPS upgradeable behind an ERC1967 proxy. The bridge (from {ERC7786Sender}) and every
-///      contract the router drives or hears from are implementation immutables, so every upgrade
-///      must pass the same ones to the constructor.
-///      All auction/series auction messages are keyed by `emissionDay`. Series messages
-///      (issuance/mark) are keyed by `seriesId`.
+/// @notice Receives commands from Outbe and returns auction bids by ICA or directly on Outbe.
+/// @dev UUPS proxy. Preserve the immutable transport and auction links across upgrades.
 contract IntexAuctionTargetRouter is
     IIntexAuctionTargetRouter,
-    ERC7786Sender,
     OwnableUpgradeable,
     ReentrancyGuardTransient,
     UUPSUpgradeable
@@ -49,6 +41,11 @@ contract IntexAuctionTargetRouter is
     using SafeERC20 for IERC20;
 
     error InvalidDesisResponse();
+
+    IInterchainAccountRouter public immutable ICA_ROUTER;
+
+    /// @dev Native float for the WCOEN proceeds bridge only.
+    receive() external payable {}
 
     /// @notice Max BIDS_BATCH count per day's relay. The receiver's 256-bit arrival mask bounds it.
     uint16 internal constant MAX_BIDS_PAGES = 256;
@@ -81,14 +78,16 @@ contract IntexAuctionTargetRouter is
 
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor(
-        address bridge_,
+        address icaRouter_,
         uint32 outbeChainId_,
         address erc20Router_,
         address intexAuction_,
         address intexNFT1155_,
         address escrowAdapter_,
         address outbeIca_
-    ) ERC7786Sender(bridge_) {
+    ) {
+        if (icaRouter_ == address(0)) revert ZeroAddress("icaRouter");
+        ICA_ROUTER = IInterchainAccountRouter(icaRouter_);
         if (erc20Router_ == address(0)) revert ZeroAddress("erc20Router");
         if (intexAuction_ == address(0)) revert ZeroAddress("intexAuction");
         if (intexNFT1155_ == address(0)) revert ZeroAddress("intexNFT1155");
@@ -254,9 +253,7 @@ contract IntexAuctionTargetRouter is
         emit IntexAuctionBidsPauseSent(sendId, emissionDay, p.nextPage, p.totalPages);
     }
 
-    /// @notice Permissionless push for a day whose bids have not all left, for a relay float that
-    ///         ran dry. Only a day past its reveal accepts it, and only the inbound CLEARING sets
-    ///         that stage.
+    /// @notice Resume unfinished bids after the inbound ClearingStart.
     /// @param emissionDay Emission day (yyyymmdd) to continue relaying.
     function sendIntexAuctionBids(uint32 emissionDay) external nonReentrant {
         IntexAuctionTargetRouterStorage storage $ = _ts();
@@ -265,7 +262,7 @@ contract IntexAuctionTargetRouter is
             revert NoIntexAuctionBidsToSend(emissionDay);
         }
         uint16 pageBefore = $.intexAuctionBidsSendState[emissionDay].nextPage;
-        // Sends go to the immutable bridge. The writes after them are the relay's own progress.
+        // Sends go to the configured transport. The writes after them are the relay's own progress.
         // slither-disable-next-line reentrancy-eth
         _sendIntexAuctionBids(emissionDay);
         _sendIntexAuctionBidsPauseIfAdvanced(emissionDay, pageBefore);
@@ -350,7 +347,7 @@ contract IntexAuctionTargetRouter is
         _sendOneIntexAuctionBidsPage(emissionDay, pageIndex, totalPages, bidders, packedBids);
     }
 
-    /// @dev Encode and `_sendTo` the BIDS_TOTALS completeness marker for a day. Carries this chain's
+    /// @dev Send the BIDS_TOTALS completeness marker for a day. Carries this chain's
     ///      chainId as its source. The receiver cross-checks it against the authenticated source.
     function _sendIntexAuctionBidsTotals(uint32 emissionDay, uint16 totalPages, uint32 totalBids) internal {
         bytes memory message =
@@ -359,9 +356,7 @@ contract IntexAuctionTargetRouter is
         emit IntexAuctionBidsTotalsSent(sendId, emissionDay, totalPages, totalBids);
     }
 
-    /// @dev Encode and `_sendTo` a single BIDS_BATCH to Outbe. The body carries this chain's chainId
-    ///      as its source (cross-checked by the receiver against the authenticated source). The
-    ///      relay float funds the send.
+    /// @dev Desis authenticates the caller against the source chain carried by each page.
     function _sendOneIntexAuctionBidsPage(
         uint32 emissionDay,
         uint16 pageIndex,
@@ -413,15 +408,20 @@ contract IntexAuctionTargetRouter is
 
     /// @dev Local delivery has no transport id. A failed delivery unwinds the whole local round.
     function _sendToDesis(bytes memory message, uint256 gasLimit) private returns (bytes32) {
-        if (block.chainid != OUTBE_CHAIN_ID) return _sendTo(_desis(), message, gasLimit);
+        if (block.chainid != OUTBE_CHAIN_ID) {
+            IInterchainAccountRouter.Call[] memory calls = new IInterchainAccountRouter.Call[](1);
+            calls[0] = IInterchainAccountRouter.Call({
+                to: bytes32(uint256(uint160(DESIS))),
+                value: 0,
+                data: abi.encodeCall(IDesis.receiveFromTarget, (message))
+            });
+            // StandardHookMetadata v1: zero call value, destination gas and refund address.
+            bytes memory metadata = abi.encodePacked(uint16(1), uint256(0), gasLimit, address(this));
+            return ICA_ROUTER.callRemote(OUTBE_CHAIN_ID, calls, metadata);
+        }
         bytes4 ack = IDesis(DESIS).receiveFromTarget(message);
         if (ack != IDesis.receiveFromTarget.selector) revert InvalidDesisResponse();
         return bytes32(0);
-    }
-
-    /// @dev Desis on Outbe, the recipient of the bids.
-    function _desis() private view returns (bytes memory) {
-        return InteroperableAddress.formatEvmV1(OUTBE_CHAIN_ID, DESIS);
     }
 
     /// @dev Route `amount` WCOEN of a chunk to IntexFactory on Outbe, which burns it.

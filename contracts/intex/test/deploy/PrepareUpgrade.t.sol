@@ -39,6 +39,7 @@ contract PrepareUpgradeTest is Test {
         config.wcoen = address(new MockWCOEN());
         config.remoteChainIds = remoteChainIds;
         config.transport = DeployIntexAuctionTargetRouter.Transport({
+            icaRouter: address(0x1CA1),
             bridge: address(0xB0B),
             outbeChainId: uint32(block.chainid),
             wcoenBridge: address(0xC0E),

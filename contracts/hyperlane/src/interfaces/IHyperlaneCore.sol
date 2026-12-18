@@ -16,11 +16,17 @@ interface IInterchainAccountRouter {
 
     /// @dev Dispatches `_calls` for the caller's Interchain Account on `_destination` to execute.
     /// `_hookMetadata` (StandardHookMetadata) carries the gas limit that the IGP charges for.
-    /// The caller must supply the IGP fee (see {quoteGasPayment}) as `msg.value`.
+    /// A system router exempt from IGP sends zero native value.
     function callRemote(uint32 _destination, Call[] calldata _calls, bytes calldata _hookMetadata)
         external
         payable
         returns (bytes32);
+
+    /// @dev Local account for calls from the enrolled remote router with the default salt.
+    function getLocalInterchainAccount(uint32 origin, address owner, address router, address ism)
+        external
+        view
+        returns (address);
 
     /// @dev Native fee required by {callRemote} for `_destination` and `_gasLimit`.
     function quoteGasPayment(uint32 _destination, uint256 _gasLimit) external view returns (uint256);

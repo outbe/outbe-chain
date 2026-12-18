@@ -16,26 +16,11 @@ import {DeployProxy} from "../utils/DeployProxy.sol";
 import {OpenSeriesLib} from "../utils/OpenSeriesLib.sol";
 
 /// @title PayNativeAccountingTest
-/// @notice Behavioural coverage for the native-fee funding logic that
-///         {ERC7786Sender-_sendTo} owns for every intex bridge client. The logic
-///         distinguishes two calling conventions:
-///           * entry-funded (`msg.value > 0`): the send must cover the quoted fee and refund the
-///             excess to the caller. Thus an entry caller's buffer never silently seeds (or
-///             drains) the contract's relay float.
-///           * relay-funded (`msg.value == 0`): a chain-native module that cannot attach value
-///             triggered the send. Thus the send draws the fee from the contract's pre-funded
-///             native float and reverts `NotEnoughNative` when short.
-///         Conflating the two would let an entry caller's `msg.value` seed future relay sends
-///         without refund, or let an entry caller drain the relay float.
-/// @dev The tests drive the entry path through the user-facing `IntexNFT1155Router.send` (payable).
-///      They drive the relay path by an inbound CLEARING whose handler relays the day's bids from
-///      inside `receiveFromOutbe`.
+/// @notice NFT sends charge the user. ICA bid delivery preserves the float for WCOEN proceeds.
 contract PayNativeAccountingTest is CrossChainTest {
     uint32 internal constant BNB_CHAIN_ID = 1;
     uint32 internal constant OUTBE_CHAIN_ID = 2;
 
-    /// @dev Positive fee the loopback bridge charges. Every send must fund this from
-    ///      `msg.value` or the float.
     uint256 internal constant BRIDGE_FEE = 0.001 ether;
 
     IntexAuctionTargetRouter internal bnbRouter;
@@ -53,8 +38,6 @@ contract PayNativeAccountingTest is CrossChainTest {
 
     function setUp() public {
         _setUpBridge();
-        // A positive fee is what makes the funding branches observable. Entry sends must be
-        // covered and refunded. Relay sends must draw a non-zero amount from the float.
         bridge.setFee(BRIDGE_FEE);
 
         address nftRouterProxy = DeployProxy.reserve();
@@ -189,31 +172,19 @@ contract PayNativeAccountingTest is CrossChainTest {
     // Relay / float path - fired from inside receiveFromOutbe (CLEARING)
     // ---------------------------------------------------------------
 
-    /// @dev The inbound CLEARING handler relays the day's bids, funding the send from IntexAuctionTargetRouter's float.
-    ///      With that float empty the send reverts, the round rolls back whole, and the day stays resumable.
-    function test_Relay_InsideReceiveFromOutbe_EmptyFloatLeavesTheDayResumable() public {
-        assertEq(address(bnbRouter).balance, 0, "router float unfunded");
-
+    function test_IcaRelayRequiresNoFloat() public {
+        assertEq(address(bnbRouter).balance, 0);
         _deliverClearing();
-
-        (uint16 nextPage, uint16 totalPages, bool done) = bnbRouter.getIntexAuctionBidsSendState(SERIES_ID_DAY);
-        assertEq(nextPage, 0, "the float-starved round sent nothing");
-        assertEq(totalPages, 0, "and rolled back the span it had frozen");
-        assertFalse(done, "so the day is still open");
+        (,, bool done) = bnbRouter.getIntexAuctionBidsSendState(SERIES_ID_DAY);
+        assertTrue(done);
     }
 
-    /// @dev With IntexAuctionTargetRouter's float funded, the relay fired from inside `receiveFromOutbe` draws the fee and
-    ///      sends cleanly. Nothing is parked.
-    function test_Relay_InsideReceiveFromOutbe_FundedFloatSucceeds() public {
+    function test_IcaRelayPreservesProceedsFloat() public {
         vm.deal(address(bnbRouter), 1 ether);
-        uint256 floatBefore = address(bnbRouter).balance;
-
         _deliverClearing();
-
-        // One bid relays as a data batch plus the completeness marker, so the float pays two fees.
         (,, bool done) = bnbRouter.getIntexAuctionBidsSendState(SERIES_ID_DAY);
-        assertTrue(done, "the day relayed whole");
-        assertEq(floatBefore - address(bnbRouter).balance, 2 * BRIDGE_FEE, "every batch drew its fee from the float");
+        assertTrue(done);
+        assertEq(address(bnbRouter).balance, 1 ether);
     }
 
     function _deliverClearing() internal {
@@ -223,7 +194,7 @@ contract PayNativeAccountingTest is CrossChainTest {
     }
 }
 
-/// @dev Auction stub with one bid, so an inbound CLEARING produces exactly one relayed batch - one bridge fee.
+/// @dev Auction stub with one bid, so an inbound CLEARING produces exactly one page and its totals.
 contract StubAuction {
     function startAuction(uint32, IIntexAuction.AuctionSchedule calldata, IIntexAuction.AuctionParams calldata)
         external {}

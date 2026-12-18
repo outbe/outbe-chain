@@ -75,7 +75,7 @@ contract RoutersUupsTest is CrossChainTest {
         assertEq(address(target.escrowAdapter()), escrow);
         assertEq(target.outbeIca(), ica);
         assertEq(target.owner(), address(this));
-        assertEq(address(target.BRIDGE()), address(bridge));
+        assertEq(address(target.ICA_ROUTER()), address(bridge));
         assertEq(address(target.erc20Router()), erc20Router);
         assertEq(target.OUTBE_CHAIN_ID(), OUTBE_CHAIN_ID);
     }

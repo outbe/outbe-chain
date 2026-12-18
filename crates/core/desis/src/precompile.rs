@@ -1,6 +1,6 @@
 //! ABI dispatch for the Desis precompile at `DESIS_ADDRESS`.
 //!
-//! The ERC-7786 hub delivers the bids through `receiveMessage`. Any account may call `cleanup`.
+//! The local auction router or its ICA delivers the bids. Any account may call `cleanup`.
 //! The runtime owns the protocol logic.
 
 use alloy_primitives::{Address, Bytes, U256};
@@ -100,18 +100,6 @@ pub fn dispatch(
                 runtime::receive_from_target(storage.clone(), sender, &c.payload)?;
                 Ok(alloy_primitives::FixedBytes(
                     IDesis::receiveFromTargetCall::SELECTOR,
-                ))
-            }),
-            receiveMessage(c) => mutate(&storage, c, caller, |sender, c| {
-                runtime::receive_bids_message(
-                    storage.clone(),
-                    sender,
-                    c.receiveId,
-                    &c.sender,
-                    &c.payload,
-                )?;
-                Ok(alloy_primitives::FixedBytes(
-                    IDesis::receiveMessageCall::SELECTOR,
                 ))
             }),
             cleanup(c) => mutate_void(&storage, c, caller, |_, _| {

@@ -3,6 +3,8 @@ pragma solidity 0.8.30;
 
 import {IERC7786GatewaySource, IERC7786Recipient} from "@openzeppelin/contracts/interfaces/draft-IERC7786.sol";
 import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
+import {IInterchainAccountRouter} from "@hyperlane/interfaces/IHyperlaneCore.sol";
+import {IDesis, DESIS} from "@precompiles/IDesis.sol";
 import {IGatewayQuote} from "@crosschain/interfaces/IGatewayQuote.sol";
 
 /// @title MockERC7786Bridge
@@ -46,6 +48,35 @@ contract MockERC7786Bridge is IERC7786GatewaySource, IGatewayQuote {
     mapping(bytes32 receiveId => bool executed) private _hubExecuted;
 
     error DeliveryReturnedInvalidValue(bytes4 got);
+
+    bool public icaBlocked;
+    uint256 public lastIcaGas;
+
+    function setIcaBlocked(bool blocked) external {
+        icaBlocked = blocked;
+    }
+
+    function callRemote(uint32 destination, IInterchainAccountRouter.Call[] calldata calls, bytes calldata metadata)
+        external
+        payable
+        returns (bytes32 id)
+    {
+        require(!icaBlocked, "ICA unavailable");
+        require(msg.value == 0 && calls.length == 1);
+        require(calls[0].to == bytes32(uint256(uint160(DESIS))) && calls[0].value == 0);
+        require(bytes4(calls[0].data) == IDesis.receiveFromTarget.selector);
+        lastIcaGas = uint256(bytes32(metadata[34:66]));
+        require(keccak256(metadata) == keccak256(abi.encodePacked(uint16(1), uint256(0), lastIcaGas, msg.sender)));
+        lastPayload = abi.decode(calls[0].data[4:], (bytes));
+        lastSender = InteroperableAddress.formatEvmV1(block.chainid, msg.sender);
+        lastRecipient = InteroperableAddress.formatEvmV1(destination, DESIS);
+        lastValue = msg.value;
+        id = keccak256(abi.encode(address(this), ++_nonce));
+        lastSendId = id;
+        if (autoDeliver) {
+            IDesis(DESIS).receiveFromTarget{gas: enforceGasAttribute ? lastIcaGas : gasleft()}(lastPayload);
+        }
+    }
 
     function setFee(uint256 fee_) external {
         fee = fee_;

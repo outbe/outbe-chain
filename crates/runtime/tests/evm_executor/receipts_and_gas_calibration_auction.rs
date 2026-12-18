@@ -668,9 +668,17 @@ fn the_last_bids_delivery_at_the_event_caps_fits_in_20m_gas() {
     );
     let batches = u16::try_from(bids / 64 / chains).unwrap();
     let day = EmissionDate::new(20240101);
+    use outbe_hyperlanecontroller::sol_ext::{IHyperlaneRouter, IInterchainAccountRouter};
+    let router = Address::repeat_byte(0xb2);
+    let ica = Address::repeat_byte(0xb3);
     let mut state =
         state_with_active_validators_seeded(&[(proposer, dummy_pubkey(0xa2))], |storage| {
             seed_accepted_auction(storage.clone(), timestamp, batches);
+            storage
+                .contract::<outbe_hyperlanecontroller::HyperlaneControllerContract>()
+                .ica_router
+                .write(router)
+                .unwrap();
             let auction = outbe_desis::DesisContract::new(storage.clone());
             auction
                 .auction_stage
@@ -707,6 +715,28 @@ fn the_last_bids_delivery_at_the_event_caps_fits_in_20m_gas() {
                 .write(&day, U256::from(u64::from(bids) * 1_000_000))
                 .unwrap();
         });
+    let code = returning_contract(vec![
+        (
+            IHyperlaneRouter::routersCall::SELECTOR,
+            router.into_word().to_vec(),
+        ),
+        (
+            IInterchainAccountRouter::getLocalInterchainAccountCall::SELECTOR,
+            ica.into_word().to_vec(),
+        ),
+        (
+            IInterchainAccountRouter::quoteGasPaymentCall::SELECTOR,
+            U256::ZERO.to_be_bytes::<32>().to_vec(),
+        ),
+    ]);
+    state.insert_account_info(
+        &router,
+        AccountInfo {
+            code_hash: code.hash_slow(),
+            code: Some(code),
+            ..Default::default()
+        },
+    );
     let host: Arc<dyn outbe_evm::EvmRuntimeHost> = Arc::new(outbe_runtime::OutbeRuntime::new());
     let factory = outbe_evm::OutbeEvmFactory::new(Arc::clone(&host));
     let env = EthEvmEnv::new(SpecId::PRAGUE, Default::default(), CHAIN_ID);
@@ -727,7 +757,11 @@ fn the_last_bids_delivery_at_the_event_caps_fits_in_20m_gas() {
         totals.extend_from_slice(&batches.to_be_bytes());
         totals.extend_from_slice(&(u32::from(batches) * 64).to_be_bytes());
         let before = storage.gas_used().unwrap();
-        deliver_bids_message(&storage, chains, totals);
+        let call = outbe_desis::precompile::IDesis::receiveFromTargetCall {
+            payload: totals.into(),
+        };
+        outbe_desis::precompile::dispatch(storage.clone(), &call.abi_encode(), ica, U256::ZERO)
+            .unwrap();
         let cost = storage.gas_used().unwrap() - before;
         let auction = outbe_desis::DesisContract::new(storage);
         assert_eq!(

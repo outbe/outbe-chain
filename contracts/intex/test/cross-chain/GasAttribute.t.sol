@@ -3,9 +3,9 @@ pragma solidity 0.8.30;
 
 import {CrossChainTest} from "../utils/CrossChainTest.sol";
 import {DeployProxy} from "../utils/DeployProxy.sol";
-import {IERC7786GatewaySource} from "@openzeppelin/contracts/interfaces/draft-IERC7786.sol";
+import {IInterchainAccountRouter} from "@hyperlane/interfaces/IHyperlaneCore.sol";
 
-import {DESIS} from "@precompiles/IDesis.sol";
+import {DESIS, IDesis} from "@precompiles/IDesis.sol";
 import {IntexAuctionTargetRouter} from "@contracts/target/IntexAuctionTargetRouter.sol";
 import {IIntexAuction} from "@contracts/target/interfaces/IIntexAuction.sol";
 import {BridgeMsgCodec} from "@contracts/shared/libs/BridgeMsgCodec.sol";
@@ -54,10 +54,9 @@ contract GasAttributeBidsStub {
     }
 }
 
-/// @dev Every bids send carries the destination gas as the ERC-7786 executionGasLimit attribute, sized from IntexGas.
+/// @dev Every bids send carries the destination gas as the ICA hook metadata, sized from IntexGas.
 contract GasAttributeTest is CrossChainTest {
     uint32 internal constant OUTBE_CHAIN_ID = 2;
-    bytes4 internal constant GAS_SELECTOR = bytes4(keccak256("executionGasLimit(uint256)"));
 
     IntexAuctionTargetRouter internal bnb;
     GasAttributeBidsStub internal stub;
@@ -80,16 +79,8 @@ contract GasAttributeTest is CrossChainTest {
         vm.deal(address(bnb), 10 ether);
     }
 
-    function _attributes(uint256 gasLimit) internal pure returns (bytes[] memory attrs) {
-        attrs = new bytes[](1);
-        attrs[0] = abi.encodeWithSelector(GAS_SELECTOR, gasLimit);
-    }
-
-    /// @dev The last recorded send carries exactly one executionGasLimit attribute equal to `expectedGas`.
     function _assertLastGas(uint256 expectedGas) internal view {
-        bytes[] memory attrs = bridge.getLastAttributes();
-        assertEq(attrs.length, 1, "expected one attribute");
-        assertEq(attrs[0], abi.encodeWithSelector(GAS_SELECTOR, expectedGas), "executionGasLimit attribute mismatch");
+        assertEq(bridge.lastIcaGas(), expectedGas);
     }
 
     /// @dev Relay a one-page day of `n` bids and expect its page to buy `IntexGas.bidsPage(n)`.
@@ -105,12 +96,13 @@ contract GasAttributeTest is CrossChainTest {
             );
         }
         bytes memory page = BridgeMsgCodec.encodeBidsPage(day, uint32(block.chainid), 0, 1, bidders, packed);
+        IInterchainAccountRouter.Call[] memory calls = new IInterchainAccountRouter.Call[](1);
+        calls[0] = IInterchainAccountRouter.Call(
+            bytes32(uint256(uint160(DESIS))), 0, abi.encodeCall(IDesis.receiveFromTarget, (page))
+        );
+        bytes memory metadata = abi.encodePacked(uint16(1), uint256(0), IntexGas.bidsPage(n), address(bnb));
         vm.expectCall(
-            address(bridge),
-            abi.encodeCall(
-                IERC7786GatewaySource.sendMessage,
-                (_interop(OUTBE_CHAIN_ID, DESIS), page, _attributes(IntexGas.bidsPage(n)))
-            )
+            address(bridge), abi.encodeCall(IInterchainAccountRouter.callRemote, (OUTBE_CHAIN_ID, calls, metadata))
         );
         _deliver(OUTBE_CHAIN_ID, outbeIca, address(bnb), BridgeMsgCodec.encodeIntexAuctionClearingStart(day));
         _assertLastGas(IntexGas.BIDS_TOTALS);

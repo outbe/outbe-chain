@@ -84,7 +84,7 @@ contract DeployAll is
             compact: vm.envAddress("COMPACT_ADDRESS"),
             wcoen: vm.envAddress("WCOEN_ADDRESS"),
             remoteChainIds: remoteChainIds,
-            transport: transport()
+            transport: transport(deployer)
         });
     }
 
@@ -146,7 +146,7 @@ contract DeployAll is
         _check(s.intexAuctionTargetRouter, address(router.escrowAdapter()) == s.escrowAdapter, "escrowAdapter");
         _check(s.intexAuctionTargetRouter, router.outbeIca() == c.transport.outbeIca, "outbeIca");
         _check(s.intexAuctionTargetRouter, address(router.erc20Router()) == c.transport.wcoenBridge, "erc20Router");
-        _check(s.intexAuctionTargetRouter, address(router.BRIDGE()) == c.transport.bridge, "BRIDGE");
+        _check(s.intexAuctionTargetRouter, address(router.ICA_ROUTER()) == c.transport.icaRouter, "ICA_ROUTER");
         _check(s.intexAuctionTargetRouter, router.OUTBE_CHAIN_ID() == c.transport.outbeChainId, "OUTBE_CHAIN_ID");
     }
 }

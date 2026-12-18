@@ -2,93 +2,35 @@
 pragma solidity 0.8.30;
 
 import {Test, Vm} from "forge-std/Test.sol";
-import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-InteroperableAddress.sol";
-import {IERC7786GatewaySource} from "@openzeppelin/contracts/interfaces/draft-IERC7786.sol";
-
+import {IInterchainAccountRouter} from "@hyperlane/interfaces/IHyperlaneCore.sol";
 import {IntexAuctionTargetRouter} from "@contracts/target/IntexAuctionTargetRouter.sol";
 import {IIntexAuctionTargetRouter} from "@contracts/target/interfaces/IIntexAuctionTargetRouter.sol";
 import {IIntexAuction} from "@contracts/target/interfaces/IIntexAuction.sol";
-import {IGatewayQuote} from "@crosschain/interfaces/IGatewayQuote.sol";
 import {IMailbox} from "@hyperlane/interfaces/IHyperlane.sol";
 import {IntexGas} from "@contracts/shared/libs/IntexGas.sol";
 import {BridgeMsgCodec} from "@contracts/shared/libs/BridgeMsgCodec.sol";
 import {DeployProxy} from "../utils/DeployProxy.sol";
 import {MockERC7786Bridge} from "@test-mocks/MockERC7786Bridge.sol";
 
-/// @notice What the hub and its Hyperlane adapter do on the way out, wired to the real mailbox.
-/// @dev This file reproduces them rather than importing them from `contracts/crosschain`. Compiling
-///      that into this project puts it in its own solc unit, and the upgrades-core layout validator
-///      cannot dereference that unit. Both wraps are byte-identical to production, so the mailbox
-///      hashes and logs a production-sized message.
-contract LocalHyperlaneGateway is IERC7786GatewaySource, IGatewayQuote {
-    using InteroperableAddress for bytes;
-
+/// @dev Use the ICA CALLS envelope against a canonical Mailbox. The fixture covers the fork's
+///      regular IGP fee because that Mailbox has no Outbe-specific exemption.
+contract LocalHyperlaneGateway {
     IMailbox private immutable MAILBOX;
-    uint32 private immutable DOMAIN;
-    uint256 private _nonce;
 
-    bytes4 private constant GAS_LIMIT_SELECTOR = bytes4(keccak256("executionGasLimit(uint256)"));
-    uint16 private constant HOOK_METADATA_VARIANT = 1;
-    uint256 private constant DEFAULT_GAS_LIMIT = 200_000;
-
-    constructor(address mailbox, uint32 domain) {
+    constructor(address mailbox) {
         MAILBOX = IMailbox(mailbox);
-        DOMAIN = domain;
     }
 
-    function supportsAttribute(bytes4) external pure returns (bool) {
-        return true;
-    }
-
-    function quote(bytes calldata recipient, bytes calldata payload) external view returns (uint256) {
-        return _quote(recipient, payload, DEFAULT_GAS_LIMIT);
-    }
-
-    function quote(bytes calldata recipient, bytes calldata payload, bytes[] calldata attributes)
+    function callRemote(uint32 domain, IInterchainAccountRouter.Call[] calldata calls, bytes calldata metadata)
         external
-        view
-        returns (uint256)
-    {
-        return _quote(recipient, payload, _gasAttribute(attributes));
-    }
-
-    function sendMessage(bytes calldata recipient, bytes calldata payload, bytes[] calldata attributes)
-        external
-        payable
         returns (bytes32)
     {
-        return MAILBOX.dispatch{value: msg.value}(
-            DOMAIN, _self(), _body(recipient, payload, ++_nonce), _metadata(_gasAttribute(attributes))
+        bytes32 remote = bytes32(uint256(uint160(address(this))));
+        bytes memory body = abi.encodePacked(
+            uint8(0), bytes32(uint256(uint160(msg.sender))), bytes32(0), bytes32(0), abi.encode(calls)
         );
-    }
-
-    /// @dev Hub wrap (nonce, sender, recipient, payload) inside the adapter wrap (sender, recipient, body).
-    function _body(bytes calldata recipient, bytes calldata payload, uint256 nonce)
-        private
-        view
-        returns (bytes memory)
-    {
-        bytes memory sender = InteroperableAddress.formatEvmV1(block.chainid, msg.sender);
-        return abi.encode(sender, recipient, abi.encode(nonce, sender, recipient, payload));
-    }
-
-    function _quote(bytes calldata recipient, bytes calldata payload, uint256 gasLimit) private view returns (uint256) {
-        return MAILBOX.quoteDispatch(DOMAIN, _self(), _body(recipient, payload, _nonce + 1), _metadata(gasLimit));
-    }
-
-    function _self() private view returns (bytes32) {
-        return bytes32(uint256(uint160(address(this))));
-    }
-
-    function _metadata(uint256 gasLimit) private view returns (bytes memory) {
-        return abi.encodePacked(HOOK_METADATA_VARIANT, uint256(0), gasLimit, msg.sender);
-    }
-
-    function _gasAttribute(bytes[] calldata attributes) private pure returns (uint256) {
-        for (uint256 i = 0; i < attributes.length; i++) {
-            if (bytes4(attributes[i]) == GAS_LIMIT_SELECTOR) return abi.decode(attributes[i][4:], (uint256));
-        }
-        return DEFAULT_GAS_LIMIT;
+        uint256 fee = MAILBOX.quoteDispatch(domain, remote, body, metadata);
+        return MAILBOX.dispatch{value: fee}(domain, remote, body, metadata);
     }
 }
 
@@ -174,10 +116,6 @@ abstract contract RelayGasBase is Test {
     address internal admin = address(this);
     address internal outbeIca = address(0x0B1);
 
-    function _interop(uint32 chainId, address a) internal pure returns (bytes memory) {
-        return InteroperableAddress.formatEvmV1(chainId, a);
-    }
-
     function _measure(uint256 bids) internal returns (uint256 spent) {
         stub.setVisible(bids);
         vm.prank(address(router));
@@ -245,7 +183,8 @@ contract ClearingRelayRealMailboxTest is RelayGasBase {
         }
         vm.createSelectFork(rpc);
 
-        gateway = new LocalHyperlaneGateway(MAILBOX, DST_CHAIN_ID);
+        gateway = new LocalHyperlaneGateway(MAILBOX);
+        vm.deal(address(gateway), 100 ether);
         _wireRouter(address(gateway));
     }
 

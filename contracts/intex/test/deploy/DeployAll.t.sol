@@ -60,7 +60,11 @@ contract DeployAllTest is Test {
             wcoen: address(wcoen),
             remoteChainIds: remoteChainIds,
             transport: DeployIntexAuctionTargetRouter.Transport({
-                bridge: HUB, outbeChainId: OUTBE_CHAIN_ID, wcoenBridge: WCOEN_BRIDGE, outbeIca: OUTBE_ICA
+                icaRouter: address(0x1CA1),
+                bridge: HUB,
+                outbeChainId: OUTBE_CHAIN_ID,
+                wcoenBridge: WCOEN_BRIDGE,
+                outbeIca: OUTBE_ICA
             })
         });
     }

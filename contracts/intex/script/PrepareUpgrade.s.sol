@@ -60,7 +60,7 @@ contract PrepareUpgrade is IntexScript, UpgradeProposal {
         IntexAuctionTargetRouter router = IntexAuctionTargetRouter(payable(proxy));
         return address(
             new IntexAuctionTargetRouter(
-                address(router.BRIDGE()),
+                address(router.ICA_ROUTER()),
                 router.OUTBE_CHAIN_ID(),
                 address(router.erc20Router()),
                 address(router.intexAuction()),

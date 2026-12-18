@@ -207,11 +207,32 @@ fn with_targets<R>(chains: &[u32], f: impl FnOnce(StorageHandle) -> R) -> R {
     StorageHandle::enter(&mut storage, f)
 }
 
+const TEST_ICA_ROUTER: Address = Address::repeat_byte(0x91);
+const TEST_ICA: Address = Address::repeat_byte(0x92);
+
 /// The provider that `with_targets` enters, for a case that has to enter it more than once.
 fn fixture_provider(chains: &[u32]) -> HashMapStorageProvider {
     let mut storage = HashMapStorageProvider::new(CHAIN_ID);
     storage.set_timestamp(U256::from(NOW));
     seed_targets(&mut storage, chains);
+    use outbe_hyperlanecontroller::sol_ext::{IHyperlaneRouter, IInterchainAccountRouter};
+    let router = TEST_ICA_ROUTER;
+    StorageHandle::enter(&mut storage, |s| {
+        s.contract::<outbe_hyperlanecontroller::HyperlaneControllerContract>()
+            .ica_router
+            .write(router)
+            .unwrap();
+    });
+    storage.stub_sub_call_at_selector(
+        router,
+        IHyperlaneRouter::routersCall::SELECTOR,
+        router.into_word().to_vec().into(),
+    );
+    storage.stub_sub_call_at_selector(
+        router,
+        IInterchainAccountRouter::getLocalInterchainAccountCall::SELECTOR,
+        TEST_ICA.into_word().to_vec().into(),
+    );
     // Stub IntexNFT1155: openSeries/settleIntex are void. balanceOf returns 0 (32 bytes).
     storage.stub_sub_call_at(
         outbe_intexfactory::constants::INTEX_NFT1155_ADDRESS,

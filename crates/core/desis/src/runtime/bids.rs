@@ -1,6 +1,6 @@
 use super::*;
-use outbe_core_common::addresses::{ERC7786_HUB_ADDRESS, INTEX_AUCTION_TARGET_ROUTER_ADDRESS};
-use outbe_intexfactory::transport::wire::{decode_bids_message, evm_chain_of, BidsMessage};
+use outbe_core_common::addresses::INTEX_AUCTION_TARGET_ROUTER_ADDRESS;
+use outbe_intexfactory::transport::wire::{decode_bids_message, BidsMessage};
 use outbe_primitives::error::PassFailure;
 
 /// - `Open` while `RevealingBids`/`CollectingBids`.
@@ -232,57 +232,35 @@ fn require_nonzero_emission_day(emission_day: EmissionDate) -> Result<()> {
     Ok(())
 }
 
-/// Takes a message of a target chain from the ERC-7786 hub. Only a caller other than the hub
-/// reverts, and a day before its reveal, so the hub delivers the message again later. Any other
-/// message that Desis cannot use is ignored with `IntexAuctionBidsIgnored`.
-pub fn receive_bids_message(
-    storage: StorageHandle<'_>,
-    caller: Address,
-    receive_id: B256,
-    sender: &[u8],
-    payload: &[u8],
-) -> Result<()> {
-    if caller != ERC7786_HUB_ADDRESS {
-        return Err(DesisError::UnauthorizedOrigin(caller).into());
-    }
-    let src_chain_id = evm_chain_of(sender, INTEX_AUCTION_TARGET_ROUTER_ADDRESS);
-    if src_chain_id.map(u64::from) == Some(storage.chain_id()?) {
-        return Err(DesisError::UnauthorizedOrigin(caller).into());
-    }
-    apply_bids(
-        storage,
-        receive_id,
-        src_chain_id,
-        decode_bids_message(payload),
-    )
-}
-
-/// The local router must finish its round before the enclosing ClearingStart returns.
+/// The body selects a domain. Only its configured router (local) or its ICA (remote) may deliver.
 pub fn receive_from_target(
     storage: StorageHandle<'_>,
     caller: Address,
     payload: &[u8],
 ) -> Result<()> {
-    let local = storage.chain_id()?;
-    if caller != INTEX_AUCTION_TARGET_ROUTER_ADDRESS {
-        return Err(DesisError::UnauthorizedOrigin(caller).into());
-    }
-    let Some(message) = decode_bids_message(payload) else {
-        return Err(DesisError::InvalidStageTransition.into());
-    };
+    let message = decode_bids_message(payload).ok_or(DesisError::InvalidStageTransition)?;
     let chain = message.src_chain_id();
-    if u64::from(chain) != local || matches!(message, BidsMessage::Pause { .. }) {
-        return Err(DesisError::UnauthorizedOrigin(caller).into());
+    if u64::from(chain) == storage.chain_id()? {
+        if caller != INTEX_AUCTION_TARGET_ROUTER_ADDRESS
+            || matches!(message, BidsMessage::Pause { .. })
+        {
+            return Err(DesisError::UnauthorizedOrigin(caller).into());
+        }
+    } else {
+        let controller =
+            storage.contract::<outbe_hyperlanecontroller::HyperlaneControllerContract>();
+        let expected = controller.local_ica_for(chain, INTEX_AUCTION_TARGET_ROUTER_ADDRESS)?;
+        if expected.is_zero() || caller != expected {
+            return Err(DesisError::UnauthorizedOrigin(caller).into());
+        }
     }
-    apply_bids(storage, B256::ZERO, Some(chain), Some(message))
+    apply_bids(storage, message)
 }
 
-fn apply_bids(
-    storage: StorageHandle<'_>,
-    receive_id: B256,
-    src_chain_id: Option<u32>,
-    message: Option<BidsMessage>,
-) -> Result<()> {
+pub(crate) fn apply_bids(storage: StorageHandle<'_>, message: BidsMessage) -> Result<()> {
+    // Neither direct calls nor ICA expose a transport id to the recipient.
+    let receive_id = B256::ZERO;
+    let src_chain_id = message.src_chain_id();
     let mut contract = storage.contract::<DesisContract>();
     let ignore = |contract: &mut DesisContract<'_>, day: u32, chain: u32, reason: u8| {
         contract.emit(IDesis::IntexAuctionBidsIgnored {
@@ -292,18 +270,7 @@ fn apply_bids(
             reason,
         })
     };
-    let (Some(src_chain_id), Some(message)) = (src_chain_id, message) else {
-        return ignore(
-            &mut contract,
-            0,
-            src_chain_id.unwrap_or(0),
-            IGNORED_CONFLICT,
-        );
-    };
     let day = message.emission_day();
-    if message.src_chain_id() != src_chain_id {
-        return ignore(&mut contract, day, src_chain_id, IGNORED_CONFLICT);
-    }
     let emission_day = EmissionDate::new(day);
     if !outbe_intexfactory::targets::day_targets(&storage, emission_day)?.contains(&src_chain_id) {
         return ignore(&mut contract, day, src_chain_id, IGNORED_NOT_FOUND);

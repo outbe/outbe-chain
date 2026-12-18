@@ -18,7 +18,7 @@ library HyperlaneCreate3 {
     string internal constant HOOK_FACTORY = "HyperlaneAggregationHookFactory";
     string internal constant PROTOCOL_FEE = "HyperlaneProtocolFee";
     string internal constant VALIDATOR_ANNOUNCE = "HyperlaneValidatorAnnounce";
-    string internal constant ICA_ROUTER = "HyperlaneIcaRouter";
+    string internal constant ICA_ROUTER = Create3Label.ICA_ROUTER;
     string internal constant ZERO_FEE_ICA_HOOK = "HyperlaneZeroFeeIcaHook";
 }
 

@@ -174,7 +174,8 @@ contract IntexAuctionTargetRouterTest is CrossChainTest {
 
         assertEq(bridge.lastRecipient(), _interop(OUTBE_CHAIN_ID, DESIS), "the bids go to Desis on Outbe");
         assertEq(MockDesis(DESIS).received(), 2, "the empty page and the totals marker");
-        assertEq(MockDesis(DESIS).lastSender(), _interop(uint32(block.chainid), address(targetRouter)));
+        assertEq(bridge.lastSender(), _interop(uint32(block.chainid), address(targetRouter)));
+        assertEq(MockDesis(DESIS).lastSender(), _interop(uint32(block.chainid), address(bridge)));
         assertEq(
             MockDesis(DESIS).lastPayloadHash(),
             keccak256(BridgeMsgCodec.encodeBidsTotals(SERIES_ID_DAY, uint32(block.chainid), 1, 0)),

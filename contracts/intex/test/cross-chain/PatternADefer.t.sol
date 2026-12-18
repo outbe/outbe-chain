@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity 0.8.30;
+import {IInterchainAccountRouter} from "@hyperlane/interfaces/IHyperlaneCore.sol";
 
 import {CrossChainTest} from "../utils/CrossChainTest.sol";
 import {Vm} from "forge-std/Vm.sol";
@@ -88,27 +89,20 @@ contract StubAuctionWithBids {
 
 /// @notice Bridge whose send burns every unit of gas it gets, so a page send runs out of gas.
 contract GasBurningBridge {
-    function quote(bytes calldata, bytes calldata, bytes[] calldata) external pure returns (uint256) {
-        return 0;
-    }
-
-    function sendMessage(bytes calldata, bytes calldata, bytes[] calldata) external payable returns (bytes32) {
+    function callRemote(uint32, IInterchainAccountRouter.Call[] calldata, bytes calldata)
+        external
+        payable
+        returns (bytes32)
+    {
         while (true) {}
     }
 }
 
 /// @title PatternADeferTest
-/// @notice Behavioural coverage of Pattern A on `IntexAuctionTargetRouter`. The inbound clearing/call notice
-///         handlers fire an outbound relay (bids batch / owners bridge). The relay parks on
-///         failure, and anyone can retry it via `flushPending*`. The tests force failure by
-///         starving the relay float. A positive bridge fee with a zero native balance makes
-///         `_sendTo` revert `NotEnoughNative`. A top-up of the float lets the flush land.
+/// @notice An unavailable ICA dispatch leaves the relay resumable.
 contract PatternADeferTest is CrossChainTest {
     uint32 internal constant BNB_CHAIN_ID = 1;
     uint32 internal constant OUTBE_CHAIN_ID = 2;
-
-    /// @dev Fee the loopback bridge charges. The relay must have this in native float to send.
-    uint256 internal constant BRIDGE_FEE = 0.001 ether;
 
     IntexAuctionTargetRouter internal bnbRouter;
     IntexNFT1155Router internal nftRouter;
@@ -127,9 +121,6 @@ contract PatternADeferTest is CrossChainTest {
 
     function setUp() public {
         _setUpBridge();
-        // A positive fee with an unfunded relay float is what forces the inbound-triggered relays to defer.
-        bridge.setFee(BRIDGE_FEE);
-
         address nftRouterProxy = DeployProxy.reserve();
         address bnbRouterProxy = DeployProxy.reserve();
         intex =
@@ -166,11 +157,11 @@ contract PatternADeferTest is CrossChainTest {
     }
 
     // ---------------------------------------------------------------
-    // IntexAuctionTargetRouter - bids relay: a round that cannot pay leaves the day resumable
+    // IntexAuctionTargetRouter - bids relay: a failed dispatch leaves the day resumable
     // ---------------------------------------------------------------
 
-    function test_TM_BidsRelayStopsWhenTheFloatCannotPay() public {
-        // TM has zero native float but the bridge charges a fee, so `_sendTo` reverts when relaying bids.
+    function test_TM_BidsRelayStopsWhenIcaFails() public {
+        bridge.setIcaBlocked(true);
         assertEq(address(bnbRouter).balance, 0);
 
         _deliverBridge(BridgeMsgCodec.encodeIntexAuctionClearingStart(SERIES_ID_DAY));
@@ -181,11 +172,11 @@ contract PatternADeferTest is CrossChainTest {
         assertFalse(done, "and the day stays open for the next round");
     }
 
-    function test_TM_RelayBidsFinishesTheDayAfterTopUp() public {
+    function test_TM_RelayBidsFinishesTheDayAfterRecovery() public {
+        bridge.setIcaBlocked(true);
         _deliverBridge(BridgeMsgCodec.encodeIntexAuctionClearingStart(SERIES_ID_DAY));
 
-        // Top up TM float generously so the resumed round can pay the bridge fee.
-        vm.deal(address(bnbRouter), 10 ether);
+        bridge.setIcaBlocked(false);
         bnbRouter.sendIntexAuctionBids(SERIES_ID_DAY);
 
         (,, bool done) = bnbRouter.getIntexAuctionBidsSendState(SERIES_ID_DAY);
@@ -193,8 +184,9 @@ contract PatternADeferTest is CrossChainTest {
     }
 
     function test_TM_RelayBidsOnAFinishedDayReverts() public {
+        bridge.setIcaBlocked(true);
         _deliverBridge(BridgeMsgCodec.encodeIntexAuctionClearingStart(SERIES_ID_DAY));
-        vm.deal(address(bnbRouter), 10 ether);
+        bridge.setIcaBlocked(false);
         bnbRouter.sendIntexAuctionBids(SERIES_ID_DAY);
 
         vm.expectRevert(
@@ -218,7 +210,6 @@ contract PatternADeferTest is CrossChainTest {
     ///      answers that with another round. Thus a heavy day needs no hand at all.
     function test_TM_AStoppedRoundReportsWhatIsLeft() public {
         stubAuction.setBidCount(130); // three chunks
-        vm.deal(address(bnbRouter), 10 ether);
 
         // Deliver with enough gas for a chunk or two, not for the day: exactly what a tight budget does.
         bytes memory packet = BridgeMsgCodec.encodeIntexAuctionClearingStart(SERIES_ID_DAY);
@@ -241,7 +232,7 @@ contract PatternADeferTest is CrossChainTest {
     /// @dev A round that sent nothing must not report. Desis would answer with the same
     ///      budget for the same outcome. That is a loop rather than a recovery.
     function test_TM_ARoundThatSentNothingDoesNotReport() public {
-        // Zero float, so the round reverts whole before any chunk leaves.
+        bridge.setIcaBlocked(true);
         assertEq(address(bnbRouter).balance, 0);
         vm.recordLogs();
         _deliverBridge(BridgeMsgCodec.encodeIntexAuctionClearingStart(SERIES_ID_DAY));
@@ -252,7 +243,6 @@ contract PatternADeferTest is CrossChainTest {
 
     function test_a_delivery_without_gas_for_a_page_reverts() public {
         stubAuction.setBidCount(130);
-        vm.deal(address(bnbRouter), 10 ether);
 
         bytes memory returned = _deliverClearingStartWithGas(1_000_000);
 
@@ -262,7 +252,6 @@ contract PatternADeferTest is CrossChainTest {
     }
 
     function test_a_delivery_whose_page_send_runs_out_of_gas_reverts() public {
-        vm.deal(address(bnbRouter), 10 ether);
         vm.etch(address(bridge), address(new GasBurningBridge()).code);
 
         bytes memory returned = _deliverClearingStartWithGas(4_500_000);
@@ -272,8 +261,6 @@ contract PatternADeferTest is CrossChainTest {
     }
 
     function test_a_push_without_gas_for_a_page_reverts() public {
-        vm.deal(address(bnbRouter), 10 ether);
-
         (bool pushed, bytes memory returned) = address(bnbRouter).call{gas: 600_000}(
             abi.encodeCall(IntexAuctionTargetRouter.sendIntexAuctionBids, (SERIES_ID_DAY))
         );
@@ -303,7 +290,6 @@ contract PatternADeferTest is CrossChainTest {
     /// @dev A run that sent some pages but whose pause cannot leave gives only the pause failure.
     function test_a_pause_that_cannot_leave_is_its_only_stop_event() public {
         stubAuction.setBidCount(130);
-        vm.deal(address(bnbRouter), 10 ether);
         vm.mockCallRevert(
             address(bnbRouter),
             abi.encodeCall(IntexAuctionTargetRouter.sendIntexAuctionBidsPause, (SERIES_ID_DAY)),
@@ -344,11 +330,8 @@ contract PatternADeferTest is CrossChainTest {
     // instead of the old early-return that sent nothing.
     function test_TM_BidsRelay_ZeroBids_SendsOneEmptyFinalBatch() public {
         stubAuction.setBidCount(0);
-        _deliverBridge(BridgeMsgCodec.encodeIntexAuctionClearingStart(SERIES_ID_DAY));
-        vm.deal(address(bnbRouter), 10 ether);
-
         vm.recordLogs();
-        bnbRouter.sendIntexAuctionBids(SERIES_ID_DAY);
+        _deliverBridge(BridgeMsgCodec.encodeIntexAuctionClearingStart(SERIES_ID_DAY));
         uint256[] memory sizes = _bidsBatchSentSizes(vm.getRecordedLogs());
 
         assertEq(sizes.length, 1, "exactly one batch even with no bids");
@@ -359,11 +342,8 @@ contract PatternADeferTest is CrossChainTest {
     // final chunk carries the remainder. (130 bids -> 64 + 64 + 2.)
     function test_TM_BidsRelay_ChunksAboveCap() public {
         stubAuction.setBidCount(130);
-        _deliverBridge(BridgeMsgCodec.encodeIntexAuctionClearingStart(SERIES_ID_DAY));
-        vm.deal(address(bnbRouter), 10 ether);
-
         vm.recordLogs();
-        bnbRouter.sendIntexAuctionBids(SERIES_ID_DAY);
+        _deliverBridge(BridgeMsgCodec.encodeIntexAuctionClearingStart(SERIES_ID_DAY));
         uint256[] memory sizes = _bidsBatchSentSizes(vm.getRecordedLogs());
 
         assertEq(sizes.length, 3, "ceil(130 / 64) = 3 chunks");

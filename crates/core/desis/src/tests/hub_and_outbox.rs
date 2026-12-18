@@ -1,4 +1,4 @@
-//! Desis takes the bids from the ERC-7786 hub and sends its messages through CrosschainBridge.
+//! Desis takes the bids from the router or its ICA and sends its messages through CrosschainBridge.
 
 use super::*;
 use alloy_primitives::B256;
@@ -11,20 +11,6 @@ use outbe_intexfactory::transport::wire::{
 use outbe_system_common::addresses::{CROSSCHAIN_BRIDGE_ADDRESS, DESIS_ADDRESS};
 
 use crate::precompile::{dispatch, IDesis};
-
-/// `InteroperableAddress.formatEvmV1(chain, account)`.
-fn interop(chain: u32, account: Address) -> Vec<u8> {
-    let reference: Vec<u8> = chain
-        .to_be_bytes()
-        .into_iter()
-        .skip_while(|byte| *byte == 0)
-        .collect();
-    let mut out = vec![0x00, 0x01, 0x00, 0x00, reference.len() as u8];
-    out.extend_from_slice(&reference);
-    out.push(20);
-    out.extend_from_slice(account.as_slice());
-    out
-}
 
 fn bids_page(body_chain: u32, count: u8) -> Vec<u8> {
     bids_page_of(body_chain, bids(count, 200))
@@ -78,25 +64,16 @@ fn bids_pause() -> Vec<u8> {
 fn deliver(
     s: &StorageHandle,
     caller: Address,
-    sender: Vec<u8>,
     payload: Vec<u8>,
 ) -> outbe_primitives::error::Result<Bytes> {
-    let call = IDesis::receiveMessageCall {
-        receiveId: B256::repeat_byte(0x11),
-        sender: sender.into(),
+    let call = IDesis::receiveFromTargetCall {
         payload: payload.into(),
     };
     dispatch(s.clone(), &call.abi_encode(), caller, U256::ZERO)
 }
 
 fn from_intex_auction_target_router(s: &StorageHandle, payload: Vec<u8>) -> Bytes {
-    deliver(
-        s,
-        ERC7786_HUB_ADDRESS,
-        interop(SRC_CHAIN, INTEX_AUCTION_TARGET_ROUTER_ADDRESS),
-        payload,
-    )
-    .unwrap()
+    deliver(s, TEST_ICA, payload).unwrap()
 }
 
 fn ignored(storage: &HashMapStorageProvider) -> Vec<(u32, u32, u8)> {
@@ -129,13 +106,7 @@ fn only_the_local_router_can_return_local_bids() {
         };
         assert!(send(ERC7786_HUB_ADDRESS, local).is_err());
         assert!(send(INTEX_AUCTION_TARGET_ROUTER_ADDRESS, SRC_CHAIN).is_err());
-        assert!(deliver(
-            &s,
-            ERC7786_HUB_ADDRESS,
-            interop(local, INTEX_AUCTION_TARGET_ROUTER_ADDRESS),
-            bids_page(local, 2)
-        )
-        .is_err());
+        assert!(deliver(&s, TEST_ICA, bids_page(local, 2)).is_err());
         let answer = send(INTEX_AUCTION_TARGET_ROUTER_ADDRESS, local).unwrap();
         assert_eq!(
             IDesis::receiveFromTargetCall::abi_decode_returns(&answer).unwrap(),
@@ -147,13 +118,13 @@ fn only_the_local_router_can_return_local_bids() {
 }
 
 #[test]
-fn the_hub_delivers_a_page_and_its_totals_from_intex_auction_target_router() {
+fn the_ica_delivers_a_page_and_its_totals_from_intex_auction_target_router() {
     with_targets(&[SRC_CHAIN], |s| {
         open_revealing(&s);
         let answer = from_intex_auction_target_router(&s, bids_page(SRC_CHAIN, 3));
         assert_eq!(
-            IDesis::receiveMessageCall::abi_decode_returns(&answer).unwrap(),
-            IDesis::receiveMessageCall::SELECTOR
+            IDesis::receiveFromTargetCall::abi_decode_returns(&answer).unwrap(),
+            IDesis::receiveFromTargetCall::SELECTOR
         );
         from_intex_auction_target_router(&s, bids_totals(3));
         assert_eq!(chain_bids(&s, SRC_CHAIN), 3);
@@ -167,49 +138,65 @@ fn the_hub_delivers_a_page_and_its_totals_from_intex_auction_target_router() {
 }
 
 #[test]
-fn only_the_hub_may_deliver() {
+fn an_untrusted_account_cannot_deliver() {
     with_targets(&[SRC_CHAIN], |s| {
         open_revealing(&s);
-        assert!(deliver(
-            &s,
-            bidder(9),
-            interop(SRC_CHAIN, INTEX_AUCTION_TARGET_ROUTER_ADDRESS),
-            bids_page(SRC_CHAIN, 1)
-        )
-        .is_err());
+        assert!(deliver(&s, bidder(9), bids_page(SRC_CHAIN, 1)).is_err());
         assert_eq!(chain_bids(&s, SRC_CHAIN), 0);
     });
 }
 
 #[test]
-fn a_page_from_another_sender_is_ignored() {
+fn an_unenrolled_domain_cannot_deliver_even_with_the_expected_account() {
     let mut storage = fixture_provider(&[SRC_CHAIN]);
-    StorageHandle::enter(&mut storage, |s| {
-        open_revealing(&s);
-        deliver(
-            &s,
-            ERC7786_HUB_ADDRESS,
-            interop(SRC_CHAIN, bidder(9)),
-            bids_page(SRC_CHAIN, 1),
-        )
-        .unwrap();
-        assert_eq!(chain_bids(&s, SRC_CHAIN), 0);
-    });
-    assert_eq!(ignored(&storage), vec![(0, 0, IGNORED_CONFLICT)]);
-}
-
-#[test]
-fn a_page_whose_body_names_another_chain_is_ignored() {
-    let mut storage = fixture_provider(&[SRC_CHAIN]);
-    StorageHandle::enter(&mut storage, |s| {
-        open_revealing(&s);
-        from_intex_auction_target_router(&s, bids_page(SRC_CHAIN + 1, 1));
-        assert_eq!(chain_bids(&s, SRC_CHAIN), 0);
-    });
-    assert_eq!(
-        ignored(&storage),
-        vec![(EMISSION_DAY.value(), SRC_CHAIN, IGNORED_CONFLICT)]
+    storage.stub_sub_call_at_selector(
+        TEST_ICA_ROUTER,
+        outbe_hyperlanecontroller::sol_ext::IHyperlaneRouter::routersCall::SELECTOR,
+        B256::ZERO.to_vec().into(),
     );
+    StorageHandle::enter(&mut storage, |s| {
+        open_revealing(&s);
+        assert!(deliver(&s, TEST_ICA, bids_page(SRC_CHAIN, 1)).is_err());
+        assert_eq!(chain_bids(&s, SRC_CHAIN), 0);
+    });
+}
+
+#[test]
+fn the_hub_cannot_submit_remote_bids() {
+    with_targets(&[SRC_CHAIN], |s| {
+        open_revealing(&s);
+        assert!(deliver(&s, ERC7786_HUB_ADDRESS, bids_page(SRC_CHAIN, 1)).is_err());
+        assert_eq!(chain_bids(&s, SRC_CHAIN), 0);
+    });
+}
+
+#[test]
+fn a_page_must_match_the_domain_and_owner_of_the_callers_ica() {
+    use outbe_hyperlanecontroller::sol_ext::IInterchainAccountRouter;
+    let mut storage = fixture_provider(&[SRC_CHAIN, SRC_CHAIN + 1]);
+    let router = TEST_ICA_ROUTER;
+    let other = SRC_CHAIN + 1;
+    storage.stub_sub_call_at_selector(
+        router,
+        IInterchainAccountRouter::getLocalInterchainAccountCall::SELECTOR,
+        bidder(9).into_word().to_vec().into(),
+    );
+    StorageHandle::enter(&mut storage, |s| {
+        open_revealing(&s);
+        assert!(deliver(&s, TEST_ICA, bids_page(other, 1)).is_err());
+        assert_eq!(chain_bids(&s, other), 0);
+    });
+    let lookup = IInterchainAccountRouter::getLocalInterchainAccountCall {
+        origin: other,
+        owner: INTEX_AUCTION_TARGET_ROUTER_ADDRESS,
+        router,
+        ism: Address::ZERO,
+    }
+    .abi_encode();
+    assert!(storage
+        .sub_call_inputs()
+        .iter()
+        .any(|call| call.calldata.as_ref() == lookup.as_slice()));
 }
 
 #[test]
@@ -218,13 +205,7 @@ fn a_page_from_a_chain_outside_the_day_is_ignored() {
     let mut storage = fixture_provider(&[SRC_CHAIN]);
     StorageHandle::enter(&mut storage, |s| {
         open_revealing(&s);
-        deliver(
-            &s,
-            ERC7786_HUB_ADDRESS,
-            interop(other, INTEX_AUCTION_TARGET_ROUTER_ADDRESS),
-            bids_page(other, 1),
-        )
-        .unwrap();
+        deliver(&s, TEST_ICA, bids_page(other, 1)).unwrap();
         assert_eq!(chain_bids(&s, other), 0);
     });
     assert_eq!(
@@ -234,17 +215,11 @@ fn a_page_from_a_chain_outside_the_day_is_ignored() {
 }
 
 #[test]
-fn a_page_before_the_reveal_reverts_so_the_hub_delivers_it_again() {
+fn a_page_before_the_reveal_reverts_so_the_ica_delivers_it_again() {
     with_targets(&[SRC_CHAIN], |s| {
         brief(&s, true);
         runtime::advance_desis_at(&s, NOW).unwrap();
-        assert!(deliver(
-            &s,
-            ERC7786_HUB_ADDRESS,
-            interop(SRC_CHAIN, INTEX_AUCTION_TARGET_ROUTER_ADDRESS),
-            bids_page(SRC_CHAIN, 1)
-        )
-        .is_err());
+        assert!(deliver(&s, TEST_ICA, bids_page(SRC_CHAIN, 1)).is_err());
     });
 }
 
@@ -475,14 +450,7 @@ fn a_delivery_short_of_gas_for_the_clearing_reverts_and_leaves_the_day() {
     let used = StorageHandle::enter(&mut provider, |s| s.gas_used().unwrap());
     provider.set_gas_limit(used + marker_gas + 20_000);
     StorageHandle::enter(&mut provider, |s| {
-        let short = s.with_checkpoint(|| {
-            deliver(
-                &s,
-                ERC7786_HUB_ADDRESS,
-                interop(SRC_CHAIN, INTEX_AUCTION_TARGET_ROUTER_ADDRESS),
-                bids_totals(3),
-            )
-        });
+        let short = s.with_checkpoint(|| deliver(&s, TEST_ICA, bids_totals(3)));
         assert!(matches!(
             short,
             Err(outbe_primitives::error::PrecompileError::OutOfGas)

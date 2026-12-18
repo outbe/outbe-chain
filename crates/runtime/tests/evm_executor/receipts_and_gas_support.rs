@@ -525,37 +525,6 @@ pub(super) fn seed_intex_targets(
     }
 }
 
-/// `InteroperableAddress.formatEvmV1(chain, IntexAuctionTargetRouter)`, the sender of the bids at the hub.
-fn intex_auction_target_router_sender(chain: u32) -> Vec<u8> {
-    let reference: Vec<u8> = chain
-        .to_be_bytes()
-        .into_iter()
-        .skip_while(|byte| *byte == 0)
-        .collect();
-    let mut out = vec![0x00, 0x01, 0x00, 0x00, reference.len() as u8];
-    out.extend_from_slice(&reference);
-    out.push(20);
-    out.extend_from_slice(
-        outbe_core_common::addresses::INTEX_AUCTION_TARGET_ROUTER_ADDRESS.as_slice(),
-    );
-    out
-}
-
-pub(super) fn deliver_bids_message(storage: &StorageHandle<'_>, chain: u32, payload: Vec<u8>) {
-    let call = outbe_desis::precompile::IDesis::receiveMessageCall {
-        receiveId: alloy_primitives::B256::ZERO,
-        sender: intex_auction_target_router_sender(chain).into(),
-        payload: payload.into(),
-    };
-    outbe_desis::precompile::dispatch(
-        storage.clone(),
-        &call.abi_encode(),
-        outbe_core_common::addresses::ERC7786_HUB_ADDRESS,
-        U256::ZERO,
-    )
-    .unwrap();
-}
-
 pub(super) fn accept_auction_batches(
     storage: StorageHandle<'_>,
     day: EmissionDate,
@@ -584,14 +553,14 @@ pub(super) fn accept_auction_batches(
             .collect();
         let mut page = vec![1u8, outbe_intexfactory::transport::wire::MSG_BIDS_PAGE];
         page.extend((day.value(), chain, batch, batches, bidders, packed).abi_encode_params());
-        deliver_bids_message(&storage, chain, page);
+        outbe_desis::test_support::seed_bids(storage.clone(), &page).unwrap();
     }
     let mut totals = vec![1u8, outbe_intexfactory::transport::wire::MSG_BIDS_TOTALS];
     totals.extend_from_slice(&day.value().to_be_bytes());
     totals.extend_from_slice(&chain.to_be_bytes());
     totals.extend_from_slice(&batches.to_be_bytes());
     totals.extend_from_slice(&(u32::from(batches) * 64).to_be_bytes());
-    deliver_bids_message(&storage, chain, totals);
+    outbe_desis::test_support::seed_bids(storage.clone(), &totals).unwrap();
     let auction = outbe_desis::DesisContract::new(storage);
     let key = outbe_desis::DesisContract::chain_key(day, chain);
     assert_eq!(

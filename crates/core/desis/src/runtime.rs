@@ -482,9 +482,11 @@ mod schedule;
 
 #[cfg(test)]
 pub(crate) use algorithm::rate_lock;
+#[cfg(feature = "test-utils")]
+pub(crate) use bids::apply_bids;
+pub use bids::receive_from_target;
 #[cfg(test)]
 pub(crate) use bids::{collect_intex_auction_bids, complete_intex_auction_bids, Inbound};
-pub use bids::{receive_bids_message, receive_from_target};
 #[cfg(test)]
 pub(crate) use clearing::force_clear;
 #[cfg(test)]
