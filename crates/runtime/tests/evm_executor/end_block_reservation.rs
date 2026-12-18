@@ -422,7 +422,7 @@ fn end_block_order_executes_interleaved_factory_passes_and_gem_expire_through_be
             credis.call_sweep_day.write(expires_day).unwrap();
             credis.call_latest_day.write(expires_day).unwrap();
             credis.daily_phase.write(1).unwrap();
-            outbe_core_common::deadline_queue::push(
+            outbe_core_common::deadline_queue::push_settlement(
                 &CredisCloseQueue(&credis),
                 stale_group,
                 expires_at,

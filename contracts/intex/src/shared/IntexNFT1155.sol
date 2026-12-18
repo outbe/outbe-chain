@@ -201,7 +201,7 @@ contract IntexNFT1155 is ERC1155Upgradeable, OwnableUpgradeable, UUPSUpgradeable
         }
         if (data.state == IIntexNFT1155.IntexState.Called) {
             uint256 closeAt = _transitCloseAt(data);
-            if (block.timestamp > closeAt) {
+            if (block.timestamp >= closeAt) {
                 // forge-lint: disable-next-line(unsafe-typecast) -- below block.timestamp, so within uint64
                 revert IssueAfterDeadline(intexId, uint64(closeAt));
             }
@@ -267,9 +267,9 @@ contract IntexNFT1155 is ERC1155Upgradeable, OwnableUpgradeable, UUPSUpgradeable
         if (from == address(0)) revert ZeroAddress("from", from);
 
         if (data.state == IIntexNFT1155.IntexState.Called) {
-            // A hop leaves by the deadline, and the transit margin past it lets the hop land and settle.
+            // A hop leaves before the deadline, and the transit margin past it lets the hop land and settle.
             uint256 deadline = _settlementDeadline(data);
-            if (block.timestamp > deadline) {
+            if (block.timestamp >= deadline) {
                 // forge-lint: disable-next-line(unsafe-typecast) -- below block.timestamp, so within uint64
                 revert BridgeAfterDeadline(tokenId, uint64(deadline));
             }
@@ -292,7 +292,7 @@ contract IntexNFT1155 is ERC1155Upgradeable, OwnableUpgradeable, UUPSUpgradeable
 
         if (data.state == IIntexNFT1155.IntexState.Called) {
             uint256 closeAt = _transitCloseAt(data);
-            if (block.timestamp > closeAt) {
+            if (block.timestamp >= closeAt) {
                 // forge-lint: disable-next-line(unsafe-typecast) -- below block.timestamp, so within uint64
                 revert BridgeAfterDeadline(tokenId, uint64(closeAt));
             }
@@ -374,7 +374,7 @@ contract IntexNFT1155 is ERC1155Upgradeable, OwnableUpgradeable, UUPSUpgradeable
         return uint256(data.calledAt) + data.callTrigger.callNoticePeriod;
     }
 
-    /// @dev Last second a `Called` unit may still land and settle: the deadline plus the transit margin.
+    /// @dev Exclusive cutoff for a `Called` unit to land and settle: the deadline plus the transit margin.
     function _transitCloseAt(IIntexNFT1155.SeriesData storage data) internal view returns (uint256) {
         return _settlementDeadline(data) + data.callTrigger.transitMargin;
     }
@@ -402,7 +402,7 @@ contract IntexNFT1155 is ERC1155Upgradeable, OwnableUpgradeable, UUPSUpgradeable
         if (
             data.state == IIntexNFT1155.IntexState.Called
                 && block.timestamp
-                    > uint256(data.calledAt) + data.callTrigger.callNoticePeriod + data.callTrigger.transitMargin
+                    >= uint256(data.calledAt) + data.callTrigger.callNoticePeriod + data.callTrigger.transitMargin
         ) {
             return IIntexNFT1155.IntexState.Forfeited;
         }
@@ -454,7 +454,7 @@ contract IntexNFT1155 is ERC1155Upgradeable, OwnableUpgradeable, UUPSUpgradeable
                 IIntexNFT1155.SeriesData storage data = $.seriesData[ids[i]];
                 if (data.state == IIntexNFT1155.IntexState.Called) {
                     uint256 deadline = _settlementDeadline(data);
-                    if (block.timestamp > deadline) {
+                    if (block.timestamp >= deadline) {
                         // forge-lint: disable-next-line(unsafe-typecast) -- below block.timestamp, so within uint64
                         revert TransferAfterDeadline(ids[i], uint64(deadline));
                     }

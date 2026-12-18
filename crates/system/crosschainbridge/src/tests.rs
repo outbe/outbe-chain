@@ -208,12 +208,9 @@ fn revert_selector(err: PrecompileError) -> [u8; 4] {
 }
 
 #[test]
-fn fund_is_the_only_payable_selector() {
+fn no_call_accepts_value() {
     let mut p = initialized_provider();
     StorageHandle::enter(&mut p, |storage| {
-        let fund: Bytes = ICrosschainBridge::fundCall {}.abi_encode().into();
-        dispatch(storage.clone(), &fund, stranger(), U256::from(5)).unwrap();
-        assert!(dispatch(storage.clone(), &fund, stranger(), U256::ZERO).is_err());
         let owner_call: Bytes = callLocalCall {
             call: Call {
                 to: local_ism(),
@@ -225,10 +222,6 @@ fn fund_is_the_only_payable_selector() {
         .into();
         assert!(owner_call_with_value(storage, &owner_call).is_err());
     });
-    assert_eq!(
-        *topics(&p).last().unwrap(),
-        ICrosschainBridge::RemoteCallFeeAdded::SIGNATURE_HASH
-    );
 }
 
 #[test]

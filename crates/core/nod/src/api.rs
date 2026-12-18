@@ -7,7 +7,7 @@ use outbe_primitives::{error::Result, storage::StorageHandle};
 use crate::schema::{CallTerms, EffectiveState, NodContract, NodGroupState, NodItemState};
 
 /// Derives the current entitlement state without waiting for sweep cleanup.
-/// Settled entitlements survive expiry; the settlement deadline is inclusive.
+/// Settled entitlements survive expiry; the settlement deadline is exclusive.
 #[must_use]
 pub fn effective_state(
     item: &NodItemState,

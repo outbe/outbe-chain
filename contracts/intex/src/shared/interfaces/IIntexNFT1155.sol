@@ -168,13 +168,11 @@ interface IIntexNFT1155 is IERC1155, IERC1155Bridgeable {
     error ZeroUnits();
     /// @notice A mint or crosschainMint exceeds the units its packed storage field can hold.
     error UnitsTooLarge(uint256 units);
-    /// @notice Owner-to-owner transfer attempted on a `Called` series after its settlement deadline.
+    /// @notice Owner-to-owner transfer attempted on a `Called` series at or after its settlement deadline.
     error TransferAfterDeadline(uint256 intexId, uint64 deadline);
-    /// @notice Bridge attempted on a `Called` series after it closed: crosschainBurn after the
-    ///         settlement deadline, crosschainMint after the transit margin past it.
+    /// @notice Burn closes at the settlement deadline. Mint closes when the transit margin ends.
     error BridgeAfterDeadline(uint256 intexId, uint64 closedAt);
-    /// @notice Issue attempted on a `Called` series after the transit margin past its settlement
-    ///         deadline ended.
+    /// @notice Issue attempted on a `Called` series at or after the transit close.
     error IssueAfterDeadline(uint256 intexId, uint64 closedAt);
     /// @notice `callSeries` was given a call time of zero or one the destination clock has not
     ///         reached.
@@ -210,7 +208,7 @@ interface IIntexNFT1155 is IERC1155, IERC1155Bridgeable {
     function openSeries(OpenSeriesParams calldata params) external;
 
     /// @notice Mint Intex to a specific address.
-    /// @dev A `Called` series takes no issuance past the transit margin after its settlement deadline.
+    /// @dev A `Called` series takes no issuance at or after the transit close.
     /// @param to Recipient of the minted Issued tokens.
     /// @param units Units to mint, bounded by `type(uint16).max`. `totalSupply` stays within
     ///        `uint32`.

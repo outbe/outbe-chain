@@ -87,6 +87,8 @@ contract DeployAll is DeployScript, DeployMailbox, DeployHooks, DeployRouter {
         _logAddress("HYPERLANE_PROTOCOL_FEE_ADDRESS", a.protocolFee);
         _logAddress("HYPERLANE_VALIDATOR_ANNOUNCE_ADDRESS", a.validatorAnnounce);
         _logAddress("HYPERLANE_ICA_ROUTER_ADDRESS", a.icaRouter);
+        // Deployed on Outbe only.
+        _logAddress("HYPERLANE_ZERO_FEE_ICA_HOOK_ADDRESS", a.zeroFeeIcaHook);
     }
 
     /// @dev Reverts unless every contract of `a` holds the links and the owner that `c` asks for.
@@ -112,11 +114,13 @@ contract DeployAll is DeployScript, DeployMailbox, DeployHooks, DeployRouter {
         _check(a.relay, address(relay.MAILBOX()) == a.mailbox, "MAILBOX");
         _check(a.relay, address(relay.ISM()) == a.ism, "ISM");
         _check(a.relay, relay.beneficiary() == a.relay, "beneficiary");
+        _check(a.relay, relay.FREE_SENDER() == freeSender(a, c), "FREE_SENDER");
         _check(a.merkleTreeHook, address(MerkleTreeHook(a.merkleTreeHook).mailbox()) == a.mailbox, "mailbox");
         _check(a.validatorAnnounce, address(ValidatorAnnounce(a.validatorAnnounce).mailbox()) == a.mailbox, "mailbox");
 
         InterchainAccountRouter router = InterchainAccountRouter(payable(a.icaRouter));
         _check(a.icaRouter, address(router.mailbox()) == a.mailbox, "mailbox");
+        _check(a.icaRouter, address(router.hook()) == routerHook(a, c), "hook");
         for (uint256 i = 0; i < c.domains.length; i++) {
             uint32 domain = c.domains[i];
             _check(a.icaRouter, router.routers(domain) == bytes32(uint256(uint160(a.icaRouter))), "router");

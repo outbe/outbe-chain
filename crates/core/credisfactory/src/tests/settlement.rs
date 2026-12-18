@@ -271,14 +271,14 @@ fn a_called_credis_quotes_its_payoff_until_the_deadline_and_nothing_after() {
             ICredisFactory::quoteSettlementCall::abi_decode_returns(&out).unwrap()
         };
         let deadline = CREATED_AT + NOTICE;
-        advance_to(&storage, deadline);
+        advance_to(&storage, deadline - 1);
         let interest =
             CredisContract::accrued_fee(&record(&storage, id), now_of(&storage)).unwrap();
         let called = quote(&storage);
         assert_eq!(called.payoffMinor, pledge_stables() + interest);
         assert_eq!(called.feeMinor, interest);
 
-        advance_to(&storage, deadline + 1);
+        advance_to(&storage, deadline);
         let lapsed = quote(&storage);
         assert!(lapsed.payoffMinor.is_zero() && lapsed.feeMinor.is_zero());
     });
@@ -379,7 +379,7 @@ fn one_main_account_backs_several_credis() {
 }
 
 #[test]
-fn a_credis_settled_at_the_deadline_is_never_forfeited() {
+fn a_credis_settled_just_before_the_deadline_is_never_forfeited() {
     let mut provider = env();
     let id = StorageHandle::enter(&mut provider, |storage| {
         bootstrap(&storage, pledge_cost() * U256::from(2u64));
@@ -390,7 +390,7 @@ fn a_credis_settled_at_the_deadline_is_never_forfeited() {
         let bystander = open(&storage);
         let called_at = now_of(&storage);
         assert!(call_credis(&storage, id, called_at));
-        advance_to(&storage, called_at + NOTICE);
+        advance_to(&storage, called_at + NOTICE - 1);
         (bystander, called_at)
     });
     settle_principal(&mut provider, alice(), id, pledge_stables());
@@ -437,7 +437,7 @@ fn repayment_deadline_is_enforced_before_cleanup_through_the_abi() {
         )
     });
     let principal = pledge_stables() / U256::from(4);
-    for now in [deadline - 1, deadline] {
+    for now in [deadline - 2, deadline - 1] {
         let amount = StorageHandle::enter(&mut provider, |storage| {
             advance_to(&storage, now);
             fee_plus(&storage, id, principal)
@@ -563,7 +563,7 @@ fn a_half_paid_call_forfeits_only_the_unpaid_backing() {
         let called_at = now_of(&storage);
         assert!(call_credis(&storage, credis_id, called_at));
         let deadline = outbe_credis::settlement_deadline(&record(&storage, credis_id));
-        for at in [deadline - 1, deadline] {
+        for at in [deadline - 2, deadline - 1] {
             advance_to(&storage, at);
             finalize_through(&storage, at);
             assert_eq!(expire(&storage, at), 0);

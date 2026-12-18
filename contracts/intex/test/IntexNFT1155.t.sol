@@ -304,7 +304,7 @@ contract IntexNFT1155Test is Test {
     }
 
     function test_CrosschainBurn_AllowedInIssuedAndCalled_ForSystemRelayer() public {
-        _openSeries(SERIES_ID_1_DAY, 0);
+        _openSeries(SERIES_ID_1_DAY, 1 days);
         vm.startPrank(bridger);
         nft.issueIntex(user, 10, SERIES_ID_1);
 
@@ -384,7 +384,7 @@ contract IntexNFT1155Test is Test {
 
     /// @dev A Called series still changes holder across the bridge until its cutoff.
     function test_CrosschainBurn_InCalled_CarriesToAnotherHolder() public {
-        _openSeries(SERIES_ID_1_DAY, 0);
+        _openSeries(SERIES_ID_1_DAY, 1 days);
         vm.startPrank(bridger);
         nft.issueIntex(user, 10, SERIES_ID_1);
         nft.callSeries(SERIES_ID_1, uint32(block.timestamp));
@@ -432,13 +432,6 @@ contract IntexNFT1155Test is Test {
         vm.prank(bridger);
         nft.callSeries(SERIES_ID_1, deadline);
 
-        // A Called series still transfers until its settlement deadline.
-        vm.prank(user);
-        nft.safeTransferFrom(user, user2, INTEX_ID_1, 3, "");
-        assertEq(nft.balanceOf(user2, INTEX_ID_1), 5);
-
-        // Past the deadline the units stay put, transit margin or not.
-        vm.warp(block.timestamp + 1);
         vm.prank(user);
         vm.expectRevert(abi.encodeWithSelector(IIntexNFT1155.TransferAfterDeadline.selector, INTEX_ID_1, deadline));
         nft.safeTransferFrom(user, user2, INTEX_ID_1, 1, "");
@@ -550,7 +543,7 @@ contract IntexNFT1155Test is Test {
         uint256 quantity = 10;
         uint256 burnAmount = 5;
 
-        _openSeries(SERIES_ID_1_DAY, 0);
+        _openSeries(SERIES_ID_1_DAY, 1 days);
         vm.startPrank(bridger);
         nft.issueIntex(user, quantity, SERIES_ID_1);
         nft.callSeries(SERIES_ID_1, uint32(block.timestamp));
@@ -584,7 +577,7 @@ contract IntexNFT1155Test is Test {
     function test_CrosschainMintInCalledState() public {
         uint256 mintAmount = 10;
 
-        _openSeries(SERIES_ID_1_DAY, 0);
+        _openSeries(SERIES_ID_1_DAY, 1 days);
         vm.startPrank(bridger);
         nft.callSeries(SERIES_ID_1, uint32(block.timestamp));
         nft.crosschainMint(user, INTEX_ID_1, mintAmount);
@@ -605,17 +598,17 @@ contract IntexNFT1155Test is Test {
         closeAt = deadline + nft.getIntexSeries(SERIES_ID_1).callTrigger.transitMargin;
     }
 
-    function test_CrosschainBurn_AllowedAtDeadline() public {
+    function test_CrosschainBurn_AllowedBeforeDeadline() public {
         (uint32 deadline,) = _callWithNotice();
-        vm.warp(deadline);
+        vm.warp(deadline - 1);
         vm.prank(bridger);
         nft.crosschainBurn(user, user, INTEX_ID_1, 5);
         assertEq(nft.balanceOf(user, INTEX_ID_1), 5);
     }
 
-    function test_CrosschainBurn_RevertsAfterDeadline() public {
+    function test_CrosschainBurn_RevertsAtDeadline() public {
         (uint32 deadline,) = _callWithNotice();
-        vm.warp(uint256(deadline) + 1);
+        vm.warp(deadline);
         vm.prank(bridger);
         vm.expectRevert(abi.encodeWithSelector(IIntexNFT1155.BridgeAfterDeadline.selector, INTEX_ID_1, deadline));
         nft.crosschainBurn(user, user, INTEX_ID_1, 5);
@@ -623,15 +616,15 @@ contract IntexNFT1155Test is Test {
 
     function test_CrosschainMint_LandsUntilTransitClose() public {
         (, uint32 closeAt) = _callWithNotice();
-        vm.warp(closeAt);
+        vm.warp(closeAt - 1);
         vm.prank(bridger);
         nft.crosschainMint(user, INTEX_ID_1, 5);
         assertEq(nft.balanceOf(user, INTEX_ID_1), 15);
     }
 
-    function test_CrosschainMint_RevertsAfterTransitClose() public {
+    function test_CrosschainMint_RevertsAtTransitClose() public {
         (, uint32 closeAt) = _callWithNotice();
-        vm.warp(uint256(closeAt) + 1);
+        vm.warp(closeAt);
         vm.prank(bridger);
         vm.expectRevert(abi.encodeWithSelector(IIntexNFT1155.BridgeAfterDeadline.selector, INTEX_ID_1, closeAt));
         nft.crosschainMint(user, INTEX_ID_1, 10);
@@ -639,15 +632,15 @@ contract IntexNFT1155Test is Test {
 
     function test_Issue_AllowedOnCalledSeriesUntilTransitClose() public {
         (, uint32 closeAt) = _callWithNotice();
-        vm.warp(closeAt);
+        vm.warp(closeAt - 1);
         vm.prank(bridger);
         nft.issueIntex(user, 10, SERIES_ID_1);
         assertEq(nft.balanceOf(user, INTEX_ID_1), 20);
     }
 
-    function test_Issue_RevertsAfterTransitClose() public {
+    function test_Issue_RevertsAtTransitClose() public {
         (, uint32 closeAt) = _callWithNotice();
-        vm.warp(uint256(closeAt) + 1);
+        vm.warp(closeAt);
         vm.prank(bridger);
         vm.expectRevert(abi.encodeWithSelector(IIntexNFT1155.IssueAfterDeadline.selector, INTEX_ID_1, closeAt));
         nft.issueIntex(user, 10, SERIES_ID_1);

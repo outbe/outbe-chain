@@ -59,10 +59,10 @@ fn public_lifecycle_reads_use_sealed_terms_and_effective_expiry() {
     for (settled, called_at, notice, now, state, deadline) in [
         (false, 0, 17, 118, 0, 0),
         (false, 100, 17, 116, 1, 117),
-        (false, 100, 17, 117, 1, 117),
+        (false, 100, 17, 117, 3, 117),
         (false, 100, 17, 118, 3, 117),
         (true, 100, 17, 118, 2, 117),
-        (false, u64::MAX - 1, 17, u64::MAX, 1, u64::MAX),
+        (false, u64::MAX - 1, 17, u64::MAX, 3, u64::MAX),
     ] {
         let mut provider = HashMapStorageProvider::new(1);
         provider.set_timestamp(U256::from(now));

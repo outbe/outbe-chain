@@ -2226,12 +2226,12 @@ fn token_uri_turns_forfeited_past_the_settlement_deadline() {
     };
 
     let deadline = at + NOTICE;
-    let json = json_at(&mut provider, deadline);
+    let json = json_at(&mut provider, deadline - 1);
     assert!(json.contains(r#"{"trait_type":"State","value":"Called"}"#));
     assert!(json.contains(&format!(
         r#"{{"trait_type":"Settlement Deadline","value":{deadline},"display_type":"date"}}"#
     )));
-    let json = json_at(&mut provider, deadline + 1);
+    let json = json_at(&mut provider, deadline);
     assert!(json.contains(r#"{"trait_type":"State","value":"Forfeited"}"#));
     assert!(json.contains(&format!(
         r#"{{"trait_type":"Settlement Deadline","value":{deadline},"display_type":"date"}}"#

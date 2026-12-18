@@ -351,7 +351,7 @@ impl<'storage> CredisContract<'storage> {
 
     pub fn push_called(&mut self, group: B256, deadline: u64) -> Result<()> {
         self.group_settlement_deadline.write(&group, deadline)?;
-        deadline_queue::push(&CloseQueue(self), group, deadline)
+        deadline_queue::push_settlement(&CloseQueue(self), group, deadline)
     }
 
     pub fn remove_called(&mut self, group: B256) -> Result<()> {

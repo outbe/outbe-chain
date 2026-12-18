@@ -4,6 +4,7 @@ pragma solidity ^0.8.30;
 import {Test} from "forge-std/Test.sol";
 import {TransparentUpgradeableProxy} from "@hyperlane-xyz/core/contracts/upgrade/TransparentUpgradeableProxy.sol";
 import {InterchainGasPaymaster} from "@hyperlane-xyz/core/contracts/hooks/igp/InterchainGasPaymaster.sol";
+import {IInterchainGasPaymaster} from "@hyperlane-xyz/core/contracts/interfaces/IInterchainGasPaymaster.sol";
 import {IGasOracle} from "@hyperlane-xyz/core/contracts/interfaces/IGasOracle.sol";
 import {HyperlaneRelay} from "src/HyperlaneRelay.sol";
 import {IHyperlaneRelay, IIsm, IMailbox} from "src/interfaces/IHyperlane.sol";
@@ -85,6 +86,7 @@ contract HyperlaneRelayTest is Test {
     address owner = makeAddr("owner");
     address validator = makeAddr("validator");
     address stranger = makeAddr("stranger");
+    address freeSender = makeAddr("free sender");
 
     RelayTestMailbox mailbox;
     HyperlaneRelay relay;
@@ -94,8 +96,9 @@ contract HyperlaneRelayTest is Test {
         validators[0] = makeAddr("other validator");
         validators[1] = validator;
         mailbox = new RelayTestMailbox();
-        address implementation =
-            address(new HyperlaneRelay(IMailbox(address(mailbox)), IIsm(address(new RelayTestIsm(validators)))));
+        address implementation = address(
+            new HyperlaneRelay(IMailbox(address(mailbox)), IIsm(address(new RelayTestIsm(validators))), freeSender)
+        );
         address proxy = _predictNext();
         relay = HyperlaneRelay(
             payable(new TransparentUpgradeableProxy(
@@ -208,7 +211,7 @@ contract HyperlaneRelayTest is Test {
     }
 
     function test_ImplementationCannotBeInitialized() public {
-        HyperlaneRelay implementation = new HyperlaneRelay(IMailbox(address(mailbox)), IIsm(address(0)));
+        HyperlaneRelay implementation = new HyperlaneRelay(IMailbox(address(mailbox)), IIsm(address(0)), address(0));
         vm.expectRevert("Initializable: contract is already initialized");
         implementation.initialize(stranger, stranger);
     }
@@ -263,6 +266,41 @@ contract HyperlaneRelayTest is Test {
         relay.deliver{gas: 1_000_000}(new bytes[](1), messages);
     }
 
+    function test_FreeSenderPaysNoFee() public {
+        _setOracle();
+        bytes memory message = _hyperlaneMessage(freeSender);
+
+        assertEq(relay.quoteDispatch("", message), 0);
+        vm.expectEmit(address(relay));
+        emit IInterchainGasPaymaster.GasPayment(keccak256(message), 7, 50_000, 0);
+        relay.postDispatch("", message);
+    }
+
+    function test_AnotherSenderPaysTheFee() public {
+        _setOracle();
+        bytes memory message = _hyperlaneMessage(stranger);
+
+        // 50,000 gas (the default of the IGP) at 1 gwei.
+        assertEq(relay.quoteDispatch("", message), 50_000 gwei);
+        vm.expectRevert("IGP: insufficient interchain gas payment");
+        relay.postDispatch("", message);
+    }
+
+    function test_FreeSenderDoesNotReadTheGasOracle() public {
+        // No gas oracle for the domain: a quote for another sender reverts.
+        assertEq(relay.quoteDispatch("", _hyperlaneMessage(freeSender)), 0);
+        vm.expectRevert();
+        relay.quoteDispatch("", _hyperlaneMessage(stranger));
+    }
+
+    function test_NoFreeSenderWhenItIsZero() public {
+        HyperlaneRelay plain = new HyperlaneRelay(IMailbox(address(mailbox)), IIsm(address(0)), address(0));
+        assertEq(plain.FREE_SENDER(), address(0));
+        // The quote of the zero sender reads the gas oracle, as for each sender: there is none.
+        vm.expectRevert();
+        plain.quoteDispatch("", _hyperlaneMessage(address(0)));
+    }
+
     function test_LengthMismatchReverts() public {
         vm.expectRevert(HyperlaneRelay.LengthMismatch.selector);
         relay.deliver(new bytes[](2), _messages(hex"00aa"));
@@ -284,6 +322,20 @@ contract HyperlaneRelayTest is Test {
     }
 
     /// The address of the next contract that this test creates.
+    function _setOracle() private {
+        InterchainGasPaymaster.GasParam[] memory params = new InterchainGasPaymaster.GasParam[](1);
+        params[0] = InterchainGasPaymaster.GasParam(7, InterchainGasPaymaster.DomainGasConfig(new RelayTestOracle(), 0));
+        vm.prank(owner);
+        relay.setDestinationGasConfigs(params);
+    }
+
+    /// @dev A Hyperlane message from `sender` on this chain to domain 7.
+    function _hyperlaneMessage(address sender) private view returns (bytes memory) {
+        return abi.encodePacked(
+            uint8(3), uint32(0), uint32(block.chainid), bytes32(uint256(uint160(sender))), uint32(7), bytes32(0), "body"
+        );
+    }
+
     function _predictNext() private view returns (address) {
         return vm.computeCreateAddress(address(this), vm.getNonce(address(this)));
     }

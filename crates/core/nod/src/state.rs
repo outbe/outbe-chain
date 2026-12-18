@@ -116,7 +116,7 @@ impl NodContract<'_> {
 
     /// Queues a called group on the deadline its notice period closes at.
     pub fn push_called(&mut self, group_key: B256, deadline: u64) -> Result<()> {
-        deadline_queue::push(&CloseQueue(self), group_key, deadline)
+        deadline_queue::push_settlement(&CloseQueue(self), group_key, deadline)
     }
 
     /// Records every unsettled member called at once: the group leaves the trie for the
@@ -454,7 +454,7 @@ impl NodContract<'_> {
     pub fn hand_to_forfeit(&mut self, group_key: B256) -> Result<()> {
         let deadline = self.called_deadline.read(&group_key)?;
         deadline_queue::remove(&CloseQueue(self), group_key)?;
-        deadline_queue::push(&ForfeitQueue(self), group_key, deadline)
+        deadline_queue::push_settlement(&ForfeitQueue(self), group_key, deadline)
     }
 
     #[cfg(any(test, feature = "test-utils"))]

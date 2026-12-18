@@ -41,8 +41,8 @@ pub struct IntexCallTrigger {
     pub transit_margin_seconds: u32,
 }
 
-/// When a series' group was called, its settlement deadline, and the last second a Called
-/// unit may still land and settle. All are zero while the group is uncalled.
+/// When a series' group was called, its settlement deadline, and the exclusive cutoff for
+/// delivery and settlement. All are zero while the group is uncalled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CallStamp {
     pub called_at: u64,
