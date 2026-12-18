@@ -26,7 +26,7 @@ const CLEAR_AT: u64 = REVEAL_END + crate::constants::BIDS_FANIN_TIMEOUT_SECS;
 const DAY: EmissionDate = EmissionDate::new(20_231_231);
 const LOAD: u128 = 1_000_000_000_000;
 const LIMIT: u128 = 3 * LOAD + 7;
-const CHAIN: u32 = 1;
+const CHAIN: u32 = 97;
 
 fn world(sale: bool) -> HashMapStorageProvider {
     world_selling(u16::from(sale))

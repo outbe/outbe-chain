@@ -7,7 +7,7 @@ import {InteroperableAddress} from "@openzeppelin/contracts/utils/draft-Interope
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Create3Factory} from "@shared/Create3Factory.sol";
 import {Create3Label} from "@shared/Create3Label.sol";
-import {DeployScript} from "@shared/DeployScript.sol";
+import {DeployScript, CROSSCHAIN_BRIDGE} from "@shared/DeployScript.sol";
 import {INTEX_FACTORY} from "@precompiles/IIntexFactory.sol";
 import {GEM_FACTORY} from "@precompiles/IGemFactory.sol";
 import {IntexNFT1155} from "@contracts/shared/IntexNFT1155.sol";
@@ -161,9 +161,14 @@ contract DeployAllTest is Test {
         script.checkLinks(s, c);
     }
 
-    function test_OutbeAccount_RevertsWhenHyperlaneDoesNotKnowThisChain() public {
+    function test_LocalTargetUsesTheBridgeWithoutLookingUpAnIca() public {
+        script.setEnv(address(factory), SALT, true, address(0));
+        assertEq(script.governanceOwner(), CROSSCHAIN_BRIDGE);
+    }
+
+    function test_GovernanceOwner_RevertsWhenHyperlaneDoesNotKnowThisChain() public {
         script.setEnv(address(factory), SALT, false, address(0));
-        vm.expectRevert(abi.encodeWithSelector(IntexScript.NoOutbeAccount.selector, uint32(block.chainid)));
-        script.outbeAccount();
+        vm.expectRevert(abi.encodeWithSelector(DeployScript.NoGovernanceAccount.selector, uint32(block.chainid)));
+        script.governanceOwner();
     }
 }

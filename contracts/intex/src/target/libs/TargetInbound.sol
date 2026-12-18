@@ -115,6 +115,17 @@ library TargetInbound {
         // A round without gas for one page reverts the delivery, so the relayer's estimate covers a page.
         IntexAuctionBidsSendState storage state = $.intexAuctionBidsSendState[emissionDay];
         if (state.done) return;
+        // A local round has no relayer to resume it. Return every page and the marker
+        // in this call, or unwind the stage transition and every page together.
+        if (srcChainId == block.chainid) {
+            IIntexAuctionTargetRouterShims(address(this)).sendIntexAuctionBidsToOutbe(emissionDay);
+            if (!state.done) {
+                revert IIntexAuctionTargetRouter.IntexAuctionBidsSendOutOfGas(
+                    emissionDay, state.nextPage, state.totalPages
+                );
+            }
+            return;
+        }
         if (gasleft() <= IntexGas.SEND_PAUSE_GAS) {
             revert IIntexAuctionTargetRouter.IntexAuctionBidsSendOutOfGas(emissionDay, state.nextPage, state.totalPages);
         }

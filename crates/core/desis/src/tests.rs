@@ -22,7 +22,8 @@ use crate::constants::{IGNORED_CONFLICT, IGNORED_OBSOLETE};
 use crate::runtime;
 use crate::schema::{AuctionConfig, AuctionStage, DesisContract, IntexAuctionBidData};
 
-const CHAIN_ID: u64 = 1;
+// The default fixture simulates external delivery, including recoverable remote failures.
+const CHAIN_ID: u64 = 54_322_345;
 /// ISO code every fixture prices in.
 const REFERENCE_ISO: u16 = 840;
 /// The emission day whose auction starts at `ANCHOR`, the midnight after it.
@@ -184,6 +185,22 @@ fn sent_of_type(storage: &mut HashMapStorageProvider, msg_type: u8) -> Vec<SentM
         .into_iter()
         .filter(|message| message.label.msg_type == msg_type)
         .collect()
+}
+
+fn mixed_delivery_provider(own_chain: u32, other_chain: u32) -> HashMapStorageProvider {
+    let mut provider = fixture_provider(&[own_chain, other_chain]);
+    provider.stub_sub_call_at(
+        outbe_system_common::addresses::CROSSCHAIN_BRIDGE_ADDRESS,
+        Bytes::from(vec![0xCD; 32]),
+    );
+    StorageHandle::enter(&mut provider, |s| {
+        s.set_code(
+            outbe_core_common::addresses::INTEX_AUCTION_TARGET_ROUTER_ADDRESS,
+            outbe_primitives::storage::Bytecode::new_raw(Bytes::from_static(&[0])),
+        )
+        .unwrap();
+    });
+    provider
 }
 
 fn with_targets<R>(chains: &[u32], f: impl FnOnce(StorageHandle) -> R) -> R {

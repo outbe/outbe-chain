@@ -47,11 +47,12 @@ impl<'a> CrosschainBridgeContract<'a> {
         })
     }
 
-    /// Runs `calls` on `domain` through the Interchain Account, with `gas_limit`
-    /// destination gas. The router quotes no fee for this address. A fee that is
-    /// not zero needs the owner balance, which nothing tops up.
+    /// The destination gas quote applies to Hyperlane. Local calls share the enclosing
+    /// transaction meter, including any synchronous return messages.
     pub fn call_remote(&mut self, domain: u32, calls: &[Call], gas_limit: U256) -> Result<B256> {
-        self.require_remote(domain)?;
+        if domain == 0 {
+            return Err(CrosschainBridgeError::InvalidDomain.into());
+        }
         if calls.is_empty() {
             return Err(CrosschainBridgeError::EmptyCalls.into());
         }
@@ -59,10 +60,23 @@ impl<'a> CrosschainBridgeContract<'a> {
             return Err(CrosschainBridgeError::InvalidGasLimit.into());
         }
         let storage = self.storage.clone();
-        storage.with_checkpoint(|| self.dispatch(domain, calls, gas_limit))
+        storage.with_checkpoint(|| {
+            if u64::from(domain) == storage.chain_id()? {
+                for call in calls {
+                    self.call_local(call.to, call.value, call.data.clone())?;
+                }
+                // Synchronous delivery has no Hyperlane message ID.
+                Ok(B256::ZERO)
+            } else {
+                self.dispatch_hyperlane(domain, calls, gas_limit)
+            }
+        })
     }
 
-    fn dispatch(&mut self, domain: u32, calls: &[Call], gas_limit: U256) -> Result<B256> {
+    fn dispatch_hyperlane(&mut self, domain: u32, calls: &[Call], gas_limit: U256) -> Result<B256> {
+        if !self.hyperlane().is_initialized()? {
+            return Err(CrosschainBridgeError::NotInitialized.into());
+        }
         let router = self.hyperlane().ica_router.read()?;
         let fee = self.quote(router, domain, gas_limit)?;
         self.require_balance(fee)?;
@@ -121,17 +135,6 @@ impl<'a> CrosschainBridgeContract<'a> {
             CrosschainBridgeError::UndecodableReturn("InterchainAccountRouter quoteGasPayment")
                 .into()
         })
-    }
-
-    /// Requires an initialized Hyperlane registry and a non-zero `domain`.
-    fn require_remote(&self, domain: u32) -> Result<()> {
-        if !self.hyperlane().is_initialized()? {
-            return Err(CrosschainBridgeError::NotInitialized.into());
-        }
-        if domain == 0 {
-            return Err(CrosschainBridgeError::InvalidDomain.into());
-        }
-        Ok(())
     }
 
     fn require_balance(&self, required: U256) -> Result<()> {
