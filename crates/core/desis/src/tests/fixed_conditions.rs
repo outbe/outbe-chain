@@ -31,7 +31,6 @@ fn trigger_of(profile: IntexParams) -> IntexCallTrigger {
         call_window_seconds: profile.call_window_seconds,
         call_threshold_seconds: profile.call_threshold_seconds,
         call_notice_period_seconds: profile.call_notice_period_seconds,
-        transit_margin_seconds: profile.transit_margin_seconds,
     }
 }
 
@@ -165,7 +164,6 @@ fn a_profile_change_after_the_start_leaves_the_series_conditions_fixed() {
             call_window_seconds: message.call_window,
             call_threshold_seconds: message.call_threshold,
             call_notice_period_seconds: message.call_notice_period,
-            transit_margin_seconds: IntexParams::TESTNET.transit_margin_seconds,
         };
         let series_id =
             SeriesId::for_pair(EMISSION_DAY.value(), REFERENCE_ISO, REFERENCE_ISO).unwrap();
@@ -260,7 +258,6 @@ fn the_day_config_round_trips_with_its_call_prices() {
                 call_window_seconds: 11,
                 call_threshold_seconds: 7,
                 call_notice_period_seconds: 5,
-                transit_margin_seconds: 0,
             },
             min_bid_rate: 3,
             min_bid_quantity: 2,

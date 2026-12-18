@@ -106,7 +106,6 @@ fn with_registry_at<R>(now: u64, f: impl FnOnce(StorageHandle) -> R) -> R {
 }
 
 const NOTICE_END: u64 = ISSUED_AT + CALL_NOTICE_PERIOD as u64;
-const TRANSIT_CLOSE: u64 = NOTICE_END + TRANSIT_MARGIN as u64;
 
 #[test]
 fn series_data_reports_the_settlement_deadline_once_called() {
@@ -120,11 +119,11 @@ fn series_data_reports_the_settlement_deadline_once_called() {
 }
 
 #[test]
-fn a_called_series_is_forfeited_at_transit_close_before_the_sweep() {
+fn a_called_series_is_forfeited_at_the_deadline_before_the_sweep() {
     for (now, expected) in [
-        (TRANSIT_CLOSE - 1, IntexState::Called),
-        (TRANSIT_CLOSE, IntexState::Forfeited),
-        (TRANSIT_CLOSE + 1, IntexState::Forfeited),
+        (NOTICE_END - 1, IntexState::Called),
+        (NOTICE_END, IntexState::Forfeited),
+        (NOTICE_END + 1, IntexState::Forfeited),
     ] {
         with_registry_at(now, |s| {
             let id = called_series(&s, 59);
@@ -174,7 +173,7 @@ fn the_unit_classes_are_disjoint_and_sum_to_the_issued_count() {
 
 #[test]
 fn expiry_moves_the_active_units_into_forfeited() {
-    with_registry_at(TRANSIT_CLOSE + 1, |s| {
+    with_registry_at(NOTICE_END + 1, |s| {
         let id = called_series(&s, 51);
         api::record_settled_units(&s, id, owner(), 30).unwrap();
         api::record_gem_factory_units(&s, id, 25).unwrap();

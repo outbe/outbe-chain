@@ -84,7 +84,6 @@ pub fn open_intex_series(
                 callWindow: trigger.call_window_seconds,
                 callThreshold: trigger.call_threshold_seconds,
                 callPriceMinor: call_price_minor_u64,
-                transitMargin: trigger.transit_margin_seconds,
             },
         })
         .collect();
@@ -100,7 +99,6 @@ pub fn open_intex_series(
             callWindow: u64::from(trigger.call_window_seconds),
             callThreshold: u64::from(trigger.call_threshold_seconds),
             callNoticePeriod: u64::from(trigger.call_notice_period_seconds),
-            transitMargin: u64::from(trigger.transit_margin_seconds),
             units: params.total_units,
             unitPromisLoadMinor: U256::from(params.promis_load_minor),
         },

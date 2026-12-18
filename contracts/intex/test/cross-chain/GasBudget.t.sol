@@ -166,14 +166,13 @@ contract GasBudgetTest is CrossChainTest {
                 totalUnits: 10_000,
                 promisLoadMinor: 1e6,
                 entryPriceMinor: 100e6,
-                callNoticePeriod: 0,
+                callNoticePeriod: 1 days,
                 // A day's series are distinct currency pairs.
                 issuanceCurrency: uint16(100 + s),
                 referenceCurrency: 840,
                 callWindow: 0,
                 callThreshold: 0,
-                callPriceMinor: 200e6,
-                transitMargin: 1 hours
+                callPriceMinor: 200e6
             });
         }
 
@@ -203,13 +202,12 @@ contract GasBudgetTest is CrossChainTest {
                 totalUnits: 10_000,
                 promisLoadMinor: 1e6,
                 entryPriceMinor: 100e6,
-                callNoticePeriod: 0,
+                callNoticePeriod: 1 days,
                 issuanceCurrency: uint16(100 + s),
                 referenceCurrency: 840,
                 callWindow: 0,
                 callThreshold: 0,
-                callPriceMinor: 200e6,
-                transitMargin: 1 hours
+                callPriceMinor: 200e6
             });
             calledAt[s] = calledAtEach;
         }
@@ -748,13 +746,12 @@ contract GasBudgetLateIssuanceTest is CrossChainTest {
                 totalUnits: 10_000,
                 promisLoadMinor: 1e6,
                 entryPriceMinor: 100e6,
-                callNoticePeriod: 0,
+                callNoticePeriod: 1 days,
                 issuanceCurrency: uint16(100 + s),
                 referenceCurrency: 840,
                 callWindow: 0,
                 callThreshold: 0,
-                callPriceMinor: 200e6,
-                transitMargin: 1 hours
+                callPriceMinor: 200e6
             });
         }
         return BridgeMsgCodec.encodeIntexSeries(EMISSION_DAY, index, 2, batch);

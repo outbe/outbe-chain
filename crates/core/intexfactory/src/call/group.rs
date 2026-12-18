@@ -40,7 +40,7 @@ pub(crate) fn call_series_if_breached(
     }
 
     let stamp = intex.group_stamp(group, now_ts)?;
-    intex.record_group_called(group, now_ts, stamp.close_at)?;
+    intex.record_group_called(group, now_ts, stamp.deadline)?;
 
     // The notices leave after the slice, once every group of the block is decided.
     for &series_id in &members {

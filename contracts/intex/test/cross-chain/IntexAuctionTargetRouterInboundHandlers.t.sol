@@ -161,13 +161,12 @@ contract IntexAuctionTargetRouterInboundHandlersTest is CrossChainTest {
             totalUnits: TOTAL_UNITS,
             promisLoadMinor: PROMIS_LOAD_MINOR,
             entryPriceMinor: ENTRY_PRICE,
-            callNoticePeriod: 0,
+            callNoticePeriod: 1 days,
             issuanceCurrency: 840,
             referenceCurrency: REFERENCE_CURRENCY,
             callWindow: 30,
             callThreshold: 5,
-            callPriceMinor: 25e6,
-            transitMargin: 1 hours
+            callPriceMinor: 25e6
         });
         bytes memory packet = BridgeMsgCodec.encodeIntexSeries(EMISSION_DAY, 0, 1, IssuanceBatchLib.one(payload));
         _deliver(packet);
@@ -189,13 +188,12 @@ contract IntexAuctionTargetRouterInboundHandlersTest is CrossChainTest {
                     totalUnits: TOTAL_UNITS,
                     promisLoadMinor: PROMIS_LOAD_MINOR,
                     entryPriceMinor: ENTRY_PRICE,
-                    callNoticePeriod: 0,
+                    callNoticePeriod: 1 days,
                     issuanceCurrency: 840,
                     referenceCurrency: REFERENCE_CURRENCY,
                     callWindow: 30,
                     callThreshold: 5,
-                    callPriceMinor: 25e6,
-                    transitMargin: 1 hours
+                    callPriceMinor: 25e6
                 })
             )
         );
@@ -353,7 +351,7 @@ contract IntexAuctionTargetRouterInboundHandlersTest is CrossChainTest {
 
     function _seedSeriesOnIntex() internal {
         vm.prank(address(bnbRouter));
-        intex.openSeries(OpenSeriesLib.params(EMISSION_DAY, TOTAL_UNITS, 0));
+        intex.openSeries(OpenSeriesLib.params(EMISSION_DAY, TOTAL_UNITS, 1 days));
     }
 
     function _deliver(bytes memory packet) internal {

@@ -41,7 +41,6 @@ fn world() -> (HashMapStorageProvider, SeriesId) {
                     call_window_seconds: 28 * SECONDS_PER_DAY_U32,
                     call_threshold_seconds: 21 * SECONDS_PER_DAY_U32,
                     call_notice_period_seconds: 7 * SECONDS_PER_DAY_U32,
-                    transit_margin_seconds: 3_600,
                 },
                 issued_at: ISSUED,
                 issuance_currency: 840,
@@ -150,13 +149,13 @@ fn ledger(p: &mut HashMapStorageProvider, id: SeriesId, terminal: bool) {
 #[test]
 fn partial_intex_expiry_returns_only_five_unpaid_units_and_never_paid_or_converted_load() {
     let (mut p, id) = world();
-    sweep(&mut p, DEADLINE).unwrap();
+    sweep(&mut p, DEADLINE - 1).unwrap();
     ledger(&mut p, id, false);
     StorageHandle::enter(&mut p, |s| {
         let units = api::unit_counts(&s, id).unwrap();
         assert_eq!((units.issued, units.forfeited), (5, 0));
     });
-    let due = IntexContract::day_end(IntexContract::deadline_day(DEADLINE));
+    let due = DEADLINE;
     sweep(&mut p, due).unwrap();
     ledger(&mut p, id, true);
     sweep(&mut p, due + DAY).unwrap();
@@ -178,7 +177,7 @@ fn partial_intex_expiry_returns_only_five_unpaid_units_and_never_paid_or_convert
 
 #[test]
 fn every_intex_expiry_write_failure_preserves_credit_debt_and_retries_exactly_once() {
-    let due = IntexContract::day_end(IntexContract::deadline_day(DEADLINE));
+    let due = DEADLINE;
     let (mut baseline, _) = world();
     sweep(&mut baseline, due).unwrap();
     let mutations = baseline.clear_mutation_failure();

@@ -129,7 +129,6 @@ fn series(day: u32) -> IntexSeriesPayload {
         callWindow: 10,
         callThreshold: 11,
         callPriceMinor: 12,
-        transitMargin: 13,
     }
 }
 
@@ -140,17 +139,17 @@ fn series_pages_hold_one_day_and_stay_inside_the_caps() {
     let (day, page, total, decoded) =
         <(u32, u16, u16, Vec<IntexSeriesPayload>)>::abi_decode_params(&payload[2..]).unwrap();
     assert_eq!((day, page, total, decoded), (7, 1, 2, vec![series(7)]));
-    // After the 4 head words and the length, the 13 fields lie in the order of
+    // After the 4 head words and the length, the 12 fields lie in the order of
     // `BridgeMsgCodec.IntexSeriesPayload`, one word each.
     let words: Vec<U256> = payload[2 + 32 * 5..]
         .chunks(32)
         .map(U256::from_be_slice)
         .collect();
-    assert_eq!(words.len(), 13);
+    assert_eq!(words.len(), 12);
     assert_eq!(words[1], U256::from(7u64));
     assert_eq!(
-        words[2..13],
-        (3u64..=13).map(U256::from).collect::<Vec<_>>()[..]
+        words[2..12],
+        (3u64..=12).map(U256::from).collect::<Vec<_>>()[..]
     );
 
     refused(encode_intex_series(7, 0, 1, &[series(8)]), MSG_INTEX_SERIES);
@@ -307,12 +306,11 @@ fn a_series_sync_matches_the_solidity_golden() {
         callWindow: 86_400,
         callThreshold: 3_600,
         callPriceMinor: 4_560_000,
-        transitMargin: 3_600,
     };
     let message = encode_intex_series_sync(&[series], &[1_700_086_400]).unwrap();
     assert_eq!(
         alloy_primitives::keccak256(&message),
-        hex!("c5afe1b568b68a964f8c0c78cf46798b86b3bdd5db7f5ba9df9b869a9feaa153")
+        hex!("3724fbdec332530f393dff20dc622f4663dd5576ace2c60fae7f3b4279a586aa")
     );
 }
 

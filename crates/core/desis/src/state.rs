@@ -87,7 +87,6 @@ impl<'storage> DesisContract<'storage> {
                 call_notice_period_seconds: self
                     .config_call_notice_period_seconds
                     .read(&emission_day)?,
-                transit_margin_seconds: self.config_transit_margin_seconds.read(&emission_day)?,
             },
             min_bid_rate: self.config_min_bid_rate.read(&emission_day)?,
             min_bid_quantity: self.config_min_bid_quantity.read(&emission_day)? as u16,
@@ -129,8 +128,6 @@ impl<'storage> DesisContract<'storage> {
             .write(&emission_day, cfg.call_trigger.call_threshold_seconds)?;
         self.config_call_notice_period_seconds
             .write(&emission_day, cfg.call_trigger.call_notice_period_seconds)?;
-        self.config_transit_margin_seconds
-            .write(&emission_day, cfg.call_trigger.transit_margin_seconds)?;
         self.config_min_bid_rate
             .write(&emission_day, cfg.min_bid_rate)?;
         self.config_min_bid_quantity

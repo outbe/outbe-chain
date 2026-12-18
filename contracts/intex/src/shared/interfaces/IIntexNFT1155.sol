@@ -47,8 +47,6 @@ interface IIntexNFT1155 is IERC1155, IERC1155Bridgeable {
         /// @notice Called->deadline window in seconds. It is stored verbatim. The issuer must
         ///         supply a non-zero value.
         uint32 callNoticePeriod;
-        /// @notice Seconds past the settlement deadline a Called unit may still arrive and settle.
-        uint32 transitMargin;
     }
 
     /// @notice Series-level data, stored once per series under its Issued token id.
@@ -114,7 +112,6 @@ interface IIntexNFT1155 is IERC1155, IERC1155Bridgeable {
         uint64 callWindow,
         uint64 callThreshold,
         uint64 callNoticePeriod,
-        uint64 transitMargin,
         uint32 units,
         uint256 unitPromisLoadMinor
     );
@@ -170,9 +167,9 @@ interface IIntexNFT1155 is IERC1155, IERC1155Bridgeable {
     error UnitsTooLarge(uint256 units);
     /// @notice Owner-to-owner transfer attempted on a `Called` series at or after its settlement deadline.
     error TransferAfterDeadline(uint256 intexId, uint64 deadline);
-    /// @notice Burn closes at the settlement deadline. Mint closes when the transit margin ends.
+    /// @notice Bridge attempted on a `Called` series at or after the settlement deadline.
     error BridgeAfterDeadline(uint256 intexId, uint64 closedAt);
-    /// @notice Issue attempted on a `Called` series at or after the transit close.
+    /// @notice Issue attempted on a `Called` series at or after the settlement deadline.
     error IssueAfterDeadline(uint256 intexId, uint64 closedAt);
     /// @notice `callSeries` was given a call time of zero or one the destination clock has not
     ///         reached.
@@ -208,7 +205,7 @@ interface IIntexNFT1155 is IERC1155, IERC1155Bridgeable {
     function openSeries(OpenSeriesParams calldata params) external;
 
     /// @notice Mint Intex to a specific address.
-    /// @dev A `Called` series takes no issuance at or after the transit close.
+    /// @dev A `Called` series takes no issuance at or after its settlement deadline.
     /// @param to Recipient of the minted Issued tokens.
     /// @param units Units to mint, bounded by `type(uint16).max`. `totalSupply` stays within
     ///        `uint32`.
@@ -237,7 +234,7 @@ interface IIntexNFT1155 is IERC1155, IERC1155Bridgeable {
         external;
 
     /// @notice Burn all of `owner`'s units of a series that reads Forfeited on this chain. Any
-    ///         account may call it. Reverts before the transit close or for an empty balance.
+    ///         account may call it. Reverts before the settlement deadline or for an empty balance.
     /// @param owner Owner whose forfeited units are burned.
     /// @param seriesId Series identifier.
     function forfeitIntex(address owner, bytes14 seriesId) external;

@@ -54,7 +54,6 @@ fn issue_creates_series_in_registry() {
                 call_window_seconds: 28 * SECONDS_PER_DAY_U32,
                 call_threshold_seconds: 21 * SECONDS_PER_DAY_U32,
                 call_notice_period_seconds: CALL_NOTICE_PERIOD,
-                transit_margin_seconds: 3_600,
             }
         );
         // Born Issued. `issued_at` is the block timestamp.
@@ -81,7 +80,6 @@ fn issue_creates_series_in_registry() {
             callWindow: u64::from(28 * SECONDS_PER_DAY_U32),
             callThreshold: u64::from(21 * SECONDS_PER_DAY_U32),
             callNoticePeriod: u64::from(CALL_NOTICE_PERIOD),
-            transitMargin: 3_600,
             units: 100,
             unitPromisLoadMinor: U256::from(PROMIS_LOAD_MINOR),
         }]
@@ -111,7 +109,6 @@ fn call_terms_mark_up_the_entry_with_the_live_profile() {
                 call_window_seconds: dev.call_window_seconds,
                 call_threshold_seconds: dev.call_threshold_seconds,
                 call_notice_period_seconds: dev.call_notice_period_seconds,
-                transit_margin_seconds: dev.transit_margin_seconds,
             }
         );
     });
@@ -253,7 +250,6 @@ fn leg(chain_id: u32, day: u32, series: u32) -> runtime::IssuanceLeg {
         callWindow: 0,
         callThreshold: 0,
         callPriceMinor: 0,
-        transitMargin: 0,
     };
     runtime::IssuanceLeg { chain_id, payload }
 }
@@ -588,7 +584,7 @@ fn an_issuance_payment_quoted_in_the_previous_hour_is_admitted_at_the_current_sn
 }
 
 #[test]
-fn the_transit_close_grants_no_grace() {
+fn the_settlement_deadline_grants_no_grace() {
     let mut storage = dual_currency_series(EUR_ISO as u64);
     stub_unanswered_router(&mut storage);
     write_dual_currency_rates(&mut storage);
@@ -603,8 +599,7 @@ fn the_transit_close_grants_no_grace() {
         + 3_600;
     StorageHandle::enter(&mut storage, |s| {
         let series = outbe_intex::api::get_series(&s, sid(7)).unwrap();
-        let terms =
-            u64::from(series.call_notice_period_seconds) + u64::from(series.transit_margin_seconds);
+        let terms = u64::from(series.call_notice_period_seconds);
         outbe_intex::api::call_group_of(&s, sid(7), close_at - terms).unwrap();
     });
 

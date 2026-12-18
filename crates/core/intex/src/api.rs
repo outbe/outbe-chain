@@ -42,7 +42,6 @@ pub fn create_series(storage: &StorageHandle<'_>, params: CreateSeriesParams) ->
         call_price_minor: params.call_price_minor,
         issued_at: params.issued_at,
         call_notice_period_seconds: params.call_trigger.call_notice_period_seconds,
-        transit_margin_seconds: params.call_trigger.transit_margin_seconds,
         issuance_currency: params.issuance_currency,
         reference_currency: params.reference_currency,
         emission_day: params.emission_day,
@@ -86,7 +85,7 @@ pub fn release_if_spent(storage: &StorageHandle<'_>, series_id: SeriesId) -> Res
     Ok(true)
 }
 
-/// What a series forfeited after its transit close.
+/// What a series forfeited after its settlement deadline.
 pub struct Forfeited {
     pub units: u32,
     pub promis_load_minor: U256,
@@ -340,8 +339,8 @@ pub fn call_group_of(
         .load_series(series_id)?
         .group_key()
         .map_err(date_step_error)?;
-    let close_at = registry.group_stamp(group, called_at)?.close_at;
-    registry.record_group_called(group, called_at, close_at)
+    let deadline = registry.group_stamp(group, called_at)?.deadline;
+    registry.record_group_called(group, called_at, deadline)
 }
 
 /// Get a series record; errors if the series does not exist.

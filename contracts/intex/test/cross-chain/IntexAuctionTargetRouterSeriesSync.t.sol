@@ -58,7 +58,6 @@ contract IntexAuctionTargetRouterSeriesSyncTest is CrossChainTest {
         p.issuanceCurrency = 840;
         p.referenceCurrency = 840;
         p.callNoticePeriod = 7 days;
-        p.transitMargin = 1 hours;
     }
 
     function _sync(BridgeMsgCodec.IntexSeriesPayload memory a, uint64 calledAtA) internal {
@@ -195,14 +194,13 @@ contract IntexAuctionTargetRouterSeriesSyncTest is CrossChainTest {
             referenceCurrency: 978,
             callWindow: 86_400,
             callThreshold: 3_600,
-            callPriceMinor: 4_560_000,
-            transitMargin: 3_600
+            callPriceMinor: 4_560_000
         });
         uint64[] memory calledAt = new uint64[](1);
         calledAt[0] = 1_700_086_400;
         assertEq(
             keccak256(BridgeMsgCodec.encodeIntexSeriesSync(series, calledAt)),
-            0xc5afe1b568b68a964f8c0c78cf46798b86b3bdd5db7f5ba9df9b869a9feaa153
+            0x3724fbdec332530f393dff20dc622f4663dd5576ace2c60fae7f3b4279a586aa
         );
     }
 }

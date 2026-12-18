@@ -92,8 +92,6 @@ impl IntexContract<'_> {
                 .write(&group, record.call_threshold_seconds)?;
             self.call_group_notice_seconds
                 .write(&group, record.call_notice_period_seconds)?;
-            self.call_group_transit_seconds
-                .write(&group, record.transit_margin_seconds)?;
             let bin = call_bins::price_to_bin(record.call_price_minor)?;
             call_bins::insert(&CallBins(&*self, iso), group, bin)?;
         }
@@ -119,7 +117,6 @@ impl IntexContract<'_> {
         self.call_group_window_seconds.clear(&group)?;
         self.call_group_threshold_seconds.clear(&group)?;
         self.call_group_notice_seconds.clear(&group)?;
-        self.call_group_transit_seconds.clear(&group)?;
         self.call_group_called_at.clear(&group)
     }
 
@@ -148,7 +145,7 @@ impl IntexContract<'_> {
         self.group_stamp(group, self.call_group_called_at.read(&group)?)
     }
 
-    /// The group's call at `called_at`, on the notice period and transit margin it sealed.
+    /// The group's call at `called_at`, on its sealed notice period.
     pub fn group_stamp(&self, group: B256, called_at: u64) -> Result<CallStamp> {
         if called_at == 0 {
             return Ok(CallStamp::default());
@@ -157,12 +154,9 @@ impl IntexContract<'_> {
             called_at,
             self.call_group_notice_seconds.read(&group)?,
         );
-        let close_at =
-            deadline.saturating_add(u64::from(self.call_group_transit_seconds.read(&group)?));
         Ok(CallStamp {
             called_at,
             deadline,
-            close_at,
         })
     }
 
@@ -172,12 +166,12 @@ impl IntexContract<'_> {
             && self.called_group_slot.read(&group)? == 0)
     }
 
-    /// Calls the group: it leaves its bin and waits on `close_at` in the close queue.
+    /// Calls the group: it leaves its bin and waits on `deadline` in the close queue.
     pub fn record_group_called(
         &mut self,
         group: B256,
         called_at: u64,
-        close_at: u64,
+        deadline: u64,
     ) -> Result<()> {
         // A second call would orphan the first slot and return the load twice.
         if self.call_group_called_at.read(&group)? != 0 {
@@ -186,15 +180,15 @@ impl IntexContract<'_> {
         let iso = self.call_group_currency.read(&group)?;
         call_bins::remove(&CallBins(&*self, iso), group)?;
         self.call_group_called_at.write(&group, called_at)?;
-        deadline_queue::push_settlement(&CloseQueue(self), group, close_at)
+        deadline_queue::push_settlement(&CloseQueue(self), group, deadline)
     }
 
     /// Moves an expired group from the close queue to the forfeit pass, which deletes its
     /// spent series. Done with the group's credit, so a retry never credits it twice.
     pub fn hand_to_forfeit(&mut self, group: B256) -> Result<()> {
-        let close_at = self.called_deadline.read(&group)?;
+        let deadline = self.called_deadline.read(&group)?;
         deadline_queue::remove(&CloseQueue(self), group)?;
-        deadline_queue::push_settlement(&ForfeitQueue(self), group, close_at)
+        deadline_queue::push_settlement(&ForfeitQueue(self), group, deadline)
     }
 
     /// Widen the currency's stored terms to cover a newly issued series.

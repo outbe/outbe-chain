@@ -190,12 +190,12 @@ contract CrossChainSupplyConservationTest is CrossChainTest {
         uint32 calledAt = uint32(block.timestamp);
         tokenA.callSeries(series, calledAt);
         tokenB.callSeries(series, calledAt);
-        uint32 closeAt = calledAt + 60 + tokenB.getIntexSeries(series).callTrigger.transitMargin;
+        uint32 closeAt = calledAt + 60;
         vm.warp(uint256(closeAt) + 1);
         vm.expectRevert(abi.encodeWithSelector(IIntexNFT1155.BridgeAfterDeadline.selector, id, closeAt));
         adapterB.retryIntexCrosschainReceive(receiveId, 0);
 
-        // Past the transit close the Called origin refuses the reclaim's mint, so it parks on A.
+        // At the deadline the Called origin refuses the reclaim's mint, so it parks on A.
         adapterB.sendBackToSource(receiveId, 0);
         bytes memory reclaim = bridge.lastPayload();
         bytes32 reclaimId = keccak256(abi.encode(_interop(B_CHAIN_ID, address(adapterB)), reclaim));
@@ -206,7 +206,7 @@ contract CrossChainSupplyConservationTest is CrossChainTest {
         (,, parkedOnA, exists) = adapterA.getFailedCrosschainReceive(reclaimId, 0);
         assertTrue(exists, "late reclaim parks on A");
         assertEq(parkedOnA, 60);
-        assertEq(tokenA.totalSupply(id), 40, "A regains no supply past the transit close");
+        assertEq(tokenA.totalSupply(id), 40, "A regains no supply at the deadline");
         assertEq(tokenA.balanceOf(user, id), 40);
         assertEq(tokenB.totalSupply(id), 0);
         assertEq(tokenA.totalSupply(id) + tokenB.totalSupply(id) + parkedOnA, 100);

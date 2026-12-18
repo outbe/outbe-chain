@@ -8,7 +8,7 @@ import {IERC1155} from "@openzeppelin/contracts/token/ERC1155/IERC1155.sol";
 import {DeployProxy} from "./utils/DeployProxy.sol";
 import {OpenSeriesLib} from "./utils/OpenSeriesLib.sol";
 
-/// @notice A called series past its transit close reads as `Forfeited`, while storage
+/// @notice A called series at its deadline reads as `Forfeited`, while storage
 ///         keeps `Called` so every freeze written against the stored field still bites.
 contract IntexNFT1155ForfeitedTest is Test {
     uint32 internal constant SERIES_ID_DAY = 20260622;
@@ -26,7 +26,6 @@ contract IntexNFT1155ForfeitedTest is Test {
     IntexNFT1155 internal token;
     uint256 internal intexId;
     uint256 internal deadline;
-    uint256 internal closeAt;
 
     function setUp() public {
         token = DeployProxy.intexNFT1155(admin, relayer);
@@ -37,7 +36,6 @@ contract IntexNFT1155ForfeitedTest is Test {
         vm.stopPrank();
         intexId = uint256(keccak256(abi.encodePacked(SERIES_ID)));
         deadline = block.timestamp + CALL_PERIOD;
-        closeAt = deadline + token.getIntexSeries(SERIES_ID).callTrigger.transitMargin;
     }
 
     /// The stored `state` word: `SeriesData` packs `issuedAt`, `calledAt`, `totalSupply`
@@ -47,14 +45,14 @@ contract IntexNFT1155ForfeitedTest is Test {
         return uint8(uint256(vm.load(address(token), bytes32(uint256(base) + 3))) >> 160);
     }
 
-    function test_ForfeitsAtTheTransitClose() public {
+    function test_ForfeitsAtTheDeadline() public {
+        vm.warp(deadline - 1);
+        assertEq(uint8(token.getIntexSeries(SERIES_ID).state), uint8(IIntexNFT1155.IntexState.Called));
+
+        vm.warp(deadline);
+        assertEq(uint8(token.getIntexSeries(SERIES_ID).state), uint8(IIntexNFT1155.IntexState.Forfeited));
+
         vm.warp(deadline + 1);
-        assertEq(uint8(token.getIntexSeries(SERIES_ID).state), uint8(IIntexNFT1155.IntexState.Called));
-
-        vm.warp(closeAt - 1);
-        assertEq(uint8(token.getIntexSeries(SERIES_ID).state), uint8(IIntexNFT1155.IntexState.Called));
-
-        vm.warp(closeAt);
         assertEq(uint8(token.getIntexSeries(SERIES_ID).state), uint8(IIntexNFT1155.IntexState.Forfeited));
     }
 
@@ -62,26 +60,26 @@ contract IntexNFT1155ForfeitedTest is Test {
     /// `crosschainBurn` and `crosschainMint` keep refusing a Forfeited series.
     function test_StorageStillHoldsCalled() public {
         assertEq(_storedState(), uint8(IIntexNFT1155.IntexState.Called), "before");
-        vm.warp(closeAt + 1);
+        vm.warp(deadline + 1);
         assertEq(_storedState(), uint8(IIntexNFT1155.IntexState.Called), "after");
     }
 
     function test_TransferStaysFrozenAfterExpiry() public {
-        vm.warp(closeAt + 1);
+        vm.warp(deadline + 1);
         vm.prank(user);
         vm.expectRevert(abi.encodeWithSelector(IIntexNFT1155.TransferAfterDeadline.selector, intexId, uint32(deadline)));
         token.safeTransferFrom(user, makeAddr("other"), intexId, 1, "");
     }
 
     function test_BridgeStaysClosedAfterExpiry() public {
-        vm.warp(closeAt + 1);
+        vm.warp(deadline + 1);
         vm.prank(relayer);
         vm.expectRevert(abi.encodeWithSelector(IIntexNFT1155.BridgeAfterDeadline.selector, intexId, uint32(deadline)));
         token.crosschainBurn(user, user, intexId, 1);
     }
 
     function test_BurnForfeited_BurnsTheOwnersUnitsForAnyCaller() public {
-        vm.warp(closeAt + 1);
+        vm.warp(deadline + 1);
         address anyone = makeAddr("anyone");
         vm.expectEmit(address(token));
         emit IERC1155.TransferSingle(anyone, user, address(0), intexId, 10);
@@ -94,8 +92,8 @@ contract IntexNFT1155ForfeitedTest is Test {
         assertEq(token.getIntexSeries(SERIES_ID).totalSupply, 0);
     }
 
-    function test_BurnForfeited_RevertsBeforeTransitClose() public {
-        vm.warp(closeAt - 1);
+    function test_BurnForfeited_RevertsBeforeDeadline() public {
+        vm.warp(deadline - 1);
         vm.expectRevert(
             abi.encodeWithSelector(
                 IIntexNFT1155.InvalidState.selector,
@@ -107,7 +105,7 @@ contract IntexNFT1155ForfeitedTest is Test {
     }
 
     function test_BurnForfeited_RevertsForAnEmptyBalance() public {
-        vm.warp(closeAt + 1);
+        vm.warp(deadline + 1);
         vm.expectRevert(IIntexNFT1155.ZeroUnits.selector);
         token.forfeitIntex(makeAddr("other"), SERIES_ID);
     }

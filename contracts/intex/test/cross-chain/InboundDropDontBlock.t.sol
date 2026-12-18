@@ -90,7 +90,7 @@ contract InboundRevertAndRedeliverTest is CrossChainTest {
 
         // Prerequisite lands (the ISSUANCE that would have created the series).
         vm.prank(address(bnbRouter));
-        intex.openSeries(OpenSeriesLib.params(SERIES_ID_DAY, 10_000, 0));
+        intex.openSeries(OpenSeriesLib.params(SERIES_ID_DAY, 10_000, 1 days));
 
         bnbRouter.retryIntexSeriesCallNoticeApply(SERIES_ID);
 
