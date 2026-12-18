@@ -25,7 +25,7 @@ contract DeployIntexAuctionTargetRouter is IntexScript {
             bridge: vm.envAddress("BRIDGE_ADDRESS"),
             outbeChainId: outbeChainId(),
             wcoenBridge: vm.envAddress("WCOEN_BRIDGE_ADDRESS"),
-            outbeIca: outbeAccount()
+            outbeIca: governanceOwner()
         });
     }
 

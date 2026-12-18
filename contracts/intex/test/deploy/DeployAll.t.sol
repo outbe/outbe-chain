@@ -163,12 +163,12 @@ contract DeployAllTest is Test {
 
     function test_LocalTargetUsesTheBridgeWithoutLookingUpAnIca() public {
         script.setEnv(address(factory), SALT, true, address(0));
-        assertEq(script.outbeAccount(), CROSSCHAIN_BRIDGE);
+        assertEq(script.governanceOwner(), CROSSCHAIN_BRIDGE);
     }
 
-    function test_OutbeAccount_RevertsWhenHyperlaneDoesNotKnowThisChain() public {
+    function test_GovernanceOwner_RevertsWhenHyperlaneDoesNotKnowThisChain() public {
         script.setEnv(address(factory), SALT, false, address(0));
-        vm.expectRevert(abi.encodeWithSelector(IntexScript.NoOutbeAccount.selector, uint32(block.chainid)));
-        script.outbeAccount();
+        vm.expectRevert(abi.encodeWithSelector(DeployScript.NoGovernanceAccount.selector, uint32(block.chainid)));
+        script.governanceOwner();
     }
 }
