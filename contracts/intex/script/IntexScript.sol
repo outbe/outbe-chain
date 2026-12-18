@@ -11,7 +11,6 @@ import {IntexCreate3} from "./IntexCreate3.sol";
 ///      the accounts of Outbe on this chain.
 abstract contract IntexScript is DeployScript {
     error AddressMismatch(string label, address predicted, address deployed);
-    error NoOutbeAccount(uint32 domain);
 
     /// @dev The five proxies of one deployer and salt.
     struct Stack {
@@ -37,14 +36,6 @@ abstract contract IntexScript is DeployScript {
 
     function proxies(Stack memory s) public pure returns (address[5] memory) {
         return [s.intexNFT1155, s.intexNFT1155Router, s.escrowAdapter, s.intexAuction, s.intexAuctionTargetRouter];
-    }
-
-    /// @dev The Interchain Account of Outbe on this chain, Outbe included. HyperlaneController must
-    ///      know this chain and its router first.
-    function outbeAccount() public returns (address account) {
-        uint32 domain = _domain(block.chainid);
-        account = _governanceAccount(domain);
-        if (account == address(0)) revert NoOutbeAccount(domain);
     }
 
     /// @dev Deploys `implementation` behind the proxy at `predicted`. Requires an active broadcast

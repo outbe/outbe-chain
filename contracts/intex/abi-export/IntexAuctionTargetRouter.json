@@ -989,6 +989,11 @@
   },
   {
     "type": "error",
+    "name": "InvalidDesisResponse",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "InvalidInitialization",
     "inputs": []
   },

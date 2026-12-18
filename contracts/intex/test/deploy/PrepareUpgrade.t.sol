@@ -41,7 +41,7 @@ contract PrepareUpgradeTest is Test {
             bridge: address(0xB0B),
             outbeChainId: uint32(block.chainid),
             wcoenBridge: address(0xC0E),
-            outbeIca: address(0x1CA)
+            outbeIca: deploy.governanceOwner()
         });
         deploy.deployWith(PK, config);
         s = deploy.addresses(deploy.create3Factory(), deploy.saltVersion(), vm.addr(PK));

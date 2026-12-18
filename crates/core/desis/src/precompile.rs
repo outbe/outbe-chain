@@ -96,6 +96,12 @@ pub fn dispatch(
                 let id: [u8; 4] = c.interfaceId.0;
                 Ok(id == ERC165_INTERFACE_ID || id == IDESIS_INTERFACE_ID)
             }),
+            receiveFromTarget(c) => mutate(&storage, c, caller, |sender, c| {
+                runtime::receive_from_target(storage.clone(), sender, &c.payload)?;
+                Ok(alloy_primitives::FixedBytes(
+                    IDesis::receiveFromTargetCall::SELECTOR,
+                ))
+            }),
             receiveMessage(c) => mutate(&storage, c, caller, |sender, c| {
                 runtime::receive_bids_message(
                     storage.clone(),
