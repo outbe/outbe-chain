@@ -37,10 +37,44 @@ concurrency:
 # `container.image` does not accept the `env` context, so the digest is repeated
 # per job rather than defined once here.
 
-# Lightweight checks run on `depot-ubuntu-24.04`; medium checks run on
-# `depot-ubuntu-24.04-4`; Rust compilation and coverage run on
-# `depot-ubuntu-24.04-8`. Containers preserve pinned tools.
+# Lightweight checks run on `depot-ubuntu-24.04`; medium checks and
+# `test` (2-thread nextest/rayon) run on `depot-ubuntu-24.04-4`; `clippy`
+# and `miri` run on `depot-ubuntu-24.04-8`. Containers preserve pinned tools.
 jobs:
+  changes:
+    name: detect changes
+    runs-on: depot-ubuntu-24.04
+    permissions:
+      pull-requests: read
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - name: Classify changed files
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" != "pull_request" ] || [ -z "${PR_NUMBER}" ]; then
+            echo "code=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          if ! files="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[].filename')" || [ -z "${files}" ]; then
+            echo "::warning::Could not fetch PR file list; running full CI"
+            echo "code=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          if grep -Evq '(^docs/.*\.(md|txt|png|svg|jpg|jpeg|gif|webp)$|\.md$)' <<< "${files}"; then
+            echo "code=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::notice::Docs-only PR detected; skipping heavy Rust jobs"
+            echo "code=false" >> "${GITHUB_OUTPUT}"
+          fi
+
   fmt:
     name: fmt
     runs-on: depot-ubuntu-24.04
@@ -54,7 +88,8 @@ jobs:
 
   clippy:
     name: clippy
-    if: github.event_name == 'push' || !github.event.pull_request.draft
+    needs: [changes]
+    if: (github.event_name == 'push' || !github.event.pull_request.draft) && needs.changes.outputs.code == 'true'
     runs-on: depot-ubuntu-24.04-8
     container:
       image: ghcr.io/outbe/project-toolchain-ci@sha256:53a15e0f8121aaae68bcf2eac3bbf09554f730d59de01fc41fb3d14be99f7a0e
@@ -86,8 +121,9 @@ jobs:
 
   test:
     name: test
-    if: github.event_name == 'push' || !github.event.pull_request.draft
-    runs-on: depot-ubuntu-24.04-8
+    needs: [changes]
+    if: (github.event_name == 'push' || !github.event.pull_request.draft) && needs.changes.outputs.code == 'true'
+    runs-on: depot-ubuntu-24.04-4
     container:
       image: ghcr.io/outbe/project-toolchain-ci@sha256:53a15e0f8121aaae68bcf2eac3bbf09554f730d59de01fc41fb3d14be99f7a0e
     timeout-minutes: 45
@@ -135,7 +171,8 @@ jobs:
 
   no-test-deps:
     name: no-test-deps
-    if: github.event_name == 'push' || !github.event.pull_request.draft
+    needs: [changes]
+    if: (github.event_name == 'push' || !github.event.pull_request.draft) && needs.changes.outputs.code == 'true'
     runs-on: depot-ubuntu-24.04-4
     container:
       image: ghcr.io/outbe/project-toolchain-ci@sha256:53a15e0f8121aaae68bcf2eac3bbf09554f730d59de01fc41fb3d14be99f7a0e
@@ -238,7 +275,8 @@ jobs:
   # first clean run on main.
   deny:
     name: cargo deny
-    if: github.event_name == 'push' || !github.event.pull_request.draft
+    needs: [changes]
+    if: (github.event_name == 'push' || !github.event.pull_request.draft) && needs.changes.outputs.code == 'true'
     runs-on: depot-ubuntu-24.04-4
     container:
       image: ghcr.io/outbe/project-toolchain-ci@sha256:53a15e0f8121aaae68bcf2eac3bbf09554f730d59de01fc41fb3d14be99f7a0e
@@ -260,7 +298,8 @@ jobs:
 
   machete:
     name: cargo machete
-    if: github.event_name == 'push' || !github.event.pull_request.draft
+    needs: [changes]
+    if: (github.event_name == 'push' || !github.event.pull_request.draft) && needs.changes.outputs.code == 'true'
     runs-on: depot-ubuntu-24.04
     container:
       image: ghcr.io/outbe/project-toolchain-ci@sha256:53a15e0f8121aaae68bcf2eac3bbf09554f730d59de01fc41fb3d14be99f7a0e
@@ -303,6 +342,7 @@ jobs:
     runs-on: depot-ubuntu-24.04
     if: always()
     needs:
+      - changes
       - fmt
       - clippy
       - test

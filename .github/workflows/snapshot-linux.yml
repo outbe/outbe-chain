@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   snapshot-linux:
-    runs-on: depot-ubuntu-24.04-16
+    runs-on: depot-ubuntu-24.04-8
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
