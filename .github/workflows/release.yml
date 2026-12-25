@@ -23,7 +23,7 @@ permissions:
 jobs:
   # Every version tag publishes the same network-neutral software bundle.
   software-bundle:
-    runs-on: ci-heavy
+    runs-on: depot-ubuntu-24.04-16
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v6

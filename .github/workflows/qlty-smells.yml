@@ -23,7 +23,7 @@ concurrency:
 jobs:
   smells:
     name: qlty smells
-    runs-on: ci-light
+    runs-on: depot-ubuntu-24.04-4
     container:
       image: ghcr.io/outbe/project-toolchain-ci@sha256:53a15e0f8121aaae68bcf2eac3bbf09554f730d59de01fc41fb3d14be99f7a0e
     timeout-minutes: 20

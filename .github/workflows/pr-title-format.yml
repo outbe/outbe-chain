@@ -16,7 +16,7 @@ jobs:
     permissions:
       pull-requests: read
       statuses: write
-    runs-on: ci-light
+    runs-on: depot-ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: amannn/action-semantic-pull-request@v5.5.3
