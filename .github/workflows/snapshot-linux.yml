@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   snapshot-linux:
-    runs-on: ci-heavy
+    runs-on: depot-ubuntu-24.04-8
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
@@ -45,7 +45,7 @@ jobs:
             -v "$RUNNER_TEMP/mise-tools/cache:/opt/mise/cache" \
             -e MISE_GITHUB_TOKEN \
             -e SOURCE_DATE_EPOCH=0 -e CARGO_INCREMENTAL=0 \
-            -e CARGO_BUILD_JOBS=2 -e CARGO_PROFILE_TEST_DEBUG=0 \
+            -e CARGO_PROFILE_TEST_DEBUG=0 \
             ghcr.io/outbe/project-toolchain-ci@sha256:53a15e0f8121aaae68bcf2eac3bbf09554f730d59de01fc41fb3d14be99f7a0e \
             bash -lc '
               set -euo pipefail

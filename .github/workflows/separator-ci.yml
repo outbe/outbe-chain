@@ -8,6 +8,6 @@ permissions: {}
 jobs:
   separator:
     if: ${{ false }}
-    runs-on: ci-light
+    runs-on: depot-ubuntu-24.04
     steps:
       - run: true

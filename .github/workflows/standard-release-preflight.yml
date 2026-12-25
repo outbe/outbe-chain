@@ -11,7 +11,7 @@ permissions:
 jobs:
   software-bundle:
     name: build and verify without publishing
-    runs-on: ci-heavy
+    runs-on: depot-ubuntu-24.04-16
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v6
